@@ -127,7 +127,7 @@ struct OnScreenControlsView: View {
         .overlay(alignment: .bottom) {
             if !stacksCenterCluster {
                 centerCluster(vertical: false)
-                    .padding(.bottom, bottomPad + 6)
+                    .padding(.bottom, bottomPad + 16)
             }
         }
     }
