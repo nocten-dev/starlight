@@ -53,6 +53,7 @@ struct StreamView: View {
 
     var body: some View {
         GeometryReader { proxy in
+            let foldPresent = !proxy.reservedRegions(kind: .division, options: .includeInactive).isEmpty
             ZStack {
                 Color.black
                     .ignoresSafeArea()
@@ -161,8 +162,10 @@ struct StreamView: View {
                     }
                 }
             }
+            .onChange(of: foldPresent, initial: true) { _, present in
+                StarlightAppDelegate.lockLandscape(!present)
+            }
             .onAppear {
-                StarlightAppDelegate.lockLandscape(true)
                 UIApplication.shared.isIdleTimerDisabled = true
                 let activeSession: MoonlightSession
                 if let existing = session {

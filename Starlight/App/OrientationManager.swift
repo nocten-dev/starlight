@@ -14,7 +14,7 @@ final class StarlightAppDelegate: NSObject, UIApplicationDelegate {
 
     static func lockLandscape(_ locked: Bool) {
         let target: UIInterfaceOrientationMask = locked
-            ? [.landscapeLeft, .landscapeRight]
+            ? StreamOrientationPolicy.mask(foldPresent: false)
             : [.portrait, .landscapeLeft, .landscapeRight]
         orientationMask = target
 
@@ -30,6 +30,12 @@ final class StarlightAppDelegate: NSObject, UIApplicationDelegate {
     }
 }
 
+enum StreamOrientationPolicy {
+    static func mask(foldPresent: Bool) -> UIInterfaceOrientationMask {
+        foldPresent ? [.portrait, .landscapeLeft, .landscapeRight] : [.landscapeLeft, .landscapeRight]
+    }
+}
+
 /// Top-level presented hosting controller for full-screen game streaming so UIKit
 /// directly queries status bar, home indicator, screen-edge deferral, and pointer lock.
 final class StreamHostingController<Content: View>: UIHostingController<Content> {
@@ -37,7 +43,7 @@ final class StreamHostingController<Content: View>: UIHostingController<Content>
     override var prefersHomeIndicatorAutoHidden: Bool { true }
     override var preferredScreenEdgesDeferringSystemGestures: UIRectEdge { .all }
     override var prefersPointerLocked: Bool { true }
-    override var supportedInterfaceOrientations: UIInterfaceOrientationMask { [.landscapeLeft, .landscapeRight] }
+    override var supportedInterfaceOrientations: UIInterfaceOrientationMask { StarlightAppDelegate.orientationMask }
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)

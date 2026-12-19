@@ -130,4 +130,10 @@ final class StreamPoseTests: XCTestCase {
     func testEmptyWindowFallsBackToOverlay() {
         XCTAssertEqual(StreamPoseResolver.resolve(StreamPoseInputs(size: .zero)), .overlay)
     }
+
+    func testStreamOrientationIsLandscapeOnlyUnlessWindowHasAFold() {
+        XCTAssertEqual(StreamOrientationPolicy.mask(foldPresent: false), [.landscapeLeft, .landscapeRight])
+        XCTAssertTrue(StreamOrientationPolicy.mask(foldPresent: true).contains(.portrait))
+        XCTAssertTrue(StreamOrientationPolicy.mask(foldPresent: true).contains(.landscapeLeft))
+    }
 }
