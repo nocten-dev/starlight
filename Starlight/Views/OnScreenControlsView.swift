@@ -33,6 +33,7 @@ struct OnScreenControlsView: View {
             let bottomPad = max(16, reserved.bottomExtra)
             let leadingPad = max(16, reserved.leadingExtra)
             let trailingPad = max(16, reserved.trailingExtra)
+            let stacksCenterCluster = proxy.size.width < Self.narrowWidth
 
             VStack {
                 Spacer(minLength: 0)
@@ -52,6 +53,11 @@ struct OnScreenControlsView: View {
                     .padding(.bottom, 8)
                 }
 
+                if stacksCenterCluster {
+                    centerCluster
+                        .padding(.bottom, 12)
+                }
+
                 HStack(alignment: .bottom) {
                     VStack(alignment: .leading, spacing: 12) {
                         dpadCluster
@@ -67,16 +73,12 @@ struct OnScreenControlsView: View {
 
                     Spacer(minLength: 16)
 
-                    HStack(spacing: 12) {
-                        padButton("Select", symbol: "rectangle.on.rectangle", flag: Int32(BACK_FLAG))
-                        if isFull {
-                            padButton("Home", symbol: "house", flag: Int32(SPECIAL_FLAG))
-                        }
-                        padButton("Start", symbol: "line.3.horizontal", flag: Int32(PLAY_FLAG))
-                    }
-                    .padding(.bottom, 6)
+                    if !stacksCenterCluster {
+                        centerCluster
+                            .padding(.bottom, 6)
 
-                    Spacer(minLength: 16)
+                        Spacer(minLength: 16)
+                    }
 
                     VStack(alignment: .trailing, spacing: 12) {
                         faceButtonsCluster
@@ -107,6 +109,18 @@ struct OnScreenControlsView: View {
                 multiController: multiController
             )
             LiSendMultiControllerEvent(resolved.slot, physicalGamepadMask, 0, 0, 0, 0, 0, 0, 0)
+        }
+    }
+
+    private static let narrowWidth: CGFloat = 520
+
+    private var centerCluster: some View {
+        HStack(spacing: 12) {
+            padButton("Select", symbol: "rectangle.on.rectangle", flag: Int32(BACK_FLAG))
+            if isFull {
+                padButton("Home", symbol: "house", flag: Int32(SPECIAL_FLAG))
+            }
+            padButton("Start", symbol: "line.3.horizontal", flag: Int32(PLAY_FLAG))
         }
     }
 
