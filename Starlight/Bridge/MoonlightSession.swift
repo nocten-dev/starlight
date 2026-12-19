@@ -599,7 +599,9 @@ final class MoonlightSession {
                 encryptionFlags: Int32(ENCFLG_AUDIO),
                 riKey: riKey,
                 riKeyId: riKeyId,
-                network: StreamNetworkPolicy.profile(onVPN: await StreamPathProbe.isVPNActive())
+                network: await StreamNetworkPolicy.profile(mode: settings.networkMode) {
+                    await StreamPathProbe.isVPNActive()
+                }
             )
 
             let startStatus = await coordinator.start(

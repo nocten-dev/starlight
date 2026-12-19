@@ -143,6 +143,18 @@ struct SettingsView: View {
                 }
 
                 Section {
+                    Picker("Connection", selection: $draft.networkMode) {
+                        ForEach(StreamNetworkMode.allCases) { mode in
+                            Text(mode.title).tag(mode)
+                        }
+                    }
+                } header: {
+                    Text("Network")
+                } footer: {
+                    Text("Automatic switches to remote mode with smaller packets when a VPN is active. Pick VPN or Remote if video never arrives over a tunnel the app does not detect, or Local Network to never use it.")
+                }
+
+                Section {
                     Toggle("Optimize Game Settings", isOn: $draft.optimizeGameSettings)
                     Toggle("Show Performance Stats", isOn: $draft.showStatsOverlay)
 

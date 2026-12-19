@@ -16,6 +16,14 @@ enum StreamNetworkPolicy {
         onVPN ? .tunnel : .lan
     }
 
+    static func profile(mode: StreamNetworkMode, detectVPN: @Sendable () async -> Bool) async -> StreamNetworkProfile {
+        switch mode {
+        case .localNetwork: return .lan
+        case .remote: return .tunnel
+        case .automatic: return profile(onVPN: await detectVPN())
+        }
+    }
+
     static func isVPN(interfaceNames: [String], usesOtherInterfaceType: Bool) -> Bool {
         guard usesOtherInterfaceType else { return false }
         return interfaceNames.contains { name in

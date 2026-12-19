@@ -129,6 +129,22 @@ enum VideoScalingMode: String, Codable, CaseIterable, Identifiable, Sendable {
     }
 }
 
+enum StreamNetworkMode: String, Codable, CaseIterable, Identifiable, Sendable {
+    case automatic
+    case localNetwork
+    case remote
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .automatic: return "Automatic"
+        case .localNetwork: return "Local Network"
+        case .remote: return "VPN or Remote"
+        }
+    }
+}
+
 enum TouchInputMode: String, Codable, CaseIterable, Identifiable, Sendable {
     case trackpad
     case direct
@@ -220,6 +236,7 @@ struct StreamSettings: Codable, Equatable, Sendable {
     var playAudioOnPC: Bool
     var audioChannels: AudioChannelConfiguration
     var showStatsOverlay: Bool
+    var networkMode: StreamNetworkMode
 
     static let bitrateStepsKbps: [Int] = [
         500, 1_000, 1_500, 2_000, 2_500, 3_000, 4_000, 5_000,
@@ -249,7 +266,8 @@ struct StreamSettings: Codable, Equatable, Sendable {
         optimizeGameSettings: true,
         playAudioOnPC: false,
         audioChannels: .stereo,
-        showStatsOverlay: false
+        showStatsOverlay: false,
+        networkMode: .automatic
     )
 
     init(
@@ -270,7 +288,8 @@ struct StreamSettings: Codable, Equatable, Sendable {
         optimizeGameSettings: Bool,
         playAudioOnPC: Bool,
         audioChannels: AudioChannelConfiguration,
-        showStatsOverlay: Bool
+        showStatsOverlay: Bool,
+        networkMode: StreamNetworkMode = .automatic
     ) {
         self.resolution = resolution
         self.customWidth = customWidth
@@ -290,6 +309,7 @@ struct StreamSettings: Codable, Equatable, Sendable {
         self.playAudioOnPC = playAudioOnPC
         self.audioChannels = audioChannels
         self.showStatsOverlay = showStatsOverlay
+        self.networkMode = networkMode
     }
 
     init(from decoder: Decoder) throws {
@@ -312,6 +332,7 @@ struct StreamSettings: Codable, Equatable, Sendable {
         playAudioOnPC = try c.decode(Bool.self, forKey: .playAudioOnPC)
         audioChannels = try c.decode(AudioChannelConfiguration.self, forKey: .audioChannels)
         showStatsOverlay = try c.decode(Bool.self, forKey: .showStatsOverlay)
+        networkMode = try c.decodeIfPresent(StreamNetworkMode.self, forKey: .networkMode) ?? .automatic
     }
 
     var bitrateMbps: Double {
