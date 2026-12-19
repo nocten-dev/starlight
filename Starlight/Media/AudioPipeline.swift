@@ -495,15 +495,17 @@ final class AVAudioEngineOpusBackend: AudioOutputBackend, @unchecked Sendable {
                 frames: UInt32(frameCount),
                 channels: channelCount
             )
-            let refCon = Unmanaged.passUnretained(box).toOpaque()
-            return AudioConverterFillComplexBuffer(
-                converter,
-                opusConverterInputProc,
-                refCon,
-                &outputPacketCount,
-                buffer.mutableAudioBufferList,
-                nil
-            )
+            return withExtendedLifetime(box) {
+                let refCon = Unmanaged.passUnretained(box).toOpaque()
+                return AudioConverterFillComplexBuffer(
+                    converter,
+                    opusConverterInputProc,
+                    refCon,
+                    &outputPacketCount,
+                    buffer.mutableAudioBufferList,
+                    nil
+                )
+            }
         }
 
         if status != noErr && outputPacketCount == 0 {
@@ -540,14 +542,12 @@ private func opusConverterInputProc(
     ioData.pointee.mBuffers.mData = box.pointer
 
     if let outDesc = outDataPacketDescription {
-        box.packetDesc = AudioStreamPacketDescription(
+        box.packetDesc.pointee = AudioStreamPacketDescription(
             mStartOffset: 0,
             mVariableFramesInPacket: box.frames,
             mDataByteSize: UInt32(box.byteCount)
         )
-        withUnsafeMutablePointer(to: &box.packetDesc) { ptr in
-            outDesc.pointee = ptr
-        }
+        outDesc.pointee = box.packetDesc
     }
     return noErr
 }
@@ -558,12 +558,19 @@ private final class OpusInputPacketBox {
     let frames: UInt32
     let channels: UInt32
     var consumed = false
-    var packetDesc = AudioStreamPacketDescription()
+    let packetDesc: UnsafeMutablePointer<AudioStreamPacketDescription>
 
     init(pointer: UnsafeMutableRawPointer?, byteCount: Int, frames: UInt32, channels: UInt32) {
         self.pointer = pointer
         self.byteCount = byteCount
         self.frames = frames
         self.channels = channels
+        self.packetDesc = .allocate(capacity: 1)
+        self.packetDesc.initialize(to: AudioStreamPacketDescription())
+    }
+
+    deinit {
+        packetDesc.deinitialize(count: 1)
+        packetDesc.deallocate()
     }
 }
