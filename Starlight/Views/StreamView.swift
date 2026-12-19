@@ -1,0 +1,142 @@
+import SwiftUI
+
+struct StreamView: View {
+    let context: ActiveStreamContext
+    @Bindable var model: AppModel
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.displayScale) private var displayScale
+
+    @State private var session: MoonlightSession
+    @State private var showStatsOverlay: Bool
+    @State private var scalingMode: VideoScalingMode
+    @State private var touchMode: TouchInputMode
+    @State private var showSoftwareKeyboard = false
+    @State private var hasStarted = false
+
+    init(context: ActiveStreamContext, model: AppModel) {
+        self.context = context
+        self.model = model
+        self._session = State(initialValue: MoonlightSession(httpClient: model.httpClient))
+        self._showStatsOverlay = State(initialValue: model.settings.showStatsOverlay)
+        self._scalingMode = State(initialValue: model.settings.videoScaling)
+        self._touchMode = State(initialValue: model.settings.touchMode)
+    }
+
+    private var shouldShowOnScreenControls: Bool {
+        guard session.state == .streaming else { return false }
+        switch model.settings.onScreenControls {
+        case .off: return false
+        case .auto: return session.connectedControllerCount == 0
+        case .simple, .full: return true
+        }
+    }
+
+    var body: some View {
+        GeometryReader { proxy in
+            ZStack {
+                Color.black
+                    .ignoresSafeArea()
+
+                VideoDisplayView(scalingMode: scalingMode) { layer in
+                    session.attach(displayLayer: layer)
+                }
+                .ignoresSafeArea()
+
+                TouchMouseInputView(
+                    isEnabled: session.state == .streaming,
+                    touchMode: touchMode,
+                    onEdgeSwipeDisconnect: {
+                        session.disconnect()
+                        dismiss()
+                    }
+                )
+                .ignoresSafeArea()
+
+                if shouldShowOnScreenControls {
+                    OnScreenControlsView(
+                        level: model.settings.onScreenControls,
+                        swapABXY: model.settings.swapABXYButtons
+                    )
+                }
+
+                SoftwareKeyboardBridge(isPresented: $showSoftwareKeyboard)
+                    .frame(width: 0, height: 0)
+                    .allowsHitTesting(false)
+
+                StreamSystemChromeModifier()
+                    .frame(width: 0, height: 0)
+                    .allowsHitTesting(false)
+
+                StreamOverlayView(
+                    session: session,
+                    showStatsOverlay: $showStatsOverlay,
+                    scalingMode: $scalingMode,
+                    touchMode: $touchMode,
+                    showSoftwareKeyboard: $showSoftwareKeyboard,
+                    onResumeAfterBackground: {
+                        session.resumeAfterBackground()
+                    },
+                    onDisconnect: {
+                        session.disconnect()
+                        dismiss()
+                    },
+                    onQuitAndDisconnect: {
+                        Task {
+                            let err = await session.quitAppAndDisconnect()
+                            if let err {
+                                model.bannerError = err
+                            }
+                            await model.refreshHost(context.host.id)
+                            dismiss()
+                        }
+                    }
+                )
+            }
+            .onAppear {
+                StarlightAppDelegate.lockLandscape(true)
+                UIApplication.shared.isIdleTimerDisabled = true
+                if !hasStarted {
+                    hasStarted = true
+                    let pixelSize = CGSize(
+                        width: max(proxy.size.width, 320) * displayScale,
+                        height: max(proxy.size.height, 240) * displayScale
+                    )
+                    let safeInsets = proxy.safeAreaInsets
+                    let safePixelSize = CGSize(
+                        width: max(320, proxy.size.width - safeInsets.leading - safeInsets.trailing) * displayScale,
+                        height: max(240, proxy.size.height - safeInsets.top - safeInsets.bottom) * displayScale
+                    )
+                    session.start(
+                        host: context.host,
+                        app: context.app,
+                        settings: model.settings,
+                        nativeSize: pixelSize,
+                        safeAreaSize: safePixelSize,
+                        displaySupportsHDR: model.displaySupportsHDR,
+                        isResume: context.isResume
+                    )
+                }
+            }
+            .onDisappear {
+                UIApplication.shared.isIdleTimerDisabled = false
+                StarlightAppDelegate.lockLandscape(false)
+                if session.state != .idle {
+                    session.disconnect()
+                }
+            }
+            .onChange(of: scenePhase) { _, newPhase in
+                if newPhase == .background {
+                    session.handleDidEnterBackground()
+                }
+            }
+            .onChange(of: session.state) { _, newState in
+                if case .ended(nil) = newState {
+                    dismiss()
+                }
+            }
+        }
+        .statusBarHidden(true)
+        .persistentSystemOverlays(.hidden)
+    }
+}
