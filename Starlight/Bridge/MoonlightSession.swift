@@ -326,6 +326,12 @@ final class MoonlightSession {
         }
     }
 
+    #if DEBUG
+    func enterDemoStreaming() {
+        state = .streaming
+    }
+    #endif
+
     func attach(displayLayer: AVSampleBufferDisplayLayer?) {
         videoDecoder.attach(displayLayer: displayLayer)
     }

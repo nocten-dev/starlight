@@ -47,6 +47,7 @@ final class AppModel {
     private let settingsStore: SettingsStore
     private var inFlightBoxArtKeys: Set<String> = []
     private var demoMode = false
+    private(set) var demoStream = false
 
     init(
         settingsStore: SettingsStore = SettingsStore(),
@@ -485,6 +486,9 @@ final class AppModel {
         case "pairing-pin":
             selectedHostID = nil
             pairingTargetHost = livingRoom
+        case "stream":
+            demoStream = true
+            activeStream = ActiveStreamContext(host: workstation, app: appsByHostID[workstation.id]![0], isResume: false)
         default:
             break
         }

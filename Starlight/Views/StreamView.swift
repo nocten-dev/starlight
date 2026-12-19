@@ -104,6 +104,13 @@ struct StreamView: View {
                 session.attach(displayLayer: layer)
             }
 
+            #if DEBUG
+            if model.demoStream {
+                StreamDemoVideoCard()
+                    .allowsHitTesting(false)
+            }
+            #endif
+
             TouchMouseInputView(
                 isEnabled: session.state == .streaming,
                 touchMode: touchMode,
@@ -251,6 +258,12 @@ struct StreamView: View {
                     session = created
                     activeSession = created
                 }
+                #if DEBUG
+                if model.demoStream {
+                    hasStarted = true
+                    activeSession.enterDemoStreaming()
+                }
+                #endif
                 if !hasStarted {
                     hasStarted = true
                     let pixelSize = CGSize(
