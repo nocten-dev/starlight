@@ -1,0 +1,328 @@
+import Network
+import XCTest
+@testable import Starlight
+
+final class LocalMockHostTests: XCTestCase {
+    private final class MockSunshineTransport: HostTransport, @unchecked Sendable {
+        let serverIdentity: ClientIdentityMaterial
+        let expectedPin: String
+        private let lock = NSLock()
+
+        private var aesKey = Data()
+        private var clientCertDER = Data()
+        private var clientCertSignature = Data()
+        private var serverChallenge = Data()
+        private var serverSecret = Data()
+        private var paired = false
+        private(set) var unpairCallCount = 0
+        private(set) var launchedPaths: [String] = []
+
+        init(serverIdentity: ClientIdentityMaterial, expectedPin: String) {
+            self.serverIdentity = serverIdentity
+            self.expectedPin = expectedPin
+        }
+
+        func send(_ request: HostHTTPRequest) async throws -> Data {
+            let comps = URLComponents(url: request.url, resolvingAgainstBaseURL: false)
+            let path = comps?.path ?? ""
+            var query: [String: String] = [:]
+            for item in comps?.queryItems ?? [] {
+                query[item.name] = item.value ?? ""
+            }
+
+            switch path {
+            case "/serverinfo":
+                let pairFlag = isPaired() ? "1" : "0"
+                return xml("""
+                <root status_code="200">
+                  <hostname>MockPC</hostname>
+                  <appversion>7.1.431.-1</appversion>
+                  <GfeVersion>3.23.0.74</GfeVersion>
+                  <uniqueid>MOCKHOST00001234</uniqueid>
+                  <HttpsPort>47984</HttpsPort>
+                  <PairStatus>\(pairFlag)</PairStatus>
+                  <currentgame>0</currentgame>
+                  <state>SUNSHINE_SERVER_FREE</state>
+                  <ServerCodecModeSupport>259</ServerCodecModeSupport>
+                </root>
+                """)
+
+            case "/pair":
+                return try handlePair(query: query, scheme: request.url.scheme ?? "http")
+
+            case "/unpair":
+                lock.withLock {
+                    unpairCallCount += 1
+                    paired = false
+                }
+                return xml("<root status_code=\"200\"/>")
+
+            case "/applist":
+                guard isPaired() else {
+                    return xml("<root status_code=\"401\" status_message=\"Not paired\"/>")
+                }
+                return xml("""
+                <root status_code="200">
+                  <App><ID>10</ID><AppTitle>Desktop</AppTitle><IsHdrSupported>1</IsHdrSupported></App>
+                  <App><ID>20</ID><AppTitle>Steam</AppTitle><IsHdrSupported>0</IsHdrSupported></App>
+                </root>
+                """)
+
+            case "/launch", "/resume":
+                lock.withLock {
+                    launchedPaths.append(path)
+                }
+                let tag = path == "/resume" ? "<resume>1</resume>" : "<gamesession>1</gamesession>"
+                return xml("""
+                <root status_code="200">
+                  \(tag)
+                  <sessionUrl0>rtsp://127.0.0.1:48010</sessionUrl0>
+                </root>
+                """)
+
+            case "/cancel":
+                return xml("<root status_code=\"200\"><cancel>1</cancel></root>")
+
+            default:
+                return xml("<root status_code=\"404\" status_message=\"Not found\"/>")
+            }
+        }
+
+        private func isPaired() -> Bool {
+            lock.lock()
+            defer { lock.unlock() }
+            return paired
+        }
+
+        private func handlePair(query: [String: String], scheme: String) throws -> Data {
+            if query["phrase"] == "getservercert" {
+                guard let saltHex = query["salt"],
+                      let salt = PairingCrypto.hexDecode(saltHex),
+                      let certHex = query["clientcert"],
+                      let certPEMData = PairingCrypto.hexDecode(certHex),
+                      let certPEM = String(data: certPEMData, encoding: .utf8) else {
+                    return xml("<root status_code=\"200\"><paired>0</paired></root>")
+                }
+                let der = try PairingCrypto.pemToDER(certPEM)
+                let sig = try PairingCrypto.extractX509Signature(fromDER: der)
+                let derivedKey = PairingCrypto.deriveAESKey(salt: salt, pin: expectedPin)
+
+                lock.lock()
+                aesKey = derivedKey
+                clientCertDER = der
+                clientCertSignature = sig
+                lock.unlock()
+
+                let serverCertHex = PairingCrypto.hexEncode(Data(serverIdentity.certificatePEM.utf8))
+                return xml("<root status_code=\"200\"><paired>1</paired><plaincert>\(serverCertHex)</plaincert></root>")
+            }
+
+            if let challengeHex = query["clientchallenge"],
+               let encChallenge = PairingCrypto.hexDecode(challengeHex) {
+                lock.lock()
+                let key = aesKey
+                lock.unlock()
+
+                let clientChallenge = try PairingCrypto.aesECBDecrypt(key: key, ciphertext: encChallenge)
+                let newServerSecret = try PairingCrypto.generateRandomBytes(count: 16)
+                let newServerChallenge = try PairingCrypto.generateRandomBytes(count: 16)
+
+                lock.lock()
+                serverSecret = newServerSecret
+                serverChallenge = newServerChallenge
+                lock.unlock()
+
+                let hash = PairingCrypto.computeChallengeHash(
+                    challenge: clientChallenge,
+                    certSignature: serverIdentity.certificateSignature,
+                    secret: newServerSecret
+                )
+                var plain = Data(capacity: 48)
+                plain.append(hash)
+                plain.append(newServerChallenge)
+                let encResp = try PairingCrypto.aesECBEncrypt(key: key, plaintext: plain)
+                let respHex = PairingCrypto.hexEncode(encResp)
+                return xml("<root status_code=\"200\"><paired>1</paired><challengeresponse>\(respHex)</challengeresponse></root>")
+            }
+
+            if let respHex = query["serverchallengeresp"],
+               let encClientHash = PairingCrypto.hexDecode(respHex) {
+                lock.lock()
+                let key = aesKey
+                let secret = serverSecret
+                lock.unlock()
+
+                // Decrypt client hash (validates AES key match in real server)
+                _ = try PairingCrypto.aesECBDecrypt(key: key, ciphertext: encClientHash)
+                let serverSig = try PairingCrypto.signSecret(secret, with: serverIdentity.privateKey)
+                var payload = Data(capacity: secret.count + serverSig.count)
+                payload.append(secret)
+                payload.append(serverSig)
+                let payloadHex = PairingCrypto.hexEncode(payload)
+                return xml("<root status_code=\"200\"><paired>1</paired><pairingsecret>\(payloadHex)</pairingsecret></root>")
+            }
+
+            if let clientSecretHex = query["clientpairingsecret"],
+               let raw = PairingCrypto.hexDecode(clientSecretHex),
+               raw.count > 16 {
+                let cSecret = Data(raw.prefix(16))
+                let cSig = Data(raw.dropFirst(16))
+                lock.lock()
+                let cCertDER = clientCertDER
+                lock.unlock()
+
+                let ok = try PairingCrypto.verifySignature(cSig, over: cSecret, usingCertificateDER: cCertDER)
+                return xml("<root status_code=\"200\"><paired>\(ok ? 1 : 0)</paired></root>")
+            }
+
+            if query["phrase"] == "pairchallenge" && scheme == "https" {
+                lock.lock()
+                paired = true
+                lock.unlock()
+                return xml("<root status_code=\"200\"><paired>1</paired></root>")
+            }
+
+            return xml("<root status_code=\"200\"><paired>0</paired></root>")
+        }
+
+        private func xml(_ body: String) -> Data {
+            Data(body.utf8)
+        }
+    }
+
+    func testFullFiveStagePairingHandshakeAndAppOperations() async throws {
+        let serverIdentity = try ClientIdentityStore.generateEphemeral(uniqueId: "SERVER0000000001")
+        let transport = MockSunshineTransport(serverIdentity: serverIdentity, expectedPin: "4829")
+        let identityStore = ClientIdentityStore(service: "com.patrickhere.starlight.mocktest.\(UUID().uuidString)")
+        defer { identityStore.deleteAll() }
+
+        let client = HostHTTPClient(transport: transport, identityStore: identityStore)
+        let pairing = PairingService(client: client, identityStore: identityStore)
+        let host = Host(name: "MockPC", address: "127.0.0.1")
+
+        let outcome = try await pairing.pair(host: host, pin: "4829")
+        XCTAssertEqual(outcome.serverInfo.hostname, "MockPC")
+        XCTAssertEqual(outcome.serverCertPEM, serverIdentity.certificatePEM)
+        XCTAssertEqual(transport.unpairCallCount, 0)
+
+        var pairedHost = host
+        pairedHost.isPaired = true
+        pairedHost.serverCertPEM = outcome.serverCertPEM
+
+        let apps = try await client.fetchAppList(host: pairedHost)
+        XCTAssertEqual(apps.map(\.title), ["Desktop", "Steam"])
+
+        let launch = try await client.launchOrResumeApp(
+            host: pairedHost,
+            appId: 10,
+            settings: .default,
+            nativeSize: CGSize(width: 1920, height: 1080),
+            riKeyHex: "0123456789ABCDEF0123456789ABCDEF",
+            riKeyId: 42,
+            isResume: false
+        )
+        XCTAssertTrue(launch.gameSessionActive)
+        XCTAssertEqual(launch.sessionURL, "rtsp://127.0.0.1:48010")
+
+        let cancelled = try await client.cancelApp(host: pairedHost)
+        XCTAssertTrue(cancelled)
+    }
+
+    func testWrongPinFailsAndTriggersUnpair() async throws {
+        let serverIdentity = try ClientIdentityStore.generateEphemeral(uniqueId: "SERVER0000000002")
+        let transport = MockSunshineTransport(serverIdentity: serverIdentity, expectedPin: "9999")
+        let identityStore = ClientIdentityStore(service: "com.patrickhere.starlight.mocktest.\(UUID().uuidString)")
+        defer { identityStore.deleteAll() }
+
+        let client = HostHTTPClient(transport: transport, identityStore: identityStore)
+        let pairing = PairingService(client: client, identityStore: identityStore)
+        let host = Host(name: "MockPC", address: "127.0.0.1")
+
+        do {
+            _ = try await pairing.pair(host: host, pin: "1111")
+            XCTFail("Expected pairingPinMismatch error")
+        } catch let error as StreamError {
+            XCTAssertEqual(error, .pairingPinMismatch)
+            XCTAssertEqual(transport.unpairCallCount, 1)
+        }
+    }
+
+    func testRealLoopbackHTTPServerInfo() async throws {
+        let xmlResponse = """
+        <root status_code="200"><hostname>LoopbackPC</hostname><appversion>7.1.431.-1</appversion><uniqueid>LOOPBACK00000001</uniqueid><PairStatus>0</PairStatus></root>
+        """
+        let server = try LocalLoopbackHTTPServer(responseBody: Data(xmlResponse.utf8))
+        let port = try await server.start()
+        defer { server.stop() }
+
+        let identityStore = ClientIdentityStore(service: "com.patrickhere.starlight.loopback.\(UUID().uuidString)")
+        defer { identityStore.deleteAll() }
+
+        let client = HostHTTPClient(identityStore: identityStore)
+        let host = Host(name: "Loopback", address: "127.0.0.1", httpPort: port)
+        let info = try await client.fetchServerInfo(host: host, useHTTPS: false)
+        XCTAssertEqual(info.hostname, "LoopbackPC")
+        XCTAssertEqual(info.uniqueId, "LOOPBACK00000001")
+    }
+}
+
+private final class LocalLoopbackHTTPServer: @unchecked Sendable {
+    private let responseBody: Data
+    private let queue = DispatchQueue(label: "com.patrickhere.starlight.loopbackserver")
+    private var listener: NWListener?
+
+    init(responseBody: Data) throws {
+        self.responseBody = responseBody
+    }
+
+    func start() async throws -> Int {
+        let params = NWParameters.tcp
+        params.requiredLocalEndpoint = NWEndpoint.hostPort(host: .ipv4(.loopback), port: .any)
+        let listener = try NWListener(using: params)
+        self.listener = listener
+
+        let body = self.responseBody
+        let queue = self.queue
+        listener.newConnectionHandler = { connection in
+            connection.start(queue: queue)
+            connection.receive(minimumIncompleteLength: 1, maximumLength: 4096) { _, _, _, _ in
+                let header = "HTTP/1.1 200 OK\r\nContent-Type: application/xml\r\nContent-Length: \(body.count)\r\nConnection: close\r\n\r\n"
+                var payload = Data(header.utf8)
+                payload.append(body)
+                connection.send(content: payload, completion: .contentProcessed { _ in
+                    connection.cancel()
+                })
+            }
+        }
+
+        return try await withCheckedThrowingContinuation { continuation in
+            final class Gate: @unchecked Sendable {
+                var done = false
+            }
+            let gate = Gate()
+            listener.stateUpdateHandler = { state in
+                guard !gate.done else { return }
+                switch state {
+                case .ready:
+                    gate.done = true
+                    if let port = listener.port?.rawValue {
+                        continuation.resume(returning: Int(port))
+                    } else {
+                        continuation.resume(throwing: StreamError.invalidResponse("no loopback port"))
+                    }
+                case .failed(let err):
+                    gate.done = true
+                    continuation.resume(throwing: err)
+                default:
+                    break
+                }
+            }
+            listener.start(queue: queue)
+        }
+    }
+
+    func stop() {
+        listener?.cancel()
+        listener = nil
+    }
+}
