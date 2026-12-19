@@ -1,5 +1,9 @@
 import SwiftUI
 
+enum StreamRailMetrics {
+    static let width: CGFloat = 68
+}
+
 enum StreamRailButton: String, CaseIterable, Identifiable, Equatable, Sendable {
     case keyboard
     case touchMode
@@ -124,7 +128,7 @@ struct StreamSideRailView: View {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    static let railWidth: CGFloat = 68
+    static let railWidth = StreamRailMetrics.width
 
     var body: some View {
         VStack {
