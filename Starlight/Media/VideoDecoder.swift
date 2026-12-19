@@ -352,7 +352,8 @@ final class VideoDecoder: @unchecked Sendable {
 
         var extensions: [CFString: Any] = [
             kCMFormatDescriptionExtension_FormatName: "av01",
-            kCMFormatDescriptionExtension_Depth: 24,
+            kCMFormatDescriptionExtension_Depth: Int(seqHeader.bitDepth) * 3,
+            kCMFormatDescriptionExtension_FullRangeVideo: seqHeader.colorRangeFull,
             kCMFormatDescriptionExtension_SampleDescriptionExtensionAtoms: [
                 "av1C": seqHeader.makeAV1CBox()
             ],
