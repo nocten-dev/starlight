@@ -19,6 +19,7 @@ struct StreamView: View {
     @State private var hinge: DeviceHinge?
     @State private var hingeReported = false
     @State private var pose: StreamPose = .overlay
+    @State private var deckMode: StreamDeckMode = .gamepad
 
     init(context: ActiveStreamContext, model: AppModel, onClose: @escaping () -> Void = {}) {
         self.context = context
@@ -59,6 +60,41 @@ struct StreamView: View {
             await model.refreshHost(context.host.id)
             closeStream()
         }
+    }
+
+    @ViewBuilder
+    private func gamepadControls(_ session: MoonlightSession, pose: StreamPose) -> some View {
+        if let level = StreamControlsPolicy.gamepadLevel(
+            pose: pose,
+            setting: model.settings.onScreenControls,
+            streaming: session.state == .streaming,
+            controllerCount: session.connectedControllerCount
+        ) {
+            OnScreenControlsView(
+                level: level,
+                swapABXY: model.settings.swapABXYButtons,
+                physicalGamepadMask: session.activePhysicalGamepadMask,
+                multiController: model.settings.multiController
+            )
+        }
+    }
+
+    private func trackpadSurface(_ session: MoonlightSession) -> some View {
+        TouchMouseInputView(
+            isEnabled: session.state == .streaming,
+            touchMode: .trackpad,
+            scalingMode: scalingMode,
+            videoSize: CGSize(
+                width: max(session.stats.width, 0),
+                height: max(session.stats.height, 0)
+            ),
+            onEdgeSwipeDisconnect: {
+                disconnect(session)
+            },
+            onTouchActivity: {
+                revealRailTemporarily()
+            }
+        )
     }
 
     private func videoSurface(_ session: MoonlightSession) -> some View {
@@ -121,19 +157,21 @@ struct StreamView: View {
                             videoSurface(session)
                                 .streamRole(.video)
 
-                            if let level = StreamControlsPolicy.gamepadLevel(
-                                pose: activePose,
-                                setting: model.settings.onScreenControls,
-                                streaming: session.state == .streaming,
-                                controllerCount: session.connectedControllerCount
-                            ) {
-                                OnScreenControlsView(
-                                    level: level,
-                                    swapABXY: model.settings.swapABXYButtons,
-                                    physicalGamepadMask: session.activePhysicalGamepadMask,
-                                    multiController: model.settings.multiController
+                            if activePose == .laptop || activePose == .book {
+                                StreamControlDeck(
+                                    mode: $deckMode,
+                                    showSoftwareKeyboard: $showSoftwareKeyboard,
+                                    gamepad: {
+                                        gamepadControls(session, pose: activePose)
+                                    },
+                                    trackpad: {
+                                        trackpadSurface(session)
+                                    }
                                 )
                                 .streamRole(.controls)
+                            } else {
+                                gamepadControls(session, pose: activePose)
+                                    .streamRole(.controls)
                             }
 
                             StreamOverlayView(
@@ -183,6 +221,12 @@ struct StreamView: View {
                         railRevealedByTouch = false
                     }
                 }
+            }
+            .onChange(of: showSoftwareKeyboard) { _, shown in
+                deckMode = StreamDeckPolicy.mode(keyboardShown: shown, current: deckMode)
+            }
+            .onChange(of: deckMode) { _, mode in
+                showSoftwareKeyboard = StreamDeckPolicy.keyboardWanted(for: mode)
             }
             .onHingeChange { _, new in
                 hinge = new.hinge
