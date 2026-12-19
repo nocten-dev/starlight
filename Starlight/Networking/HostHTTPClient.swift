@@ -175,6 +175,7 @@ final class HostHTTPClient: Sendable {
         settings: StreamSettings,
         nativeSize: CGSize,
         safeAreaSize: CGSize? = nil,
+        hdrRequested: Bool = false,
         riKeyHex: String,
         riKeyId: UInt32,
         isResume: Bool
@@ -196,13 +197,26 @@ final class HostHTTPClient: Sendable {
             URLQueryItem(name: "additionalStates", value: "1"),
             URLQueryItem(name: "sops", value: settings.optimizeGameSettings ? "1" : "0"),
             URLQueryItem(name: "rikey", value: riKeyHex),
-            URLQueryItem(name: "rikeyid", value: String(riKeyId)),
+            URLQueryItem(name: "rikeyid", value: String(riKeyId))
+        ]
+
+        if hdrRequested {
+            items.append(contentsOf: [
+                URLQueryItem(name: "hdrMode", value: "1"),
+                URLQueryItem(name: "clientHdrCapVersion", value: "0"),
+                URLQueryItem(name: "clientHdrCapSupportedFlagsInUint32", value: "0"),
+                URLQueryItem(name: "clientHdrCapMetaDataId", value: "NV_STATIC_METADATA_TYPE_1"),
+                URLQueryItem(name: "clientHdrCapDisplayData", value: "0x0x0x0x0x0x0x0x0x0x0")
+            ])
+        }
+
+        items.append(contentsOf: [
             URLQueryItem(name: "localAudioPlayMode", value: settings.playAudioOnPC ? "1" : "0"),
             URLQueryItem(name: "surroundAudioInfo", value: String(settings.audioChannels.surroundAudioInfoParameter)),
             URLQueryItem(name: "remoteControllersBitmap", value: "1"),
             URLQueryItem(name: "gcmap", value: "1"),
             URLQueryItem(name: "gcpersist", value: "1")
-        ]
+        ])
 
         if let extraParams = LiGetLaunchUrlQueryParameters() {
             let extra = String(cString: extraParams)

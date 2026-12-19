@@ -16,6 +16,7 @@ final class LocalMockHostTests: XCTestCase {
         private var paired = false
         private(set) var unpairCallCount = 0
         private(set) var launchedPaths: [String] = []
+        private(set) var lastLaunchQuery: [String: String] = [:]
 
         init(serverIdentity: ClientIdentityMaterial, expectedPin: String) {
             self.serverIdentity = serverIdentity
@@ -71,6 +72,7 @@ final class LocalMockHostTests: XCTestCase {
             case "/launch", "/resume":
                 lock.withLock {
                     launchedPaths.append(path)
+                    lastLaunchQuery = query
                 }
                 let tag = path == "/resume" ? "<resume>1</resume>" : "<gamesession>1</gamesession>"
                 return xml("""
@@ -217,12 +219,27 @@ final class LocalMockHostTests: XCTestCase {
             appId: 10,
             settings: .default,
             nativeSize: CGSize(width: 1920, height: 1080),
+            hdrRequested: false,
             riKeyHex: "0123456789ABCDEF0123456789ABCDEF",
             riKeyId: 42,
             isResume: false
         )
         XCTAssertTrue(launch.gameSessionActive)
         XCTAssertEqual(launch.sessionURL, "rtsp://127.0.0.1:48010")
+        XCTAssertNil(transport.lastLaunchQuery["hdrMode"])
+
+        _ = try await client.launchOrResumeApp(
+            host: pairedHost,
+            appId: 10,
+            settings: .default,
+            nativeSize: CGSize(width: 1920, height: 1080),
+            hdrRequested: true,
+            riKeyHex: "0123456789ABCDEF0123456789ABCDEF",
+            riKeyId: 43,
+            isResume: true
+        )
+        XCTAssertEqual(transport.lastLaunchQuery["hdrMode"], "1")
+        XCTAssertEqual(transport.lastLaunchQuery["clientHdrCapMetaDataId"], "NV_STATIC_METADATA_TYPE_1")
 
         let cancelled = try await client.cancelApp(host: pairedHost)
         XCTAssertTrue(cancelled)

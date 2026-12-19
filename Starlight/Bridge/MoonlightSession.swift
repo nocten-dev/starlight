@@ -470,6 +470,9 @@ final class MoonlightSession {
         }
 
         do {
+            let capabilities = HardwareVideoCapabilities.current(displaySupportsHDR: displaySupportsHDR)
+            let negotiated = VideoCodecNegotiator.negotiate(settings: settings, capabilities: capabilities)
+
             let riKey = try PairingCrypto.generateRandomBytes(count: 16)
             let riKeyHex = PairingCrypto.hexEncode(riKey).uppercased()
             let riKeyId = UInt32.random(in: 1...UInt32(Int32.max))
@@ -480,6 +483,7 @@ final class MoonlightSession {
                 settings: settings,
                 nativeSize: nativeSize,
                 safeAreaSize: safeAreaSize,
+                hdrRequested: negotiated.hdrRequested,
                 riKeyHex: riKeyHex,
                 riKeyId: riKeyId,
                 isResume: isResume
@@ -493,8 +497,6 @@ final class MoonlightSession {
                 customWidth: settings.customWidth,
                 customHeight: settings.customHeight
             )
-            let capabilities = HardwareVideoCapabilities.current(displaySupportsHDR: displaySupportsHDR)
-            let negotiated = VideoCodecNegotiator.negotiate(settings: settings, capabilities: capabilities)
 
             let bridgeTarget = MoonlightCallbackBridge(
                 decoder: videoDecoder,
