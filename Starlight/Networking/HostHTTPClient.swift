@@ -176,12 +176,18 @@ final class HostHTTPClient: Sendable {
         appId: Int,
         settings: StreamSettings,
         nativeSize: CGSize,
+        safeAreaSize: CGSize? = nil,
         riKeyHex: String,
         riKeyId: UInt32,
         isResume: Bool
     ) async throws -> LaunchSessionResult {
         let identity = try identityStore.loadOrCreate()
-        let dims = settings.resolution.dimensions(nativeSize: nativeSize)
+        let dims = settings.resolution.dimensions(
+            nativeSize: nativeSize,
+            safeAreaSize: safeAreaSize,
+            customWidth: settings.customWidth,
+            customHeight: settings.customHeight
+        )
         let mode = "\(dims.width)x\(dims.height)x\(settings.fps.rawValue)"
 
         var items: [URLQueryItem] = [
@@ -190,11 +196,11 @@ final class HostHTTPClient: Sendable {
             URLQueryItem(name: "appid", value: String(appId)),
             URLQueryItem(name: "mode", value: mode),
             URLQueryItem(name: "additionalStates", value: "1"),
-            URLQueryItem(name: "sops", value: "0"),
+            URLQueryItem(name: "sops", value: settings.optimizeGameSettings ? "1" : "0"),
             URLQueryItem(name: "rikey", value: riKeyHex),
             URLQueryItem(name: "rikeyid", value: String(riKeyId)),
-            URLQueryItem(name: "localAudioPlayMode", value: "0"),
-            URLQueryItem(name: "surroundAudioInfo", value: "196610"),
+            URLQueryItem(name: "localAudioPlayMode", value: settings.playAudioOnPC ? "1" : "0"),
+            URLQueryItem(name: "surroundAudioInfo", value: String(settings.audioChannels.surroundAudioInfoParameter)),
             URLQueryItem(name: "remoteControllersBitmap", value: "1"),
             URLQueryItem(name: "gcmap", value: "1"),
             URLQueryItem(name: "gcpersist", value: "1")
