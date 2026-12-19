@@ -17,6 +17,7 @@ struct StreamView: View {
     @State private var railRevealedByTouch = false
     @State private var railDimTask: Task<Void, Never>?
     @State private var hinge: DeviceHinge?
+    @State private var hingeReported = false
     @State private var pose: StreamPose = .overlay
 
     init(context: ActiveStreamContext, model: AppModel, onClose: @escaping () -> Void = {}) {
@@ -99,7 +100,11 @@ struct StreamView: View {
 
     var body: some View {
         GeometryReader { proxy in
-            let foldPresent = !proxy.reservedRegions(kind: .division, options: .includeInactive).isEmpty
+            let foldPresent = StreamOrientationPolicy.foldPresent(
+                hingeReported: hingeReported,
+                hingeStatus: StreamHingeStatus(hinge?.status),
+                regionPresent: !proxy.reservedRegions(kind: .division, options: .includeInactive).isEmpty
+            )
             ZStack {
                 Color.black
                     .ignoresSafeArea()
@@ -185,6 +190,7 @@ struct StreamView: View {
             }
             .onHingeChange { _, new in
                 hinge = new.hinge
+                hingeReported = true
             }
             .onChange(of: foldPresent, initial: true) { _, present in
                 StarlightAppDelegate.lockLandscape(!present)

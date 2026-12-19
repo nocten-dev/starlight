@@ -31,6 +31,14 @@ final class StarlightAppDelegate: NSObject, UIApplicationDelegate {
 }
 
 enum StreamOrientationPolicy {
+    static func foldPresent(hingeReported: Bool, hingeStatus: StreamHingeStatus, regionPresent: Bool) -> Bool {
+        guard hingeReported else { return regionPresent }
+        switch hingeStatus {
+        case .partiallyOpen, .fullyOpen: return true
+        case .closed, .unknown: return false
+        }
+    }
+
     static func mask(foldPresent: Bool) -> UIInterfaceOrientationMask {
         foldPresent ? [.portrait, .landscapeLeft, .landscapeRight] : [.landscapeLeft, .landscapeRight]
     }

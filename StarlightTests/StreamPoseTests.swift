@@ -136,4 +136,14 @@ final class StreamPoseTests: XCTestCase {
         XCTAssertTrue(StreamOrientationPolicy.mask(foldPresent: true).contains(.portrait))
         XCTAssertTrue(StreamOrientationPolicy.mask(foldPresent: true).contains(.landscapeLeft))
     }
+
+    func testFoldPresenceFollowsHingeOnceReportedAndRegionsBeforeThat() {
+        let policy = StreamOrientationPolicy.self
+        XCTAssertTrue(policy.foldPresent(hingeReported: false, hingeStatus: .unknown, regionPresent: true))
+        XCTAssertFalse(policy.foldPresent(hingeReported: false, hingeStatus: .unknown, regionPresent: false))
+        XCTAssertTrue(policy.foldPresent(hingeReported: true, hingeStatus: .partiallyOpen, regionPresent: false))
+        XCTAssertTrue(policy.foldPresent(hingeReported: true, hingeStatus: .fullyOpen, regionPresent: false))
+        XCTAssertFalse(policy.foldPresent(hingeReported: true, hingeStatus: .closed, regionPresent: true))
+        XCTAssertFalse(policy.foldPresent(hingeReported: true, hingeStatus: .unknown, regionPresent: true))
+    }
 }
