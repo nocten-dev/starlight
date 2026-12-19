@@ -23,24 +23,47 @@ final class StreamPoseFramesTests: XCTestCase {
         XCTAssertNil(frames.rail)
     }
 
-    func testUprightSplitsAtFoldMidlineWithNoGapWhenFlat() {
+    func testUprightPinsTheVideoToTheTopAndGivesTheDeckTheRest() {
         let size = CGSize(width: 669, height: 951)
         let fold = StreamFold(frame: CGRect(x: 0, y: 455, width: 669, height: 41), isActive: false)
         let frames = StreamPoseResolver.frames(for: .upright, inputs: inputs(size: size, fold: fold), hasRail: true)
-        XCTAssertEqual(frames.video, CGRect(x: 0, y: 0, width: 669 - rail, height: 475.5))
-        XCTAssertEqual(frames.rail, CGRect(x: 669 - rail, y: 0, width: rail, height: 475.5))
-        XCTAssertEqual(frames.controls, CGRect(x: 0, y: 475.5, width: 669, height: 475.5))
+        let width = 669 - rail
+        XCTAssertEqual(frames.video, CGRect(x: 0, y: 0, width: width, height: width * 9.0 / 16.0))
+        XCTAssertEqual(frames.rail?.minX, width)
+        XCTAssertEqual(frames.rail?.minY, 0)
+        XCTAssertGreaterThanOrEqual(frames.rail?.height ?? 0, StreamPoseResolver.minimumRailHeight)
+        XCTAssertEqual(frames.controls.minY, max(frames.video.maxY, frames.rail?.maxY ?? 0))
+        XCTAssertEqual(frames.controls.maxY, 951)
+        XCTAssertEqual(frames.controls.width, 669)
     }
 
-    func testLaptopLeavesFoldStripBetweenVideoAndControls() {
+    func testUprightWithoutRailLetsTheDeckStartRightUnderTheVideo() {
+        let size = CGSize(width: 669, height: 951)
+        let frames = StreamPoseResolver.frames(for: .upright, inputs: inputs(size: size, fold: nil), hasRail: false)
+        XCTAssertEqual(frames.video, CGRect(x: 0, y: 0, width: 669, height: 669.0 * 9.0 / 16.0))
+        XCTAssertEqual(frames.controls.minY, frames.video.maxY)
+    }
+
+    func testLaptopPinsTheVideoToTheTopAndKeepsTheDeckOnTheFlatHalf() {
         let size = CGSize(width: 669, height: 951)
         let fold = StreamFold(frame: CGRect(x: 0, y: 455, width: 669, height: 41), isActive: true)
         let frames = StreamPoseResolver.frames(for: .laptop, inputs: inputs(size: size, fold: fold), hasRail: true)
-        XCTAssertEqual(frames.video.maxY, 455)
-        XCTAssertEqual(frames.controls.minY, 496)
-        XCTAssertEqual(frames.controls.maxY, 951)
-        XCTAssertEqual(frames.controls.width, 669)
+        XCTAssertEqual(frames.video.minY, 0)
+        XCTAssertLessThanOrEqual(frames.video.maxY, 455)
+        XCTAssertEqual(frames.controls, CGRect(x: 0, y: 496, width: 669, height: 455))
         XCTAssertFalse(frames.video.intersects(frames.controls))
+        XCTAssertEqual(frames.rail?.height, 455)
+    }
+
+    func testVideoAspectDecidesTheFittedSize() {
+        let size = CGSize(width: 669, height: 951)
+        let wide = StreamPoseResolver.frames(for: .laptop, inputs: inputs(size: size, fold: nil), hasRail: false, videoAspect: 21.0 / 9.0)
+        XCTAssertEqual(wide.video.width, 669)
+        XCTAssertEqual(wide.video.height, 669.0 * 9.0 / 21.0, accuracy: 0.001)
+        let tall = StreamPoseResolver.frames(for: .laptop, inputs: inputs(size: size, fold: nil), hasRail: false, videoAspect: 0.5)
+        XCTAssertEqual(tall.video.height, 475.5)
+        XCTAssertEqual(tall.video.width, 237.75, accuracy: 0.001)
+        XCTAssertEqual(tall.video.midX, 334.5, accuracy: 0.001)
     }
 
     func testBookPutsVideoOnLeadingHalfAndControlsBesideRailOnTrailingHalf() {
@@ -64,8 +87,8 @@ final class StreamPoseFramesTests: XCTestCase {
 
     func testPoseWithoutFoldFallsBackToWindowMidline() {
         let size = CGSize(width: 669, height: 951)
-        let frames = StreamPoseResolver.frames(for: .upright, inputs: inputs(size: size, fold: nil), hasRail: false)
-        XCTAssertEqual(frames.video, CGRect(x: 0, y: 0, width: 669, height: 475.5))
+        let frames = StreamPoseResolver.frames(for: .laptop, inputs: inputs(size: size, fold: nil), hasRail: false)
+        XCTAssertEqual(frames.video.maxY, 669.0 * 9.0 / 16.0)
         XCTAssertEqual(frames.controls, CGRect(x: 0, y: 475.5, width: 669, height: 475.5))
     }
 

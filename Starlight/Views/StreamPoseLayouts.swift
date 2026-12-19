@@ -21,7 +21,8 @@ protocol StreamPoseLayout: Layout {
     static var pose: StreamPose { get }
     var fold: StreamFold? { get }
     var hasRail: Bool { get }
-    init(fold: StreamFold?, hasRail: Bool)
+    var videoAspect: CGFloat { get }
+    init(fold: StreamFold?, hasRail: Bool, videoAspect: CGFloat)
 }
 
 extension StreamPoseLayout {
@@ -31,7 +32,7 @@ extension StreamPoseLayout {
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         let inputs = StreamPoseInputs(size: bounds.size, fold: fold)
-        let frames = StreamPoseResolver.frames(for: Self.pose, inputs: inputs, hasRail: hasRail)
+        let frames = StreamPoseResolver.frames(for: Self.pose, inputs: inputs, hasRail: hasRail, videoAspect: videoAspect)
         for subview in subviews {
             let rect: CGRect
             switch subview[StreamLayoutRoleKey.self] {
@@ -52,40 +53,45 @@ struct OverlayPoseLayout: StreamPoseLayout {
     static let pose = StreamPose.overlay
     var fold: StreamFold?
     var hasRail: Bool
+    var videoAspect: CGFloat
 }
 
 struct UprightPoseLayout: StreamPoseLayout {
     static let pose = StreamPose.upright
     var fold: StreamFold?
     var hasRail: Bool
+    var videoAspect: CGFloat
 }
 
 struct LaptopPoseLayout: StreamPoseLayout {
     static let pose = StreamPose.laptop
     var fold: StreamFold?
     var hasRail: Bool
+    var videoAspect: CGFloat
 }
 
 struct BookPoseLayout: StreamPoseLayout {
     static let pose = StreamPose.book
     var fold: StreamFold?
     var hasRail: Bool
+    var videoAspect: CGFloat
 }
 
 struct TentPoseLayout: StreamPoseLayout {
     static let pose = StreamPose.tent
     var fold: StreamFold?
     var hasRail: Bool
+    var videoAspect: CGFloat
 }
 
 enum StreamPoseLayouts {
-    static func make(for pose: StreamPose, fold: StreamFold?, hasRail: Bool) -> AnyLayout {
+    static func make(for pose: StreamPose, fold: StreamFold?, hasRail: Bool, videoAspect: CGFloat) -> AnyLayout {
         switch pose {
-        case .overlay: AnyLayout(OverlayPoseLayout(fold: fold, hasRail: hasRail))
-        case .upright: AnyLayout(UprightPoseLayout(fold: fold, hasRail: hasRail))
-        case .laptop: AnyLayout(LaptopPoseLayout(fold: fold, hasRail: hasRail))
-        case .book: AnyLayout(BookPoseLayout(fold: fold, hasRail: hasRail))
-        case .tent: AnyLayout(TentPoseLayout(fold: fold, hasRail: hasRail))
+        case .overlay: AnyLayout(OverlayPoseLayout(fold: fold, hasRail: hasRail, videoAspect: videoAspect))
+        case .upright: AnyLayout(UprightPoseLayout(fold: fold, hasRail: hasRail, videoAspect: videoAspect))
+        case .laptop: AnyLayout(LaptopPoseLayout(fold: fold, hasRail: hasRail, videoAspect: videoAspect))
+        case .book: AnyLayout(BookPoseLayout(fold: fold, hasRail: hasRail, videoAspect: videoAspect))
+        case .tent: AnyLayout(TentPoseLayout(fold: fold, hasRail: hasRail, videoAspect: videoAspect))
         }
     }
 }

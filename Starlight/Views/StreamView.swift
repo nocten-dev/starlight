@@ -79,6 +79,12 @@ struct StreamView: View {
         }
     }
 
+    private func videoAspect(_ session: MoonlightSession) -> CGFloat {
+        let width = session.stats.width
+        let height = session.stats.height
+        return width > 0 && height > 0 ? CGFloat(width) / CGFloat(height) : 16.0 / 9.0
+    }
+
     private func trackpadSurface(_ session: MoonlightSession) -> some View {
         TouchMouseInputView(
             isEnabled: session.state == .streaming,
@@ -164,7 +170,8 @@ struct StreamView: View {
                         let layout = StreamPoseLayouts.make(
                             for: activePose,
                             fold: inputs.fold,
-                            hasRail: railVisible
+                            hasRail: railVisible,
+                            videoAspect: videoAspect(session)
                         )
 
                         layout {

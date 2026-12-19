@@ -7,7 +7,14 @@ struct StreamPoseFrames: Equatable, Sendable {
 }
 
 extension StreamPoseResolver {
-    static func frames(for pose: StreamPose, inputs: StreamPoseInputs, hasRail: Bool) -> StreamPoseFrames {
+    static let minimumRailHeight: CGFloat = 304
+
+    static func frames(
+        for pose: StreamPose,
+        inputs: StreamPoseInputs,
+        hasRail: Bool,
+        videoAspect: CGFloat = 16.0 / 9.0
+    ) -> StreamPoseFrames {
         let bounds = CGRect(origin: .zero, size: inputs.size)
         let railWidth = hasRail ? StreamRailMetrics.width : 0
 
@@ -18,8 +25,16 @@ extension StreamPoseResolver {
 
         case .upright, .laptop:
             let (top, bottom) = horizontalHalves(bounds: bounds, fold: inputs.fold)
-            let video = CGRect(x: 0, y: 0, width: top.width - railWidth, height: top.height)
-            return StreamPoseFrames(video: video, controls: bottom, rail: railFrame(x: video.maxX, height: top.height, width: railWidth))
+            let available = CGSize(width: top.width - railWidth, height: top.height)
+            let video = fitted(aspect: videoAspect, in: CGRect(origin: .zero, size: available), anchoredToTop: true)
+            let railHeight = pose == .upright ? min(top.height, max(video.height, minimumRailHeight)) : top.height
+            let rail = railFrame(x: available.width, height: railHeight, width: railWidth)
+            if pose == .laptop {
+                return StreamPoseFrames(video: video, controls: bottom, rail: rail)
+            }
+            let controlsTop = max(video.maxY, rail?.maxY ?? 0)
+            let controls = CGRect(x: 0, y: controlsTop, width: bounds.width, height: bounds.height - controlsTop)
+            return StreamPoseFrames(video: video, controls: controls, rail: rail)
 
         case .book:
             let (leading, trailing) = verticalHalves(bounds: bounds, fold: inputs.fold)
@@ -30,6 +45,18 @@ extension StreamPoseResolver {
             let controls = CGRect(x: 0, y: 0, width: bounds.width - railWidth, height: bounds.height)
             return StreamPoseFrames(video: bounds, controls: controls, rail: railFrame(x: controls.maxX, height: bounds.height, width: railWidth))
         }
+    }
+
+    private static func fitted(aspect: CGFloat, in area: CGRect, anchoredToTop: Bool) -> CGRect {
+        guard aspect > 0, area.width > 0, area.height > 0 else { return area }
+        let width = min(area.width, area.height * aspect)
+        let height = width / aspect
+        return CGRect(
+            x: area.minX + (area.width - width) / 2,
+            y: anchoredToTop ? area.minY : area.minY + (area.height - height) / 2,
+            width: width,
+            height: height
+        )
     }
 
     private static func railFrame(x: CGFloat, height: CGFloat, width: CGFloat) -> CGRect? {
