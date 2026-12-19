@@ -178,6 +178,12 @@ struct HostDetailView: View {
                     Label("Refresh", systemImage: "arrow.clockwise")
                 }
 
+                Button {
+                    model.beginRenameHost(host)
+                } label: {
+                    Label("Rename Host", systemImage: "pencil")
+                }
+
                 if !host.isPaired {
                     Button {
                         model.pairingTargetHost = host

@@ -30,6 +30,8 @@ final class AppModel {
     var isShowingAddHost = false
     var isShowingSettings = false
     var pairingTargetHost: Host?
+    var hostPendingRename: Host?
+    var renameHostDraft = ""
     var activeStream: ActiveStreamContext?
     var bannerError: StreamError?
     var statusNotice: String?
@@ -118,23 +120,36 @@ final class AppModel {
             throw StreamError.invalidAddress(rawAddress)
         }
 
-        let displayName = (customName?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap {
-            $0.isEmpty ? nil : $0
-        } ?? trimmed
+        let custom = customName?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let hasCustom = (custom?.isEmpty == false)
+        let displayName = hasCustom ? custom! : trimmed
 
-        var host = Host(name: displayName, address: trimmed, httpPort: httpPort)
+        var host = Host(name: displayName, hasCustomName: hasCustom, address: trimmed, httpPort: httpPort)
         do {
             let info = try await httpClient.fetchServerInfo(host: host, useHTTPS: false)
             host.apply(serverInfo: info, authenticatedOverHTTPS: false)
-            if let custom = customName?.trimmingCharacters(in: .whitespacesAndNewlines), !custom.isEmpty {
-                host.name = custom
-            }
         } catch {
             host.state = .offline
         }
 
         saveOrUpdateHost(host)
         return host
+    }
+
+    func beginRenameHost(_ host: Host) {
+        renameHostDraft = host.name
+        hostPendingRename = host
+    }
+
+    func renameHost(_ hostID: UUID, to newName: String) {
+        let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              let index = hosts.firstIndex(where: { $0.id == hostID }) else {
+            return
+        }
+        hosts[index].name = trimmed
+        hosts[index].hasCustomName = true
+        settingsStore.saveHosts(hosts)
     }
 
     func addDiscoveredHost(_ discovered: DiscoveredHost) async {
@@ -330,6 +345,10 @@ final class AppModel {
     nonisolated static func mergeReaddedHost(existing: Host, incoming: Host) -> Host {
         var merged = incoming
         merged.id = existing.id
+        if !merged.hasCustomName && existing.hasCustomName {
+            merged.name = existing.name
+            merged.hasCustomName = true
+        }
         if merged.serverCertPEM == nil {
             merged.serverCertPEM = existing.serverCertPEM
         }
@@ -438,7 +457,9 @@ final class AppModel {
 
 private extension Host {
     mutating func apply(serverInfo: ServerInfo, authenticatedOverHTTPS: Bool) {
-        self.name = serverInfo.hostname
+        if !self.hasCustomName {
+            self.name = serverInfo.hostname
+        }
         self.appVersion = serverInfo.appVersion
         self.gfeVersion = serverInfo.gfeVersion
         self.uniqueId = serverInfo.uniqueId

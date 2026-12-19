@@ -38,4 +38,73 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(merged.httpsPort, 47985)
         XCTAssertEqual(merged.serverCodecModeSupport, 259)
     }
+
+    @MainActor
+    func testRenameHostPreservesConnectionAndPairingAndSurvivesRefresh() async throws {
+        final class ServerInfoTransport: HostTransport {
+            func send(_ request: HostHTTPRequest) async throws -> Data {
+                if request.url.path == "/applist" {
+                    return Data("<root status_code=\"200\"></root>".utf8)
+                }
+                return Data("""
+                <root status_code="200">
+                  <hostname>SERVER-REPORTED-NAME</hostname>
+                  <appversion>7.1.431.-1</appversion>
+                  <uniqueid>HOSTUNIQUE000001</uniqueid>
+                  <HttpsPort>47984</HttpsPort>
+                  <PairStatus>1</PairStatus>
+                </root>
+                """.utf8)
+            }
+        }
+
+        let suite = "com.patrickhere.starlight.rename.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let identityStore = ClientIdentityStore(service: "com.patrickhere.starlight.rename.\(UUID().uuidString)")
+        defer { identityStore.deleteAll() }
+
+        let certIdentity = try ClientIdentityStore.generateEphemeral(uniqueId: "SERVER0000000099")
+        let storedHost = Host(
+            name: "SERVER-REPORTED-NAME",
+            address: "192.0.2.50",
+            httpPort: 47989,
+            httpsPort: 47984,
+            uniqueId: "HOSTUNIQUE000001",
+            macAddress: "AA:BB:CC:DD:EE:11",
+            serverCertPEM: certIdentity.certificatePEM,
+            appVersion: "7.1.431.-1",
+            isPaired: true,
+            state: .online
+        )
+        let store = SettingsStore(defaults: defaults)
+        store.saveHosts([storedHost])
+
+        let model = AppModel(
+            settingsStore: store,
+            identityStore: identityStore,
+            transport: ServerInfoTransport()
+        )
+        model.renameHost(storedHost.id, to: "Living Room PC")
+
+        let renamed = try XCTUnwrap(model.hosts.first)
+        XCTAssertEqual(renamed.name, "Living Room PC")
+        XCTAssertTrue(renamed.hasCustomName)
+        XCTAssertEqual(renamed.address, "192.0.2.50")
+        XCTAssertEqual(renamed.httpPort, 47989)
+        XCTAssertEqual(renamed.serverCertPEM, certIdentity.certificatePEM)
+        XCTAssertEqual(renamed.uniqueId, "HOSTUNIQUE000001")
+
+        await model.refreshHost(storedHost.id)
+
+        let afterRefresh = try XCTUnwrap(model.hosts.first)
+        XCTAssertEqual(afterRefresh.name, "Living Room PC")
+        XCTAssertTrue(afterRefresh.hasCustomName)
+        XCTAssertEqual(afterRefresh.address, "192.0.2.50")
+        XCTAssertEqual(afterRefresh.httpPort, 47989)
+        XCTAssertEqual(afterRefresh.serverCertPEM, certIdentity.certificatePEM)
+        XCTAssertEqual(afterRefresh.uniqueId, "HOSTUNIQUE000001")
+        XCTAssertTrue(afterRefresh.isPaired)
+    }
 }

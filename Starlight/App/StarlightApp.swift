@@ -121,6 +121,26 @@ private struct RootContentView: View {
             Text(result.summary)
         }
         .alert(
+            "Rename Host",
+            isPresented: Binding(
+                get: { model.hostPendingRename != nil },
+                set: { if !$0 { model.hostPendingRename = nil } }
+            ),
+            presenting: model.hostPendingRename
+        ) { host in
+            TextField("Host name", text: $model.renameHostDraft)
+            Button("Save") {
+                model.renameHost(host.id, to: model.renameHostDraft)
+                model.hostPendingRename = nil
+            }
+            .disabled(model.renameHostDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            Button("Cancel", role: .cancel) {
+                model.hostPendingRename = nil
+            }
+        } message: { host in
+            Text("Enter a display name for \(host.displayAddress).")
+        }
+        .alert(
             "Host Status",
             isPresented: Binding(
                 get: { model.statusNotice != nil },

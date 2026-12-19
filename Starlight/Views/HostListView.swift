@@ -86,6 +86,12 @@ struct HostListView: View {
                                             Label("Refresh Status", systemImage: "arrow.clockwise")
                                         }
 
+                                        Button {
+                                            model.beginRenameHost(host)
+                                        } label: {
+                                            Label("Rename Host", systemImage: "pencil")
+                                        }
+
                                         if host.currentGameId != 0 && host.isPaired {
                                             Button(role: .destructive) {
                                                 Task { await model.quitRunningApp(on: host) }
