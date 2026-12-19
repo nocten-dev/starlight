@@ -55,6 +55,7 @@ final class VideoDecoder: @unchecked Sendable {
     private var decompressionSession: VTDecompressionSession?
     private var parameterSets: [Int32: Data] = [:]
     private var needsIDR = true
+    private var timebaseAligned = false
 
     private var hdrEnabled = false
     private var masteringDisplayColorVolume: Data?
@@ -89,17 +90,22 @@ final class VideoDecoder: @unchecked Sendable {
             sync.rate = 1.0
             self.synchronizer = sync
             self.videoReceiver = receiver
+            self.timebaseAligned = false
             displayLayer.preferredDynamicRange = currentHDR ? .high : .standard
         } else {
             self.videoReceiver = nil
             self.synchronizer = nil
+            self.timebaseAligned = false
         }
         lock.unlock()
     }
 
     func setFramePacing(_ mode: FramePacingMode) {
         lock.lock()
-        framePacing = mode
+        if framePacing != mode {
+            framePacing = mode
+            timebaseAligned = false
+        }
         lock.unlock()
     }
 
@@ -520,6 +526,11 @@ final class VideoDecoder: @unchecked Sendable {
         let cll = contentLightLevelInfo
         let pacing = framePacing
         let activeReceiver = videoReceiver
+        let activeSync = synchronizer
+        let shouldAlignTimebase = (pacing == .smoothest && !timebaseAligned)
+        if shouldAlignTimebase {
+            timebaseAligned = true
+        }
         renderedFrameCount += 1
         smoothedDecodeMs = smoothedDecodeMs == 0 ? decodeMs : (smoothedDecodeMs * 0.8 + decodeMs * 0.2)
         lock.unlock()
@@ -580,6 +591,11 @@ final class VideoDecoder: @unchecked Sendable {
             )
         }
 
+        if shouldAlignTimebase, let activeSync, presentationTimeStamp.isValid {
+            let lead = CMTime(value: 1_500, timescale: 90_000)
+            activeSync.setRate(1.0, time: CMTimeSubtract(presentationTimeStamp, lead))
+        }
+
         guard let activeReceiver,
               let readyBuffer = Self.makeDecodedReadySampleBuffer(
                 imageBuffer: imageBuffer,
@@ -599,6 +615,7 @@ final class VideoDecoder: @unchecked Sendable {
             droppedFrameCount += 1
             windowDroppedCount += 1
             needsIDR = true
+            timebaseAligned = false
             lock.unlock()
         @unknown default:
             break
@@ -717,6 +734,7 @@ final class VideoDecoder: @unchecked Sendable {
         formatDescription = nil
         parameterSets.removeAll()
         needsIDR = true
+        timebaseAligned = false
         hdrEnabled = false
         masteringDisplayColorVolume = nil
         contentLightLevelInfo = nil
