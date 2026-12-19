@@ -55,6 +55,7 @@ private struct RootContentView: View {
         } action: { newPixelSize in
             if newPixelSize.width > 0 && newPixelSize.height > 0 && model.scenePixelSize != newPixelSize {
                 model.scenePixelSize = newPixelSize
+                model.syncAutomaticBitrateIfNeeded()
             }
         }
         .onGeometryChange(for: CGSize.self) { proxy in
@@ -66,6 +67,7 @@ private struct RootContentView: View {
         } action: { newSafePixels in
             if newSafePixels.width > 0 && newSafePixels.height > 0 && model.sceneSafeAreaPixelSize != newSafePixels {
                 model.sceneSafeAreaPixelSize = newSafePixels
+                model.syncAutomaticBitrateIfNeeded()
             }
         }
         .sheet(isPresented: $model.isShowingAddHost) {

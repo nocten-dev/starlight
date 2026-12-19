@@ -207,6 +207,7 @@ struct StreamSettings: Codable, Equatable, Sendable {
     var customHeight: Int
     var fps: FrameRateOption
     var bitrateKbps: Int
+    var hasManualBitrateOverride: Bool
     var codec: VideoCodecPreference
     var enableHDR: Bool
     var framePacing: FramePacingMode
@@ -236,6 +237,7 @@ struct StreamSettings: Codable, Equatable, Sendable {
         customHeight: 1080,
         fps: .fps60,
         bitrateKbps: 20_000,
+        hasManualBitrateOverride: false,
         codec: .auto,
         enableHDR: false,
         framePacing: .lowestLatency,
@@ -250,6 +252,68 @@ struct StreamSettings: Codable, Equatable, Sendable {
         showStatsOverlay: false
     )
 
+    init(
+        resolution: ResolutionPreset,
+        customWidth: Int,
+        customHeight: Int,
+        fps: FrameRateOption,
+        bitrateKbps: Int,
+        hasManualBitrateOverride: Bool = false,
+        codec: VideoCodecPreference,
+        enableHDR: Bool,
+        framePacing: FramePacingMode,
+        videoScaling: VideoScalingMode,
+        touchMode: TouchInputMode,
+        onScreenControls: OnScreenControlsLevel,
+        multiController: Bool,
+        swapABXYButtons: Bool,
+        optimizeGameSettings: Bool,
+        playAudioOnPC: Bool,
+        audioChannels: AudioChannelConfiguration,
+        showStatsOverlay: Bool
+    ) {
+        self.resolution = resolution
+        self.customWidth = customWidth
+        self.customHeight = customHeight
+        self.fps = fps
+        self.bitrateKbps = bitrateKbps
+        self.hasManualBitrateOverride = hasManualBitrateOverride
+        self.codec = codec
+        self.enableHDR = enableHDR
+        self.framePacing = framePacing
+        self.videoScaling = videoScaling
+        self.touchMode = touchMode
+        self.onScreenControls = onScreenControls
+        self.multiController = multiController
+        self.swapABXYButtons = swapABXYButtons
+        self.optimizeGameSettings = optimizeGameSettings
+        self.playAudioOnPC = playAudioOnPC
+        self.audioChannels = audioChannels
+        self.showStatsOverlay = showStatsOverlay
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        resolution = try c.decode(ResolutionPreset.self, forKey: .resolution)
+        customWidth = try c.decode(Int.self, forKey: .customWidth)
+        customHeight = try c.decode(Int.self, forKey: .customHeight)
+        fps = try c.decode(FrameRateOption.self, forKey: .fps)
+        bitrateKbps = try c.decode(Int.self, forKey: .bitrateKbps)
+        hasManualBitrateOverride = try c.decodeIfPresent(Bool.self, forKey: .hasManualBitrateOverride) ?? false
+        codec = try c.decode(VideoCodecPreference.self, forKey: .codec)
+        enableHDR = try c.decode(Bool.self, forKey: .enableHDR)
+        framePacing = try c.decode(FramePacingMode.self, forKey: .framePacing)
+        videoScaling = try c.decode(VideoScalingMode.self, forKey: .videoScaling)
+        touchMode = try c.decode(TouchInputMode.self, forKey: .touchMode)
+        onScreenControls = try c.decode(OnScreenControlsLevel.self, forKey: .onScreenControls)
+        multiController = try c.decode(Bool.self, forKey: .multiController)
+        swapABXYButtons = try c.decode(Bool.self, forKey: .swapABXYButtons)
+        optimizeGameSettings = try c.decode(Bool.self, forKey: .optimizeGameSettings)
+        playAudioOnPC = try c.decode(Bool.self, forKey: .playAudioOnPC)
+        audioChannels = try c.decode(AudioChannelConfiguration.self, forKey: .audioChannels)
+        showStatsOverlay = try c.decode(Bool.self, forKey: .showStatsOverlay)
+    }
+
     var bitrateMbps: Double {
         Double(bitrateKbps) / 1000.0
     }
@@ -261,30 +325,42 @@ struct StreamSettings: Codable, Equatable, Sendable {
         return "\(bitrateKbps / 1000) Mbps"
     }
 
-    /// Computes Moonlight-equivalent automatic default bitrate (in kbps) from resolution and frame rate.
     static func defaultBitrateKbps(width: Int, height: Int, fps: Int) -> Int {
-        let pixels = max(1, width * height)
-        let baseAt60: Int
-        switch pixels {
-        case ..<(640 * 360 + 1):
-            baseAt60 = 2_000
-        case ..<(1280 * 720 + 1):
-            baseAt60 = 10_000
-        case ..<(1920 * 1080 + 1):
-            baseAt60 = 20_000
-        case ..<(2560 * 1440 + 1):
-            baseAt60 = 40_000
-        default:
-            baseAt60 = 80_000
+        let pixels = Double(max(1, width * height))
+        let anchors: [(pixels: Double, kbpsAt60: Double)] = [
+            (640 * 360, 2_000),
+            (1280 * 720, 10_000),
+            (1920 * 1080, 20_000),
+            (2560 * 1440, 40_000),
+            (3840 * 2160, 80_000)
+        ]
+
+        let baseAt60: Double
+        if pixels <= anchors[0].pixels {
+            baseAt60 = anchors[0].kbpsAt60
+        } else if pixels >= anchors[anchors.count - 1].pixels {
+            baseAt60 = anchors[anchors.count - 1].kbpsAt60
+        } else {
+            var interpolated = anchors[anchors.count - 1].kbpsAt60
+            for idx in 0..<(anchors.count - 1) {
+                let lo = anchors[idx]
+                let hi = anchors[idx + 1]
+                if pixels <= hi.pixels {
+                    let t = (pixels - lo.pixels) / (hi.pixels - lo.pixels)
+                    interpolated = lo.kbpsAt60 + t * (hi.kbpsAt60 - lo.kbpsAt60)
+                    break
+                }
+            }
+            baseAt60 = interpolated
         }
 
         let scaled: Int
         if fps <= 30 {
-            scaled = max(1_000, baseAt60 / 2)
+            scaled = max(1_000, Int((baseAt60 * 0.5).rounded()))
         } else if fps >= 120 {
-            scaled = min(maxBitrateKbps, Int(Double(baseAt60) * 1.5))
+            scaled = min(maxBitrateKbps, Int((baseAt60 * 1.5).rounded()))
         } else {
-            scaled = baseAt60
+            scaled = Int(baseAt60.rounded())
         }
         return nearestBitrateStep(for: scaled)
     }

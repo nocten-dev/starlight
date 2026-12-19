@@ -84,13 +84,37 @@ final class SettingsStoreTests: XCTestCase {
     func testAutomaticDefaultBitrateScalesWithResolutionAndFPS() {
         let b720_30 = StreamSettings.defaultBitrateKbps(width: 1280, height: 720, fps: 30)
         let b1080_60 = StreamSettings.defaultBitrateKbps(width: 1920, height: 1080, fps: 60)
+        let bDuo_60 = StreamSettings.defaultBitrateKbps(width: 2600, height: 1904, fps: 60)
         let b4k_120 = StreamSettings.defaultBitrateKbps(width: 3840, height: 2160, fps: 120)
 
         XCTAssertEqual(b720_30, 5_000)
         XCTAssertEqual(b1080_60, 20_000)
+        XCTAssertEqual(bDuo_60, 50_000)
         XCTAssertEqual(b4k_120, 120_000)
         XCTAssertLessThan(b720_30, b1080_60)
-        XCTAssertLessThan(b1080_60, b4k_120)
+        XCTAssertLessThan(b1080_60, bDuo_60)
+        XCTAssertLessThan(bDuo_60, b4k_120)
+    }
+
+    @MainActor
+    func testSyncAutomaticBitrateUpdatesNativeDefaultAndRespectsManualOverride() {
+        let store = SettingsStore(defaults: defaults)
+        let identityStore = ClientIdentityStore(service: "com.patrickhere.starlight.bitrate.\(UUID().uuidString)")
+        defer { identityStore.deleteAll() }
+        let model = AppModel(settingsStore: store, identityStore: identityStore)
+
+        model.scenePixelSize = CGSize(width: 2600, height: 1904)
+        model.syncAutomaticBitrateIfNeeded()
+        XCTAssertEqual(model.settings.bitrateKbps, 50_000)
+
+        var manual = model.settings
+        manual.bitrateKbps = 15_000
+        manual.hasManualBitrateOverride = true
+        model.updateSettings(manual)
+
+        model.scenePixelSize = CGSize(width: 3840, height: 2160)
+        model.syncAutomaticBitrateIfNeeded()
+        XCTAssertEqual(model.settings.bitrateKbps, 15_000)
     }
 
     func testHostsAndHiddenAppsPersistence() {

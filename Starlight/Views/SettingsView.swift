@@ -66,6 +66,7 @@ struct SettingsView: View {
                                 set: { idx in
                                     let clampedIdx = max(0, min(StreamSettings.bitrateStepsKbps.count - 1, Int(idx.rounded())))
                                     draft.bitrateKbps = StreamSettings.bitrateStepsKbps[clampedIdx]
+                                    draft.hasManualBitrateOverride = true
                                 }
                             ),
                             in: 0...Double(StreamSettings.bitrateStepsKbps.count - 1),
@@ -191,6 +192,16 @@ struct SettingsView: View {
             .onChange(of: draft.fps) { _, _ in
                 applyAutomaticBitrate(nativePixels: nativePixels, safePixels: safePixels)
             }
+            .onChange(of: draft.customWidth) { _, _ in
+                if draft.resolution == .custom {
+                    applyAutomaticBitrate(nativePixels: nativePixels, safePixels: safePixels)
+                }
+            }
+            .onChange(of: draft.customHeight) { _, _ in
+                if draft.resolution == .custom {
+                    applyAutomaticBitrate(nativePixels: nativePixels, safePixels: safePixels)
+                }
+            }
             .onChange(of: draft) { _, updated in
                 model.updateSettings(updated)
             }
@@ -209,6 +220,7 @@ struct SettingsView: View {
             height: dims.height,
             fps: draft.fps.rawValue
         )
+        draft.hasManualBitrateOverride = false
     }
 
     private var appVersionString: String {

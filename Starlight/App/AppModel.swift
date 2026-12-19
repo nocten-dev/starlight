@@ -76,6 +76,25 @@ final class AppModel {
         settingsStore.saveSettings(clamped)
     }
 
+    func syncAutomaticBitrateIfNeeded() {
+        guard !settings.hasManualBitrateOverride else { return }
+        let dims = settings.resolution.dimensions(
+            nativeSize: scenePixelSize,
+            safeAreaSize: sceneSafeAreaPixelSize,
+            customWidth: settings.customWidth,
+            customHeight: settings.customHeight
+        )
+        let recommended = StreamSettings.defaultBitrateKbps(
+            width: dims.width,
+            height: dims.height,
+            fps: settings.fps.rawValue
+        )
+        if settings.bitrateKbps != recommended {
+            settings.bitrateKbps = recommended
+            settingsStore.saveSettings(settings)
+        }
+    }
+
     func startDiscovery() {
         guard !demoMode else { return }
         discovery.start()
