@@ -1,0 +1,91 @@
+import SwiftUI
+
+enum StreamLayoutRole: Hashable {
+    case video
+    case hud
+    case controls
+    case rail
+}
+
+private struct StreamLayoutRoleKey: LayoutValueKey {
+    static let defaultValue = StreamLayoutRole.video
+}
+
+extension View {
+    func streamRole(_ role: StreamLayoutRole) -> some View {
+        layoutValue(key: StreamLayoutRoleKey.self, value: role)
+    }
+}
+
+protocol StreamPoseLayout: Layout {
+    static var pose: StreamPose { get }
+    var fold: StreamFold? { get }
+    var hasRail: Bool { get }
+    init(fold: StreamFold?, hasRail: Bool)
+}
+
+extension StreamPoseLayout {
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        proposal.replacingUnspecifiedDimensions()
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let inputs = StreamPoseInputs(size: bounds.size, fold: fold)
+        let frames = StreamPoseResolver.frames(for: Self.pose, inputs: inputs, hasRail: hasRail)
+        for subview in subviews {
+            let rect: CGRect
+            switch subview[StreamLayoutRoleKey.self] {
+            case .video, .hud: rect = frames.video
+            case .controls: rect = frames.controls
+            case .rail: rect = frames.rail ?? .zero
+            }
+            subview.place(
+                at: CGPoint(x: bounds.minX + rect.minX, y: bounds.minY + rect.minY),
+                anchor: .topLeading,
+                proposal: ProposedViewSize(rect.size)
+            )
+        }
+    }
+}
+
+struct OverlayPoseLayout: StreamPoseLayout {
+    static let pose = StreamPose.overlay
+    var fold: StreamFold?
+    var hasRail: Bool
+}
+
+struct UprightPoseLayout: StreamPoseLayout {
+    static let pose = StreamPose.upright
+    var fold: StreamFold?
+    var hasRail: Bool
+}
+
+struct LaptopPoseLayout: StreamPoseLayout {
+    static let pose = StreamPose.laptop
+    var fold: StreamFold?
+    var hasRail: Bool
+}
+
+struct BookPoseLayout: StreamPoseLayout {
+    static let pose = StreamPose.book
+    var fold: StreamFold?
+    var hasRail: Bool
+}
+
+struct TentPoseLayout: StreamPoseLayout {
+    static let pose = StreamPose.tent
+    var fold: StreamFold?
+    var hasRail: Bool
+}
+
+enum StreamPoseLayouts {
+    static func make(for pose: StreamPose, fold: StreamFold?, hasRail: Bool) -> AnyLayout {
+        switch pose {
+        case .overlay: AnyLayout(OverlayPoseLayout(fold: fold, hasRail: hasRail))
+        case .upright: AnyLayout(UprightPoseLayout(fold: fold, hasRail: hasRail))
+        case .laptop: AnyLayout(LaptopPoseLayout(fold: fold, hasRail: hasRail))
+        case .book: AnyLayout(BookPoseLayout(fold: fold, hasRail: hasRail))
+        case .tent: AnyLayout(TentPoseLayout(fold: fold, hasRail: hasRail))
+        }
+    }
+}

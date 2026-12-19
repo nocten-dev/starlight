@@ -16,6 +16,8 @@ struct StreamView: View {
     @State private var hasStarted = false
     @State private var railRevealedByTouch = false
     @State private var railDimTask: Task<Void, Never>?
+    @State private var hinge: DeviceHinge?
+    @State private var pose: StreamPose = .overlay
 
     init(context: ActiveStreamContext, model: AppModel, onClose: @escaping () -> Void = {}) {
         self.context = context
@@ -39,6 +41,50 @@ struct StreamView: View {
             try? await Task.sleep(for: .seconds(4))
             guard !Task.isCancelled else { return }
             railRevealedByTouch = false
+        }
+    }
+
+    private func disconnect(_ session: MoonlightSession) {
+        session.disconnect()
+        closeStream()
+    }
+
+    private func quitAndDisconnect(_ session: MoonlightSession) {
+        Task {
+            let err = await session.quitAppAndDisconnect()
+            if let err {
+                model.bannerError = err
+            }
+            await model.refreshHost(context.host.id)
+            closeStream()
+        }
+    }
+
+    private func videoSurface(_ session: MoonlightSession) -> some View {
+        ZStack {
+            VideoDisplayView(scalingMode: scalingMode) { layer in
+                session.attach(displayLayer: layer)
+            }
+
+            TouchMouseInputView(
+                isEnabled: session.state == .streaming,
+                touchMode: touchMode,
+                scalingMode: scalingMode,
+                videoSize: CGSize(
+                    width: max(session.stats.width, 0),
+                    height: max(session.stats.height, 0)
+                ),
+                onEdgeSwipeDisconnect: {
+                    disconnect(session)
+                },
+                onTouchActivity: {
+                    revealRailTemporarily()
+                }
+            )
+
+            SoftwareKeyboardBridge(isPresented: $showSoftwareKeyboard)
+                .frame(width: 0, height: 0)
+                .allowsHitTesting(false)
         }
     }
 
@@ -66,28 +112,18 @@ struct StreamView: View {
                         revealedByTouch: railRevealedByTouch
                     )
 
-                    HStack(spacing: 0) {
-                        ZStack {
-                            VideoDisplayView(scalingMode: scalingMode) { layer in
-                                session.attach(displayLayer: layer)
-                            }
+                    GeometryReader { full in
+                        let inputs = StreamPoseInputs(proxy: full, hinge: hinge)
+                        let activePose = StreamPoseResolver.resolve(inputs, previous: pose)
+                        let layout = StreamPoseLayouts.make(
+                            for: activePose,
+                            fold: inputs.fold,
+                            hasRail: railState != .hidden
+                        )
 
-                            TouchMouseInputView(
-                                isEnabled: session.state == .streaming,
-                                touchMode: touchMode,
-                                scalingMode: scalingMode,
-                                videoSize: CGSize(
-                                    width: max(session.stats.width, 0),
-                                    height: max(session.stats.height, 0)
-                                ),
-                                onEdgeSwipeDisconnect: {
-                                    session.disconnect()
-                                    closeStream()
-                                },
-                                onTouchActivity: {
-                                    revealRailTemporarily()
-                                }
-                            )
+                        layout {
+                            videoSurface(session)
+                                .streamRole(.video)
 
                             if shouldShowOnScreenControls(for: session) {
                                 OnScreenControlsView(
@@ -96,11 +132,8 @@ struct StreamView: View {
                                     physicalGamepadMask: session.activePhysicalGamepadMask,
                                     multiController: model.settings.multiController
                                 )
+                                .streamRole(.controls)
                             }
-
-                            SoftwareKeyboardBridge(isPresented: $showSoftwareKeyboard)
-                                .frame(width: 0, height: 0)
-                                .allowsHitTesting(false)
 
                             StreamOverlayView(
                                 session: session,
@@ -109,50 +142,38 @@ struct StreamView: View {
                                     session.resumeAfterBackground()
                                 },
                                 onDisconnect: {
-                                    session.disconnect()
-                                    closeStream()
+                                    disconnect(session)
                                 },
                                 onQuitAndDisconnect: {
-                                    Task {
-                                        let err = await session.quitAppAndDisconnect()
-                                        if let err {
-                                            model.bannerError = err
-                                        }
-                                        await model.refreshHost(context.host.id)
-                                        closeStream()
-                                    }
+                                    quitAndDisconnect(session)
                                 }
                             )
-                        }
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .streamRole(.hud)
 
-                        if railState != .hidden {
-                            StreamSideRailView(
-                                displayState: railState,
-                                showSoftwareKeyboard: $showSoftwareKeyboard,
-                                touchMode: $touchMode,
-                                showStatsOverlay: $showStatsOverlay,
-                                onTouchReveal: {
-                                    revealRailTemporarily()
-                                },
-                                onSendSpecialKey: { shortcut in
-                                    shortcut.send()
-                                },
-                                onDisconnect: {
-                                    session.disconnect()
-                                    closeStream()
-                                },
-                                onQuitAndDisconnect: {
-                                    Task {
-                                        let err = await session.quitAppAndDisconnect()
-                                        if let err {
-                                            model.bannerError = err
-                                        }
-                                        await model.refreshHost(context.host.id)
-                                        closeStream()
+                            if railState != .hidden {
+                                StreamSideRailView(
+                                    displayState: railState,
+                                    showSoftwareKeyboard: $showSoftwareKeyboard,
+                                    touchMode: $touchMode,
+                                    showStatsOverlay: $showStatsOverlay,
+                                    onTouchReveal: {
+                                        revealRailTemporarily()
+                                    },
+                                    onSendSpecialKey: { shortcut in
+                                        shortcut.send()
+                                    },
+                                    onDisconnect: {
+                                        disconnect(session)
+                                    },
+                                    onQuitAndDisconnect: {
+                                        quitAndDisconnect(session)
                                     }
-                                }
-                            )
+                                )
+                                .streamRole(.rail)
+                            }
+                        }
+                        .onChange(of: activePose, initial: true) { _, newPose in
+                            pose = newPose
                         }
                     }
                     .ignoresSafeArea()
@@ -161,6 +182,9 @@ struct StreamView: View {
                         railRevealedByTouch = false
                     }
                 }
+            }
+            .onHingeChange { _, new in
+                hinge = new.hinge
             }
             .onChange(of: foldPresent, initial: true) { _, present in
                 StarlightAppDelegate.lockLandscape(!present)

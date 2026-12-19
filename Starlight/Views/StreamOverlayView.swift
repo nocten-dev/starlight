@@ -215,7 +215,7 @@ struct StreamOverlayView: View {
     }
 
     private func foldCardOffsetY(reserved: ReservedRegionInsets, height: CGFloat) -> CGFloat {
-        guard let foldY = reserved.horizontalFoldMidY else { return 0 }
+        guard let foldY = reserved.horizontalFoldMidY, foldY > 0, foldY < height else { return 0 }
         return -(height / 2.0 - foldY / 2.0)
     }
 }
