@@ -15,7 +15,6 @@ enum HostDetailRailItem: String, Identifiable, Equatable, Sendable {
     case quitApp
     case toggleHiddenApps
     case refresh
-    case renameHost
 
     var id: String { rawValue }
 }
@@ -60,8 +59,6 @@ enum HostRailPolicy {
         if !isRefreshing {
             items.append(.refresh)
         }
-
-        items.append(.renameHost)
 
         return Array(items.prefix(maxButtons))
     }

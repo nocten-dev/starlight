@@ -150,6 +150,13 @@ struct HostDetailView: View {
         }
         .navigationTitle(host.name)
         .navigationSubtitle(host.displayAddress)
+        .toolbarTitleMenu {
+            Button {
+                model.beginRenameHost(host)
+            } label: {
+                Label("Rename Host", systemImage: "pencil")
+            }
+        }
         .searchable(text: $searchText, prompt: "Search apps")
         .searchToolbarBehavior(.minimize)
         .toolbar {
@@ -206,12 +213,6 @@ struct HostDetailView: View {
                             Task { await model.refreshHost(host.id) }
                         } label: {
                             Label("Refresh", systemImage: "arrow.clockwise")
-                        }
-                    case .renameHost:
-                        Button {
-                            model.beginRenameHost(host)
-                        } label: {
-                            Label("Rename Host", systemImage: "pencil")
                         }
                     }
                 }

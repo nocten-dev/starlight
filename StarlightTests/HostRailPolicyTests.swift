@@ -47,7 +47,7 @@ final class HostRailPolicyTests: XCTestCase {
                 showingHiddenApps: false,
                 isRefreshing: false
             ),
-            [.wakePC, .refresh, .renameHost]
+            [.wakePC, .refresh]
         )
         XCTAssertEqual(
             HostRailPolicy.hostDetailItems(
@@ -56,7 +56,7 @@ final class HostRailPolicyTests: XCTestCase {
                 showingHiddenApps: false,
                 isRefreshing: false
             ),
-            [.refresh, .renameHost]
+            [.refresh]
         )
         XCTAssertEqual(
             HostRailPolicy.hostDetailItems(
@@ -65,7 +65,7 @@ final class HostRailPolicyTests: XCTestCase {
                 showingHiddenApps: false,
                 isRefreshing: false
             ),
-            [.refresh, .renameHost]
+            [.refresh]
         )
     }
 
@@ -83,11 +83,11 @@ final class HostRailPolicyTests: XCTestCase {
             showingHiddenApps: false,
             isRefreshing: false
         )
-        XCTAssertEqual(items, [.resumeApp, .quitApp, .refresh, .renameHost])
+        XCTAssertEqual(items, [.resumeApp, .quitApp, .refresh])
         XCTAssertLessThanOrEqual(items.count, HostRailPolicy.maxButtons)
     }
 
-    func testHostDetailRailCapsAtFiveButtonsWithRunningAppAndHiddenApps() {
+    func testHostDetailRailShowsAllContextualItemsWithinCap() {
         let running = Host(
             name: "Desk PC",
             address: "192.0.2.10",
@@ -101,8 +101,8 @@ final class HostRailPolicyTests: XCTestCase {
             showingHiddenApps: false,
             isRefreshing: false
         )
-        XCTAssertEqual(items, [.resumeApp, .quitApp, .toggleHiddenApps, .refresh, .renameHost])
-        XCTAssertEqual(items.count, 5)
+        XCTAssertEqual(items, [.resumeApp, .quitApp, .toggleHiddenApps, .refresh])
+        XCTAssertLessThanOrEqual(items.count, HostRailPolicy.maxButtons)
     }
 
     func testHostDetailRailUnpairedShowsPairHostAndHidesPairedActions() {
@@ -119,6 +119,6 @@ final class HostRailPolicyTests: XCTestCase {
             showingHiddenApps: false,
             isRefreshing: false
         )
-        XCTAssertEqual(items, [.pairHost, .refresh, .renameHost])
+        XCTAssertEqual(items, [.pairHost, .refresh])
     }
 }
