@@ -31,9 +31,12 @@ struct AddHostSheet: View {
                 }
 
                 Section {
-                    TextField("HTTP Port", text: $portText)
-                        .keyboardType(.numberPad)
-                        .accessibilityLabel("Host HTTP port")
+                    LabeledContent("Port") {
+                        TextField("47989", text: $portText)
+                            .keyboardType(.numberPad)
+                            .multilineTextAlignment(.trailing)
+                            .accessibilityLabel("Host HTTP port")
+                    }
                 } header: {
                     Text("Connection")
                 } footer: {
