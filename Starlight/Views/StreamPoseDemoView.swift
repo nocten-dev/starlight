@@ -14,6 +14,7 @@ struct DebugOrientationMarker: View {
 
 struct StreamDemoVideoCard: View {
     var scalingMode: VideoScalingMode = .fit
+    var aspect: CGFloat = 16.0 / 9.0
 
     var body: some View {
         ZStack {
@@ -26,7 +27,7 @@ struct StreamDemoVideoCard: View {
             }
             .foregroundStyle(.white)
         }
-        .aspectRatio(16.0 / 9.0, contentMode: scalingMode == .fill ? .fill : .fit)
+        .aspectRatio(aspect, contentMode: scalingMode == .fill ? .fill : .fit)
         .accessibilityElement(children: .ignore)
         .accessibilityIdentifier("demo-video")
     }

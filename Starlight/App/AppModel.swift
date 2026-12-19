@@ -48,6 +48,7 @@ final class AppModel {
     private var inFlightBoxArtKeys: Set<String> = []
     private(set) var demoMode = false
     private(set) var demoStream = false
+    private(set) var demoVideoAspect: CGFloat = 16.0 / 9.0
 
     init(
         settingsStore: SettingsStore = SettingsStore(),
@@ -440,6 +441,14 @@ final class AppModel {
         let screen = args[idx + 1]
         demoMode = true
         discovery.stop()
+        if let at = args.firstIndex(of: "-demo-aspect"), at + 1 < args.count {
+            let parts = args[at + 1].split(separator: ":").compactMap { Double($0) }
+            if parts.count == 2, parts[1] > 0 { demoVideoAspect = CGFloat(parts[0] / parts[1]) }
+        }
+        if let at = args.firstIndex(of: "-demo-controls"), at + 1 < args.count,
+           let level = OnScreenControlsLevel(rawValue: args[at + 1]) {
+            settings.onScreenControls = level
+        }
 
         let workstation = Host(
             name: "Desk PC",

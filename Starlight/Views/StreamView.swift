@@ -90,6 +90,9 @@ struct StreamView: View {
     }
 
     private func videoAspect(_ session: MoonlightSession) -> CGFloat {
+        #if DEBUG
+        if model.demoStream { return model.demoVideoAspect }
+        #endif
         let width = session.stats.width
         let height = session.stats.height
         return width > 0 && height > 0 ? CGFloat(width) / CGFloat(height) : 16.0 / 9.0
@@ -122,7 +125,7 @@ struct StreamView: View {
 
             #if DEBUG
             if model.demoStream {
-                StreamDemoVideoCard(scalingMode: scaling)
+                StreamDemoVideoCard(scalingMode: scaling, aspect: model.demoVideoAspect)
                     .allowsHitTesting(false)
             }
             #endif
