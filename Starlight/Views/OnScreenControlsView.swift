@@ -112,13 +112,6 @@ struct OnScreenControlsView: View {
 
                 Spacer(minLength: 16)
 
-                if !stacksCenterCluster {
-                    centerCluster(vertical: false)
-                        .padding(.bottom, 6)
-
-                    Spacer(minLength: 16)
-                }
-
                 VStack(alignment: .trailing, spacing: 12) {
                     faceButtonsCluster
                     if isFull {
@@ -131,6 +124,12 @@ struct OnScreenControlsView: View {
         .padding(.trailing, trailingPad)
         .padding(.bottom, bottomPad)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .overlay(alignment: .bottom) {
+            if !stacksCenterCluster {
+                centerCluster(vertical: false)
+                    .padding(.bottom, bottomPad + 6)
+            }
+        }
     }
 
     private func portraitDeckBody(_ size: CGSize) -> some View {

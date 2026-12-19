@@ -73,6 +73,7 @@ final class StreamPoseUITests: PoseUITestCase {
         XCTAssertGreaterThan(window.width, window.height)
         XCTAssertGreaterThan(video.width, window.width * 0.6)
         XCTAssertTrue(app.buttons["A"].exists)
+        XCTAssertEqual(app.buttons["Home"].frame.midX, (window.width - PoseUITestMetrics.railWidth) / 2, accuracy: 2)
     }
 
     func testOuterDisplayKeepsControlsOverVideo() throws {
