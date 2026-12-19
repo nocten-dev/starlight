@@ -68,7 +68,9 @@ struct StreamView: View {
                 if shouldShowOnScreenControls {
                     OnScreenControlsView(
                         level: model.settings.onScreenControls,
-                        swapABXY: model.settings.swapABXYButtons
+                        swapABXY: model.settings.swapABXYButtons,
+                        physicalGamepadMask: session.activePhysicalGamepadMask,
+                        multiController: model.settings.multiController
                     )
                 }
 

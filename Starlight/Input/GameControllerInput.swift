@@ -136,7 +136,7 @@ final class GameControllerInput: @unchecked Sendable {
     private var swapABXY = false
 
     var onExitCombo: (@Sendable () -> Void)?
-    var onControllerCountChanged: (@Sendable (Int) -> Void)?
+    var onControllerCountChanged: (@Sendable (Int, UInt16) -> Void)?
 
     func configure(multiController: Bool, swapABXY: Bool) {
         lock.lock()
@@ -613,9 +613,10 @@ final class GameControllerInput: @unchecked Sendable {
     private func notifyControllerCount() {
         lock.lock()
         let count = controllersBySlot.count
+        let mask = activeGamepadMaskLocked()
         let cb = onControllerCountChanged
         lock.unlock()
-        cb?(count)
+        cb?(count, mask)
     }
 
     private func activeGamepadMaskLocked() -> UInt16 {

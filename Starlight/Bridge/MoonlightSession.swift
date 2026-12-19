@@ -254,6 +254,7 @@ final class MoonlightSession {
     private(set) var audioState: AudioPipelineState = .idle
     private(set) var isConnectionPoor = false
     private(set) var connectedControllerCount = 0
+    private(set) var activePhysicalGamepadMask: UInt16 = 0
     private(set) var host: Host?
     private(set) var app: StreamApp?
 
@@ -310,9 +311,10 @@ final class MoonlightSession {
             }
         }
 
-        controllerInput.onControllerCountChanged = { [weak self] count in
+        controllerInput.onControllerCountChanged = { [weak self] count, mask in
             Task { @MainActor [weak self] in
                 self?.connectedControllerCount = count
+                self?.activePhysicalGamepadMask = mask
             }
         }
     }

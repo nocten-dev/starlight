@@ -1,8 +1,20 @@
 import SwiftUI
 
+enum OnScreenControlsSlotResolver {
+    static func resolve(physicalMask: UInt16, multiController: Bool) -> (slot: UInt8, activeMask: UInt16) {
+        guard multiController else {
+            return (0, physicalMask | 1)
+        }
+        let freeSlot = (UInt8(0)..<UInt8(16)).first { (physicalMask & (1 << $0)) == 0 } ?? 0
+        return (freeSlot, physicalMask | (1 << freeSlot))
+    }
+}
+
 struct OnScreenControlsView: View {
     let level: OnScreenControlsLevel
     let swapABXY: Bool
+    var physicalGamepadMask: UInt16 = 0
+    var multiController: Bool = true
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     @State private var pressedFlags: Int32 = 0
@@ -90,7 +102,11 @@ struct OnScreenControlsView: View {
             rightTrigger = 0
             leftStick = .zero
             rightStick = .zero
-            sendControllerState()
+            let resolved = OnScreenControlsSlotResolver.resolve(
+                physicalMask: physicalGamepadMask,
+                multiController: multiController
+            )
+            LiSendMultiControllerEvent(resolved.slot, physicalGamepadMask, 0, 0, 0, 0, 0, 0, 0)
         }
     }
 
@@ -162,7 +178,21 @@ struct OnScreenControlsView: View {
         let ly = Int16(clamping: Int((-leftStick.y * 32767.0).rounded()))
         let rx = Int16(clamping: Int((rightStick.x * 32767.0).rounded()))
         let ry = Int16(clamping: Int((-rightStick.y * 32767.0).rounded()))
-        LiSendMultiControllerEvent(0, 1, pressedFlags, leftTrigger, rightTrigger, lx, ly, rx, ry)
+        let resolved = OnScreenControlsSlotResolver.resolve(
+            physicalMask: physicalGamepadMask,
+            multiController: multiController
+        )
+        LiSendMultiControllerEvent(
+            resolved.slot,
+            resolved.activeMask,
+            pressedFlags,
+            leftTrigger,
+            rightTrigger,
+            lx,
+            ly,
+            rx,
+            ry
+        )
     }
 }
 
