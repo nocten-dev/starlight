@@ -3,12 +3,127 @@ import Foundation
 import GameController
 
 final class GameControllerInput: @unchecked Sendable {
+    private enum HapticLocalityKey: Hashable {
+        case primary
+        case leftTrigger
+        case rightTrigger
+
+        var gcLocality: GCHapticsLocality {
+            switch self {
+            case .primary: return .default
+            case .leftTrigger: return .leftTrigger
+            case .rightTrigger: return .rightTrigger
+            }
+        }
+    }
+
+    private struct HapticChannelKey: Hashable {
+        let slot: UInt8
+        let locality: HapticLocalityKey
+    }
+
+    private final class HapticChannel: @unchecked Sendable {
+        let engine: CHHapticEngine
+        let player: CHHapticAdvancedPatternPlayer
+        private let channelLock = NSLock()
+        private var engineRunning = false
+        private var playerPlaying = false
+
+        init(controller: GCController, locality: GCHapticsLocality) throws {
+            guard let engine = controller.haptics?.createEngine(withLocality: locality) else {
+                throw NSError(domain: "Starlight.Haptics", code: 1)
+            }
+            let event = CHHapticEvent(
+                eventType: .hapticContinuous,
+                parameters: [
+                    CHHapticEventParameter(parameterID: .hapticIntensity, value: 1.0),
+                    CHHapticEventParameter(parameterID: .hapticSharpness, value: 0.0)
+                ],
+                relativeTime: 0,
+                duration: 30.0
+            )
+            let pattern = try CHHapticPattern(events: [event], parameters: [])
+            let player = try engine.makeAdvancedPlayer(with: pattern)
+            player.loopEnabled = true
+            player.loopEnd = 30.0
+
+            self.engine = engine
+            self.player = player
+
+            engine.resetHandler = { [weak self] in
+                self?.markStopped()
+            }
+            engine.stoppedHandler = { [weak self] _ in
+                self?.markStopped()
+            }
+        }
+
+        private func markStopped() {
+            channelLock.lock()
+            engineRunning = false
+            playerPlaying = false
+            channelLock.unlock()
+        }
+
+        func update(intensity: Float, sharpness: Float) {
+            channelLock.lock()
+            defer { channelLock.unlock() }
+
+            let clampedIntensity = max(0, min(1, intensity))
+            let clampedSharpness = max(0, min(1, sharpness))
+
+            if clampedIntensity <= 0.01 {
+                if playerPlaying {
+                    try? player.stop(atTime: CHHapticTimeImmediate)
+                    playerPlaying = false
+                }
+                return
+            }
+
+            do {
+                if !engineRunning {
+                    try engine.start()
+                    engineRunning = true
+                }
+                let params = [
+                    CHHapticDynamicParameter(
+                        parameterID: .hapticIntensityControl,
+                        value: clampedIntensity,
+                        relativeTime: 0
+                    ),
+                    CHHapticDynamicParameter(
+                        parameterID: .hapticSharpnessControl,
+                        value: clampedSharpness,
+                        relativeTime: 0
+                    )
+                ]
+                if !playerPlaying {
+                    try player.start(atTime: CHHapticTimeImmediate)
+                    playerPlaying = true
+                }
+                try player.sendParameters(params, atTime: CHHapticTimeImmediate)
+            } catch {
+                engineRunning = false
+                playerPlaying = false
+            }
+        }
+
+        func shutdown() {
+            channelLock.lock()
+            if playerPlaying {
+                try? player.stop(atTime: CHHapticTimeImmediate)
+                playerPlaying = false
+            }
+            engineRunning = false
+            channelLock.unlock()
+            engine.stop(completionHandler: nil)
+        }
+    }
+
     private let lock = NSLock()
     private var slots: [ObjectIdentifier: UInt8] = [:]
     private var controllersBySlot: [UInt8: GCController] = [:]
-    private var primaryEngines: [UInt8: CHHapticEngine] = [:]
-    private var leftTriggerEngines: [UInt8: CHHapticEngine] = [:]
-    private var rightTriggerEngines: [UInt8: CHHapticEngine] = [:]
+    private var hapticChannels: [HapticChannelKey: HapticChannel] = [:]
     private var accelTimers: [UInt8: Timer] = [:]
     private var gyroTimers: [UInt8: Timer] = [:]
     private var touchpadDown: [UInt8: (Bool, Bool)] = [:]
@@ -91,10 +206,8 @@ final class GameControllerInput: @unchecked Sendable {
         controllersBySlot.removeAll()
         slots.removeAll()
         touchpadDown.removeAll()
-        let allEngines = Array(primaryEngines.values) + Array(leftTriggerEngines.values) + Array(rightTriggerEngines.values)
-        primaryEngines.removeAll()
-        leftTriggerEngines.removeAll()
-        rightTriggerEngines.removeAll()
+        let allChannels = Array(hapticChannels.values)
+        hapticChannels.removeAll()
         let allTimers = Array(accelTimers.values) + Array(gyroTimers.values)
         accelTimers.removeAll()
         gyroTimers.removeAll()
@@ -110,8 +223,8 @@ final class GameControllerInput: @unchecked Sendable {
                 ds.touchpadSecondary.valueChangedHandler = nil
             }
         }
-        for engine in allEngines {
-            engine.stop(completionHandler: nil)
+        for channel in allChannels {
+            channel.shutdown()
         }
         DispatchQueue.main.async { [weak self] in
             self?.batteryTimer?.invalidate()
@@ -128,7 +241,7 @@ final class GameControllerInput: @unchecked Sendable {
 
         let intensity = max(Float(lowFreqMotor), Float(highFreqMotor)) / Float(UInt16.max)
         let sharpness = Float(highFreqMotor) / Float(UInt16.max)
-        playHaptic(slot: slot, locality: .default, intensity: intensity, sharpness: sharpness)
+        playHaptic(slot: slot, locality: .primary, intensity: intensity, sharpness: sharpness)
     }
 
     func rumbleTriggers(controllerNumber: UInt16, leftTriggerMotor: UInt16, rightTriggerMotor: UInt16) {
@@ -224,63 +337,44 @@ final class GameControllerInput: @unchecked Sendable {
         )
     }
 
-    private func playHaptic(slot: UInt8, locality: GCHapticsLocality, intensity: Float, sharpness: Float) {
+    private func playHaptic(slot: UInt8, locality: HapticLocalityKey, intensity: Float, sharpness: Float) {
+        let key = HapticChannelKey(slot: slot, locality: locality)
         lock.lock()
         guard isActive, let controller = controllersBySlot[slot] else {
             lock.unlock()
             return
         }
-        let existingEngine: CHHapticEngine?
-        switch locality {
-        case .leftTrigger: existingEngine = leftTriggerEngines[slot]
-        case .rightTrigger: existingEngine = rightTriggerEngines[slot]
-        default: existingEngine = primaryEngines[slot]
-        }
+        let existingChannel = hapticChannels[key]
         lock.unlock()
 
-        let engine: CHHapticEngine
-        if let existingEngine {
-            engine = existingEngine
-        } else if let created = controller.haptics?.createEngine(withLocality: locality) {
-            do {
-                try created.start()
-                lock.lock()
-                switch locality {
-                case .leftTrigger: leftTriggerEngines[slot] = created
-                case .rightTrigger: rightTriggerEngines[slot] = created
-                default: primaryEngines[slot] = created
-                }
-                lock.unlock()
-                engine = created
-            } catch {
+        let channel: HapticChannel
+        if let existingChannel {
+            channel = existingChannel
+        } else {
+            guard intensity > 0.01 else { return }
+            guard let created = try? HapticChannel(controller: controller, locality: locality.gcLocality) else {
                 return
             }
-        } else {
-            return
+            lock.lock()
+            if isActive, controllersBySlot[slot] === controller {
+                if let raced = hapticChannels[key] {
+                    channel = raced
+                } else {
+                    hapticChannels[key] = created
+                    channel = created
+                }
+            } else {
+                lock.unlock()
+                created.shutdown()
+                return
+            }
+            lock.unlock()
+            if channel !== created {
+                created.shutdown()
+            }
         }
 
-        guard intensity > 0.01 else {
-            engine.stop(completionHandler: nil)
-            return
-        }
-
-        do {
-            try engine.start()
-            let event = CHHapticEvent(
-                eventType: .hapticContinuous,
-                parameters: [
-                    CHHapticEventParameter(parameterID: .hapticIntensity, value: min(1.0, intensity)),
-                    CHHapticEventParameter(parameterID: .hapticSharpness, value: min(1.0, sharpness))
-                ],
-                relativeTime: 0,
-                duration: 0.25
-            )
-            let pattern = try CHHapticPattern(events: [event], parameters: [])
-            let player = try engine.makePlayer(with: pattern)
-            try player.start(atTime: CHHapticTimeImmediate)
-        } catch {
-            // Ignore transient haptic hardware errors.
-        }
+        channel.update(intensity: intensity, sharpness: sharpness)
     }
 
     private func attach(controller: GCController) {
@@ -378,18 +472,20 @@ final class GameControllerInput: @unchecked Sendable {
             return
         }
         controllersBySlot.removeValue(forKey: slot)
-        let e1 = primaryEngines.removeValue(forKey: slot)
-        let e2 = leftTriggerEngines.removeValue(forKey: slot)
-        let e3 = rightTriggerEngines.removeValue(forKey: slot)
+        let removedChannels = [
+            hapticChannels.removeValue(forKey: HapticChannelKey(slot: slot, locality: .primary)),
+            hapticChannels.removeValue(forKey: HapticChannelKey(slot: slot, locality: .leftTrigger)),
+            hapticChannels.removeValue(forKey: HapticChannelKey(slot: slot, locality: .rightTrigger))
+        ].compactMap { $0 }
         let t1 = accelTimers.removeValue(forKey: slot)
         let t2 = gyroTimers.removeValue(forKey: slot)
         touchpadDown.removeValue(forKey: slot)
         let activeMask = activeGamepadMaskLocked()
         lock.unlock()
 
-        e1?.stop(completionHandler: nil)
-        e2?.stop(completionHandler: nil)
-        e3?.stop(completionHandler: nil)
+        for channel in removedChannels {
+            channel.shutdown()
+        }
         DispatchQueue.main.async {
             t1?.invalidate()
             t2?.invalidate()
