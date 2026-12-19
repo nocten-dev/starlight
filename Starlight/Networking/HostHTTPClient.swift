@@ -72,20 +72,18 @@ private final class HostTLSDelegate: NSObject, URLSessionDelegate, @unchecked Se
 
         if method == NSURLAuthenticationMethodServerTrust,
            let trust = challenge.protectionSpace.serverTrust {
-            if let pinnedDER = pinnedServerCertDER {
-                guard let certs = SecTrustCopyCertificateChain(trust) as? [SecCertificate],
-                      let leaf = certs.first else {
-                    completionHandler(.cancelAuthenticationChallenge, nil)
-                    return
-                }
-                let leafDER = SecCertificateCopyData(leaf) as Data
-                if leafDER == pinnedDER {
-                    completionHandler(.useCredential, URLCredential(trust: trust))
-                } else {
-                    completionHandler(.cancelAuthenticationChallenge, nil)
-                }
-            } else {
+            guard let pinnedDER = pinnedServerCertDER,
+                  !pinnedDER.isEmpty,
+                  let certs = SecTrustCopyCertificateChain(trust) as? [SecCertificate],
+                  let leaf = certs.first else {
+                completionHandler(.cancelAuthenticationChallenge, nil)
+                return
+            }
+            let leafDER = SecCertificateCopyData(leaf) as Data
+            if leafDER == pinnedDER {
                 completionHandler(.useCredential, URLCredential(trust: trust))
+            } else {
+                completionHandler(.cancelAuthenticationChallenge, nil)
             }
             return
         }
@@ -279,6 +277,11 @@ final class HostHTTPClient: Sendable {
         pinnedCertDER: Data?,
         clientIdentity: SecIdentity?
     ) async throws -> Data {
+        if useHTTPS {
+            guard let pinnedCertDER, !pinnedCertDER.isEmpty else {
+                throw StreamError.notPaired(hostName: host.name)
+            }
+        }
         let url = try buildURL(host: host, useHTTPS: useHTTPS, path: path, queryItems: queryItems)
         let req = HostHTTPRequest(
             url: url,
@@ -305,8 +308,15 @@ final class HostHTTPClient: Sendable {
         identity: ClientIdentityMaterial
     ) async throws -> Data {
         let pinnedDER: Data?
-        if useHTTPS, let pem = host.serverCertPEM {
-            pinnedDER = try? PairingCrypto.pemToDER(pem)
+        if useHTTPS {
+            guard let pem = host.serverCertPEM, !pem.isEmpty else {
+                throw StreamError.notPaired(hostName: host.name)
+            }
+            do {
+                pinnedDER = try PairingCrypto.pemToDER(pem)
+            } catch {
+                throw StreamError.notPaired(hostName: host.name)
+            }
         } else {
             pinnedDER = nil
         }

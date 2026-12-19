@@ -106,7 +106,7 @@ final class AppModel {
         var host = Host(name: displayName, address: trimmed, httpPort: httpPort)
         do {
             let info = try await httpClient.fetchServerInfo(host: host, useHTTPS: false)
-            host.apply(serverInfo: info)
+            host.apply(serverInfo: info, authenticatedOverHTTPS: false)
             if let custom = customName?.trimmingCharacters(in: .whitespacesAndNewlines), !custom.isEmpty {
                 host.name = custom
             }
@@ -191,8 +191,9 @@ final class AppModel {
         guard !demoMode, let index = hosts.firstIndex(where: { $0.id == hostID }) else { return }
         var host = hosts[index]
         do {
-            let info = try await httpClient.fetchServerInfo(host: host, useHTTPS: host.isPaired)
-            host.apply(serverInfo: info)
+            let useHTTPS = host.isPaired && (host.serverCertPEM?.isEmpty == false)
+            let info = try await httpClient.fetchServerInfo(host: host, useHTTPS: useHTTPS)
+            host.apply(serverInfo: info, authenticatedOverHTTPS: useHTTPS)
             hosts[index] = host
             settingsStore.saveHosts(hosts)
             if host.isPaired {
@@ -200,7 +201,7 @@ final class AppModel {
             }
         } catch {
             if host.isPaired, let info = try? await httpClient.fetchServerInfo(host: host, useHTTPS: false) {
-                host.apply(serverInfo: info)
+                host.apply(serverInfo: info, authenticatedOverHTTPS: false)
                 host.isPaired = false
                 hosts[index] = host
                 settingsStore.saveHosts(hosts)
@@ -257,7 +258,7 @@ final class AppModel {
 
     func completePairing(for hostID: UUID, outcome: PairingOutcome) {
         guard let index = hosts.firstIndex(where: { $0.id == hostID }) else { return }
-        hosts[index].apply(serverInfo: outcome.serverInfo)
+        hosts[index].apply(serverInfo: outcome.serverInfo, authenticatedOverHTTPS: false)
         hosts[index].serverCertPEM = outcome.serverCertPEM
         hosts[index].isPaired = true
         hosts[index].state = .online
@@ -387,7 +388,7 @@ final class AppModel {
 }
 
 private extension Host {
-    mutating func apply(serverInfo: ServerInfo) {
+    mutating func apply(serverInfo: ServerInfo, authenticatedOverHTTPS: Bool) {
         self.name = serverInfo.hostname
         self.appVersion = serverInfo.appVersion
         self.gfeVersion = serverInfo.gfeVersion
@@ -398,7 +399,9 @@ private extension Host {
         self.httpsPort = serverInfo.httpsPort
         self.currentGameId = serverInfo.currentGameId
         self.serverCodecModeSupport = serverInfo.serverCodecModeSupport
-        self.isPaired = serverInfo.pairStatus || self.isPaired
+        if authenticatedOverHTTPS {
+            self.isPaired = serverInfo.pairStatus
+        }
         self.state = .online
     }
 }

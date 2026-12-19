@@ -247,6 +247,67 @@ final class LocalMockHostTests: XCTestCase {
         }
     }
 
+    func testHTTPSRefusesMissingOrCorruptPinnedCertificate() async throws {
+        let serverIdentity = try ClientIdentityStore.generateEphemeral(uniqueId: "SERVER0000000003")
+        let transport = MockSunshineTransport(serverIdentity: serverIdentity, expectedPin: "1234")
+        let identityStore = ClientIdentityStore(service: "com.patrickhere.starlight.pintest.\(UUID().uuidString)")
+        defer { identityStore.deleteAll() }
+
+        let client = HostHTTPClient(transport: transport, identityStore: identityStore)
+        let hostWithoutCert = Host(name: "NoCert", address: "127.0.0.1", isPaired: true)
+        do {
+            _ = try await client.fetchAppList(host: hostWithoutCert)
+            XCTFail("Expected HTTPS to refuse request without pinned cert")
+        } catch let error as StreamError {
+            XCTAssertEqual(error, .notPaired(hostName: "NoCert"))
+        }
+
+        let hostWithCorruptCert = Host(
+            name: "BadCert",
+            address: "127.0.0.1",
+            serverCertPEM: "-----BEGIN CERTIFICATE-----\n!!!not-base64!!!\n-----END CERTIFICATE-----\n",
+            isPaired: true
+        )
+        do {
+            _ = try await client.fetchAppList(host: hostWithCorruptCert)
+            XCTFail("Expected HTTPS to refuse request with corrupt PEM")
+        } catch let error as StreamError {
+            XCTAssertEqual(error, .notPaired(hostName: "BadCert"))
+        }
+    }
+
+    @MainActor
+    func testUnauthenticatedHTTPPairStatusDoesNotMarkHostPaired() async throws {
+        final class SpoofedHTTPTransport: HostTransport {
+            func send(_ request: HostHTTPRequest) async throws -> Data {
+                Data("""
+                <root status_code="200">
+                  <hostname>SpoofedPC</hostname>
+                  <appversion>7.1.431.-1</appversion>
+                  <uniqueid>SPOOF00000000001</uniqueid>
+                  <PairStatus>1</PairStatus>
+                </root>
+                """.utf8)
+            }
+        }
+
+        let suite = "com.patrickhere.starlight.spooftest.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let identityStore = ClientIdentityStore(service: "com.patrickhere.starlight.spooftest.\(UUID().uuidString)")
+        defer { identityStore.deleteAll() }
+
+        let model = AppModel(
+            settingsStore: SettingsStore(defaults: defaults),
+            identityStore: identityStore,
+            transport: SpoofedHTTPTransport()
+        )
+        let added = try await model.addHost(address: "127.0.0.1", httpPort: 47989, customName: nil)
+        XCTAssertFalse(added.isPaired)
+        XCTAssertNil(added.serverCertPEM)
+    }
+
     func testRealLoopbackHTTPServerInfo() async throws {
         let xmlResponse = """
         <root status_code="200"><hostname>LoopbackPC</hostname><appversion>7.1.431.-1</appversion><uniqueid>LOOPBACK00000001</uniqueid><PairStatus>0</PairStatus></root>
