@@ -497,6 +497,8 @@ final class MoonlightSession {
                 customWidth: settings.customWidth,
                 customHeight: settings.customHeight
             )
+            stats.width = dims.width
+            stats.height = dims.height
 
             let bridgeTarget = MoonlightCallbackBridge(
                 decoder: videoDecoder,

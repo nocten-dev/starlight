@@ -53,6 +53,11 @@ struct StreamView: View {
                 TouchMouseInputView(
                     isEnabled: session.state == .streaming,
                     touchMode: touchMode,
+                    scalingMode: scalingMode,
+                    videoSize: CGSize(
+                        width: max(session.stats.width, 0),
+                        height: max(session.stats.height, 0)
+                    ),
                     onEdgeSwipeDisconnect: {
                         session.disconnect()
                         closeStream()
