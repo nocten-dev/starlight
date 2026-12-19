@@ -286,8 +286,11 @@ private struct AppTileView: View {
         Button(action: onSelect) {
             VStack(alignment: .leading, spacing: 8) {
                 ZStack(alignment: .topTrailing) {
-                    artwork
-                        .aspectRatio(3.0 / 4.0, contentMode: .fill)
+                    Color.clear
+                        .aspectRatio(3.0 / 4.0, contentMode: .fit)
+                        .overlay {
+                            artwork
+                        }
                         .clipShape(RoundedRectangle(cornerRadius: 12))
                         .overlay(
                             RoundedRectangle(cornerRadius: 12)

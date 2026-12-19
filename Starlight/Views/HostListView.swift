@@ -277,7 +277,7 @@ private struct HostRowView: View {
             if !host.isPaired {
                 return "Needs Pairing"
             }
-            return host.currentGameId != 0 ? "Streaming Ready · Running" : "Online"
+            return host.currentGameId != 0 ? "Running" : "Online"
         case .offline:
             return "Offline"
         case .unknown:

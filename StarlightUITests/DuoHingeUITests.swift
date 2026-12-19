@@ -40,4 +40,18 @@ final class DuoHingeUITests: XCTestCase {
             app.terminate()
         }
     }
+
+    func testSetOuterDisplayPose() {
+        if let hinge = XCUIDevice.shared.hinge {
+            hinge.angle = 0.0
+            RunLoop.current.run(until: Date().addingTimeInterval(0.8))
+        }
+    }
+
+    func testSetInnerDisplayPose() {
+        if let hinge = XCUIDevice.shared.hinge {
+            hinge.angle = .pi
+            RunLoop.current.run(until: Date().addingTimeInterval(0.8))
+        }
+    }
 }
