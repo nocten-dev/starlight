@@ -104,7 +104,6 @@ targets:
           - _nvstream._tcp
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
-          NSAllowsArbitraryLoads: true
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.patrickhere.starlight
