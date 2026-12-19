@@ -194,6 +194,7 @@ final class GameControllerInput: @unchecked Sendable {
 
     var onExitCombo: (@Sendable () -> Void)?
     var onControllerCountChanged: (@Sendable (Int, UInt16) -> Void)?
+    var onGamepadInputActivity: (@Sendable () -> Void)?
 
     func configure(multiController: Bool, swapABXY: Bool) {
         lock.lock()
@@ -621,6 +622,7 @@ final class GameControllerInput: @unchecked Sendable {
         let activeMask = activeGamepadMaskLocked()
         let swap = swapABXY
         let alreadyFiredExit = exitComboFired
+        let activityCallback = onGamepadInputActivity
         lock.unlock()
 
         var flags: Int32 = 0
@@ -674,6 +676,12 @@ final class GameControllerInput: @unchecked Sendable {
             rightX,
             rightY
         )
+
+        if flags != 0 || leftTrigger > 10 || rightTrigger > 10 ||
+            abs(Int(leftX)) > 4000 || abs(Int(leftY)) > 4000 ||
+            abs(Int(rightX)) > 4000 || abs(Int(rightY)) > 4000 {
+            activityCallback?()
+        }
     }
 
     private func notifyControllerCount() {

@@ -76,13 +76,15 @@ struct TouchMouseInputView: UIViewRepresentable {
     var scalingMode: VideoScalingMode
     var videoSize: CGSize
     var onEdgeSwipeDisconnect: () -> Void
+    var onTouchActivity: () -> Void = {}
 
     func makeCoordinator() -> Coordinator {
         Coordinator(
             touchMode: touchMode,
             scalingMode: scalingMode,
             videoSize: videoSize,
-            onEdgeSwipeDisconnect: onEdgeSwipeDisconnect
+            onEdgeSwipeDisconnect: onEdgeSwipeDisconnect,
+            onTouchActivity: onTouchActivity
         )
     }
 
@@ -150,6 +152,7 @@ struct TouchMouseInputView: UIViewRepresentable {
         context.coordinator.scalingMode = scalingMode
         context.coordinator.videoSize = videoSize
         context.coordinator.onEdgeSwipeDisconnect = onEdgeSwipeDisconnect
+        context.coordinator.onTouchActivity = onTouchActivity
         context.coordinator.singleTapRecognizer?.isEnabled = (touchMode == .trackpad)
         context.coordinator.oneFingerPanRecognizer?.isEnabled = (touchMode == .trackpad)
     }
@@ -159,7 +162,11 @@ struct TouchMouseInputView: UIViewRepresentable {
 
         override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
             super.touchesBegan(touches, with: event)
-            guard let coordinator, coordinator.isEnabled, coordinator.touchMode == .direct else {
+            guard let coordinator, coordinator.isEnabled else {
+                return
+            }
+            coordinator.onTouchActivity()
+            guard coordinator.touchMode == .direct else {
                 return
             }
             let activeCount = event?.allTouches?.filter {
@@ -213,6 +220,7 @@ struct TouchMouseInputView: UIViewRepresentable {
         var scalingMode: VideoScalingMode
         var videoSize: CGSize
         var onEdgeSwipeDisconnect: () -> Void
+        var onTouchActivity: () -> Void
         var directLeftMouseDown = false
         weak var singleTapRecognizer: UITapGestureRecognizer?
         weak var oneFingerPanRecognizer: UIPanGestureRecognizer?
@@ -226,12 +234,14 @@ struct TouchMouseInputView: UIViewRepresentable {
             touchMode: TouchInputMode,
             scalingMode: VideoScalingMode,
             videoSize: CGSize,
-            onEdgeSwipeDisconnect: @escaping () -> Void
+            onEdgeSwipeDisconnect: @escaping () -> Void,
+            onTouchActivity: @escaping () -> Void
         ) {
             self.touchMode = touchMode
             self.scalingMode = scalingMode
             self.videoSize = videoSize
             self.onEdgeSwipeDisconnect = onEdgeSwipeDisconnect
+            self.onTouchActivity = onTouchActivity
         }
 
         func sendAbsolutePosition(point: CGPoint, in size: CGSize) {

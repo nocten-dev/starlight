@@ -2,17 +2,12 @@ import SwiftUI
 
 struct StreamOverlayView: View {
     let session: MoonlightSession
-    @Binding var showStatsOverlay: Bool
-    @Binding var scalingMode: VideoScalingMode
-    @Binding var touchMode: TouchInputMode
-    @Binding var showSoftwareKeyboard: Bool
+    let showStatsOverlay: Bool
     let onResumeAfterBackground: () -> Void
     let onDisconnect: () -> Void
     let onQuitAndDisconnect: () -> Void
 
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var showStreamMenu = false
 
     var body: some View {
         GeometryReader { proxy in
@@ -24,14 +19,11 @@ struct StreamOverlayView: View {
 
             ZStack {
                 VStack(spacing: 10) {
-                    HStack(alignment: .top, spacing: 10) {
-                        if showStatsOverlay && session.state == .streaming {
+                    if showStatsOverlay && session.state == .streaming {
+                        HStack {
                             statsPill
+                            Spacer(minLength: 0)
                         }
-
-                        Spacer(minLength: 8)
-
-                        floatingControls
                     }
 
                     if let notice = session.audioState.noticeMessage, session.state == .streaming {
@@ -43,7 +35,7 @@ struct StreamOverlayView: View {
 
                     if session.stats.isSlowConnection && session.state == .streaming {
                         HStack {
-                            warningPill("Slow connection to PC — reduce your bitrate", symbol: "exclamationmark.triangle.fill")
+                            warningPill("Slow connection to PC, reduce your bitrate", symbol: "exclamationmark.triangle.fill")
                             Spacer(minLength: 0)
                         }
                     } else if session.isConnectionPoor && session.state == .streaming {
@@ -65,77 +57,6 @@ struct StreamOverlayView: View {
                     .padding(.horizontal, max(24, max(leadingPad, trailingPad)))
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-        }
-        .confirmationDialog(
-            session.app?.title ?? "Stream",
-            isPresented: $showStreamMenu,
-            titleVisibility: .visible
-        ) {
-            Button(showSoftwareKeyboard ? "Hide Keyboard" : "Show Keyboard") {
-                showSoftwareKeyboard.toggle()
-            }
-
-            Button(showStatsOverlay ? "Hide Performance Stats" : "Show Performance Stats") {
-                if reduceMotion {
-                    showStatsOverlay.toggle()
-                } else {
-                    withAnimation {
-                        showStatsOverlay.toggle()
-                    }
-                }
-            }
-
-            Button("Video Scaling: \(scalingMode.title) → \(nextScalingMode.title)") {
-                scalingMode = nextScalingMode
-            }
-
-            Button(touchMode == .trackpad ? "Switch to Direct Touch" : "Switch to Trackpad Mode") {
-                touchMode = (touchMode == .trackpad) ? .direct : .trackpad
-            }
-
-            if session.audioState.isDegraded {
-                Button("Retry Audio") {
-                    session.retryAudio()
-                }
-            }
-
-            Button("Disconnect") {
-                onDisconnect()
-            }
-
-            Button("Quit App and Disconnect", role: .destructive) {
-                onQuitAndDisconnect()
-            }
-
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            if let host = session.host {
-                Text("Connected to \(host.name). Swipe from the left edge or press L1+R1+Start+Select to disconnect while keeping the app running.")
-            }
-        }
-    }
-
-    private var nextScalingMode: VideoScalingMode {
-        switch scalingMode {
-        case .fill: return .fit
-        case .fit: return .stretch
-        case .stretch: return .fill
-        }
-    }
-
-    private var floatingControls: some View {
-        GlassEffectContainer(spacing: 12) {
-            Button {
-                showStreamMenu = true
-            } label: {
-                Image(systemName: "slider.horizontal.3")
-                    .font(.body.weight(.semibold))
-                    .foregroundStyle(.primary)
-                    .frame(minWidth: 44, minHeight: 44)
-            }
-            .modifier(GlassSurfaceModifier(reduceTransparency: reduceTransparency, interactive: true))
-            .accessibilityLabel("Stream Controls")
-            .accessibilityHint("Opens menu for keyboard, stats, scaling, or disconnecting")
         }
     }
 

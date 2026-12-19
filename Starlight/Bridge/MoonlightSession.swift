@@ -255,6 +255,7 @@ final class MoonlightSession {
     private(set) var isConnectionPoor = false
     private(set) var connectedControllerCount = 0
     private(set) var activePhysicalGamepadMask: UInt16 = 0
+    private(set) var lastControllerInputDate: Date?
     private(set) var host: Host?
     private(set) var app: StreamApp?
 
@@ -315,6 +316,12 @@ final class MoonlightSession {
             Task { @MainActor [weak self] in
                 self?.connectedControllerCount = count
                 self?.activePhysicalGamepadMask = mask
+            }
+        }
+
+        controllerInput.onGamepadInputActivity = { [weak self] in
+            Task { @MainActor [weak self] in
+                self?.lastControllerInputDate = Date()
             }
         }
     }
