@@ -4,6 +4,7 @@ struct StreamPoseFrames: Equatable, Sendable {
     var video: CGRect
     var controls: CGRect
     var rail: CGRect?
+    var railIsHorizontal = false
 }
 
 enum StreamBookMetrics {
@@ -32,6 +33,17 @@ extension StreamPoseResolver {
         case .upright, .laptop:
             let (top, bottom) = horizontalHalves(bounds: bounds, fold: inputs.fold)
             let video = fitted(aspect: videoAspect, in: top, anchoredToTop: true)
+            if hasRail, railFitsBelow(video: video, region: top, avoiding: inputs.fold) {
+                let controls = pose == .laptop
+                    ? bottom
+                    : CGRect(x: 0, y: top.maxY, width: bounds.width, height: bounds.height - top.maxY)
+                return StreamPoseFrames(
+                    video: video,
+                    controls: controls,
+                    rail: railBelow(video: video, region: top),
+                    railIsHorizontal: true
+                )
+            }
             let rail = floatingRail(over: video, hasRail: hasRail, limit: top)
             if pose == .laptop {
                 return StreamPoseFrames(video: video, controls: bottom, rail: rail)
@@ -44,6 +56,14 @@ extension StreamPoseResolver {
             let column = StreamBookMetrics.columnWidth(forWidth: bounds.width)
             let area = CGRect(x: column, y: 0, width: bounds.width - 2 * column, height: bounds.height)
             let video = fitted(aspect: videoAspect, in: area, anchoredToTop: false)
+            if hasRail, railFitsBelow(video: video, region: area, avoiding: inputs.fold) {
+                return StreamPoseFrames(
+                    video: video,
+                    controls: bounds,
+                    rail: railBelow(video: video, region: area),
+                    railIsHorizontal: true
+                )
+            }
             return StreamPoseFrames(
                 video: video,
                 controls: bounds,
@@ -65,6 +85,27 @@ extension StreamPoseResolver {
             y: anchoredToTop ? area.minY : area.minY + (area.height - height) / 2,
             width: width,
             height: height
+        )
+    }
+
+    static let railStripMargin: CGFloat = 6
+
+    static func railFitsBelow(video: CGRect, region: CGRect, avoiding fold: StreamFold? = nil) -> Bool {
+        let size = StreamRailMetrics.horizontalSize
+        let stripHeight = region.maxY - video.maxY
+        guard stripHeight >= size.height + 2 * railStripMargin, region.width >= size.width else { return false }
+        guard let fold, fold.axis == .vertical else { return true }
+        return !railBelow(video: video, region: region).intersects(fold.frame)
+    }
+
+    static func railBelow(video: CGRect, region: CGRect) -> CGRect {
+        let size = StreamRailMetrics.horizontalSize
+        let stripHeight = region.maxY - video.maxY
+        return CGRect(
+            x: region.midX - size.width / 2,
+            y: video.maxY + (stripHeight - size.height) / 2,
+            width: size.width,
+            height: size.height
         )
     }
 

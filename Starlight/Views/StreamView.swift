@@ -185,6 +185,12 @@ struct StreamView: View {
                             overlayRevealed: railRevealedByTouch
                         )
                         let usesDeck = activePose == .upright || activePose == .laptop
+                        let railHorizontal = StreamPoseResolver.frames(
+                            for: activePose,
+                            inputs: inputs,
+                            hasRail: railVisible,
+                            videoAspect: videoAspect(session)
+                        ).railIsHorizontal
                         let layout = StreamPoseLayouts.make(
                             for: activePose,
                             fold: inputs.fold,
@@ -236,6 +242,7 @@ struct StreamView: View {
                                     touchMode: $touchMode,
                                     deckMode: usesDeck ? $deckMode : nil,
                                     floating: activePose != .overlay,
+                                    horizontal: railHorizontal,
                                     showStatsOverlay: $showStatsOverlay,
                                     onTouchReveal: {
                                         revealRailTemporarily()

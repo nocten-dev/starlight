@@ -2,6 +2,7 @@ import SwiftUI
 
 enum StreamRailMetrics {
     static let width: CGFloat = 68
+    static let horizontalSize = CGSize(width: 280, height: 60)
 }
 
 enum StreamRailButton: String, CaseIterable, Identifiable, Equatable, Sendable {
@@ -121,6 +122,7 @@ struct StreamSideRailView: View {
     @Binding var touchMode: TouchInputMode
     var deckMode: Binding<StreamDeckMode>?
     var floating = false
+    var horizontal = false
     @Binding var showStatsOverlay: Bool
     let onTouchReveal: () -> Void
     let onSendSpecialKey: (SpecialKeyShortcut) -> Void
@@ -133,11 +135,38 @@ struct StreamSideRailView: View {
     static let railWidth = StreamRailMetrics.width
 
     var body: some View {
-        VStack {
-            Spacer(minLength: 12)
+        placement
+            .background(floating ? Color.clear : Color.black)
+            .opacity(displayState == .dimmed ? 0.18 : 1.0)
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: displayState)
+            .contentShape(Rectangle())
+            .simultaneousGesture(
+                TapGesture().onEnded {
+                    onTouchReveal()
+                }
+            )
+    }
 
-            GlassEffectContainer(spacing: 6) {
-                VStack(spacing: 6) {
+    @ViewBuilder
+    private var placement: some View {
+        if horizontal {
+            capsule
+                .frame(width: StreamRailMetrics.horizontalSize.width, height: StreamRailMetrics.horizontalSize.height)
+        } else {
+            VStack {
+                Spacer(minLength: 12)
+                capsule
+                Spacer(minLength: 12)
+            }
+            .frame(width: Self.railWidth)
+            .frame(maxHeight: .infinity)
+        }
+    }
+
+    private var capsule: some View {
+        let layout = horizontal ? AnyLayout(HStackLayout(spacing: 6)) : AnyLayout(VStackLayout(spacing: 6))
+        return GlassEffectContainer(spacing: 6) {
+            layout {
                     railButton(
                         title: showSoftwareKeyboard ? "Hide Keyboard" : "Show Keyboard",
                         symbol: showSoftwareKeyboard ? "keyboard.fill" : "keyboard",
@@ -188,24 +217,10 @@ struct StreamSideRailView: View {
 
                     disconnectControl
                 }
-                .padding(.vertical, 8)
-                .padding(.horizontal, 6)
+                .padding(.vertical, horizontal ? 6 : 8)
+                .padding(.horizontal, horizontal ? 8 : 6)
                 .modifier(RailGlassModifier(reduceTransparency: reduceTransparency))
-            }
-
-            Spacer(minLength: 12)
         }
-        .frame(width: Self.railWidth)
-        .frame(maxHeight: .infinity)
-        .background(floating ? Color.clear : Color.black)
-        .opacity(displayState == .dimmed ? 0.18 : 1.0)
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: displayState)
-        .contentShape(Rectangle())
-        .simultaneousGesture(
-            TapGesture().onEnded {
-                onTouchReveal()
-            }
-        )
     }
 
     private func railButton(

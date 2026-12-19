@@ -16,6 +16,13 @@ final class StreamPoseUITests: PoseUITestCase {
         XCTAssertLessThanOrEqual(video.maxY, window.midY + 1)
         XCTAssertTrue(app.buttons["A"].exists)
         XCTAssertGreaterThan(app.buttons["A"].frame.minY, window.midY)
+        let keyboard = app.buttons["Show Keyboard"].frame
+        let disconnect = app.buttons["Disconnect"].frame
+        XCTAssertGreaterThanOrEqual(keyboard.minY, video.maxY)
+        XCTAssertLessThanOrEqual(disconnect.maxY, window.midY + 1)
+        XCTAssertGreaterThan(disconnect.minX, keyboard.minX)
+        XCTAssertEqual(keyboard.midY, disconnect.midY, accuracy: 1)
+        XCTAssertEqual((keyboard.minX + disconnect.maxX) / 2, window.midX, accuracy: 2)
     }
 
     func testLaptopPutsVideoOnRaisedHalfAndDeckBelow() throws {
