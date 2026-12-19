@@ -169,6 +169,9 @@ final class MoonlightSessionLifecycleTests: XCTestCase {
         let stopTask = Task {
             await coordinator.stop { cleanupCount.increment() }
         }
+        for _ in 0..<200 where !driver.snapshotEvents().contains(.stopBegin) {
+            try? await Task.sleep(for: .milliseconds(5))
+        }
         let start2Task = Task {
             await coordinator.start(params2, onBeforeStart: {}, onCleanedUp: { cleanupCount.increment() })
         }
