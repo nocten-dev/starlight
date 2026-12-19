@@ -120,17 +120,19 @@ final class StreamPoseUITests: XCTestCase {
         XCTAssertGreaterThan(app.buttons["A"].frame.minY, window.midY)
     }
 
-    func testLaptopDeckSwitchesBetweenGamepadTrackpadAndKeyboard() throws {
+    func testLaptopRailButtonsSwitchTheDeckAndTappingAgainGoesBack() throws {
         try enter(angle: 1.8, portrait: true)
-        XCTAssertTrue(app.buttons["Trackpad"].exists)
-        app.buttons["Trackpad"].tap()
+        XCTAssertFalse(app.segmentedControls.firstMatch.exists)
+        app.buttons["Use Trackpad"].tap()
         XCTAssertTrue(app.staticTexts["Drag to move, tap to click, two fingers to scroll or right click"].waitForExistence(timeout: 3))
         XCTAssertFalse(app.buttons["A"].exists)
         snapshot("laptop-trackpad")
-        app.buttons["Keyboard"].tap()
+        app.buttons["Use Gamepad"].tap()
+        XCTAssertTrue(app.buttons["A"].waitForExistence(timeout: 3))
+        app.buttons["Show Keyboard"].tap()
         XCTAssertTrue(app.staticTexts["Typing goes to the PC"].waitForExistence(timeout: 3))
         snapshot("laptop-keyboard")
-        app.buttons["Gamepad"].tap()
+        app.buttons["Hide Keyboard"].tap()
         XCTAssertTrue(app.buttons["A"].waitForExistence(timeout: 3))
     }
 

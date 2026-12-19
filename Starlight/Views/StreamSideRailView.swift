@@ -119,6 +119,7 @@ struct StreamSideRailView: View {
     let displayState: StreamRailDisplayState
     @Binding var showSoftwareKeyboard: Bool
     @Binding var touchMode: TouchInputMode
+    var deckMode: Binding<StreamDeckMode>?
     @Binding var showStatsOverlay: Bool
     let onTouchReveal: () -> Void
     let onSendSpecialKey: (SpecialKeyShortcut) -> Void
@@ -145,15 +146,26 @@ struct StreamSideRailView: View {
                         showSoftwareKeyboard.toggle()
                     }
 
-                    railButton(
-                        title: touchMode == .trackpad ? "Touch Mode: Trackpad" : "Touch Mode: Touchscreen",
-                        symbol: touchMode == .trackpad
-                            ? "rectangle.and.hand.point.up.left"
-                            : "hand.point.up.left.fill",
-                        isActive: touchMode == .direct
-                    ) {
-                        onTouchReveal()
-                        touchMode = (touchMode == .trackpad) ? .direct : .trackpad
+                    if let deckMode {
+                        railButton(
+                            title: deckMode.wrappedValue == .trackpad ? "Use Gamepad" : "Use Trackpad",
+                            symbol: "rectangle.and.hand.point.up.left",
+                            isActive: deckMode.wrappedValue == .trackpad
+                        ) {
+                            onTouchReveal()
+                            deckMode.wrappedValue = StreamDeckPolicy.mode(afterTapping: .trackpad, current: deckMode.wrappedValue)
+                        }
+                    } else {
+                        railButton(
+                            title: touchMode == .trackpad ? "Touch Mode: Trackpad" : "Touch Mode: Touchscreen",
+                            symbol: touchMode == .trackpad
+                                ? "rectangle.and.hand.point.up.left"
+                                : "hand.point.up.left.fill",
+                            isActive: touchMode == .direct
+                        ) {
+                            onTouchReveal()
+                            touchMode = (touchMode == .trackpad) ? .direct : .trackpad
+                        }
                     }
 
                     railButton(

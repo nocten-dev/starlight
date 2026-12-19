@@ -22,4 +22,16 @@ final class StreamControlDeckTests: XCTestCase {
         XCTAssertFalse(StreamDeckPolicy.keyboardWanted(for: .gamepad))
         XCTAssertFalse(StreamDeckPolicy.keyboardWanted(for: .trackpad))
     }
+
+    func testTappingTheRailKeyboardOrTrackpadButtonSwitchesAndTappingAgainGoesBack() {
+        XCTAssertEqual(StreamDeckPolicy.mode(afterTapping: .keyboard, current: .gamepad), .keyboard)
+        XCTAssertEqual(StreamDeckPolicy.mode(afterTapping: .keyboard, current: .keyboard), .gamepad)
+        XCTAssertEqual(StreamDeckPolicy.mode(afterTapping: .trackpad, current: .gamepad), .trackpad)
+        XCTAssertEqual(StreamDeckPolicy.mode(afterTapping: .trackpad, current: .trackpad), .gamepad)
+    }
+
+    func testTappingTheOtherButtonWhileInAModeSwitchesStraightOver() {
+        XCTAssertEqual(StreamDeckPolicy.mode(afterTapping: .trackpad, current: .keyboard), .trackpad)
+        XCTAssertEqual(StreamDeckPolicy.mode(afterTapping: .keyboard, current: .trackpad), .keyboard)
+    }
 }

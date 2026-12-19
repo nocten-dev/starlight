@@ -169,6 +169,7 @@ struct StreamView: View {
                             railState: railState,
                             overlayRevealed: railRevealedByTouch
                         )
+                        let usesDeck = activePose == .upright || activePose == .laptop || activePose == .book
                         let layout = StreamPoseLayouts.make(
                             for: activePose,
                             fold: inputs.fold,
@@ -180,10 +181,11 @@ struct StreamView: View {
                             videoSurface(session, pose: activePose)
                                 .streamRole(.video)
 
-                            if activePose == .laptop || activePose == .book {
+                            if usesDeck {
                                 StreamControlDeck(
                                     mode: $deckMode,
                                     showSoftwareKeyboard: $showSoftwareKeyboard,
+                                    showsCornerToggle: !railVisible,
                                     gamepad: {
                                         gamepadControls(session, pose: activePose)
                                     },
@@ -217,6 +219,7 @@ struct StreamView: View {
                                     displayState: railState,
                                     showSoftwareKeyboard: $showSoftwareKeyboard,
                                     touchMode: $touchMode,
+                                    deckMode: usesDeck ? $deckMode : nil,
                                     showStatsOverlay: $showStatsOverlay,
                                     onTouchReveal: {
                                         revealRailTemporarily()
