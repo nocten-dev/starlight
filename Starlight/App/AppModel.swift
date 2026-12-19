@@ -293,19 +293,49 @@ final class AppModel {
         }
     }
 
-    private func saveOrUpdateHost(_ host: Host) {
-        if let existing = hosts.firstIndex(where: {
+    func saveOrUpdateHost(_ host: Host) {
+        if let existingIndex = hosts.firstIndex(where: {
             $0.address.caseInsensitiveCompare(host.address) == .orderedSame && $0.httpPort == host.httpPort
         }) {
-            var merged = host
-            merged.id = hosts[existing].id
-            hosts[existing] = merged
+            let existing = hosts[existingIndex]
+            let merged = Self.mergeReaddedHost(existing: existing, incoming: host)
+            hosts[existingIndex] = merged
             selectedHostID = merged.id
         } else {
             hosts.append(host)
             selectedHostID = host.id
         }
         settingsStore.saveHosts(hosts)
+    }
+
+    nonisolated static func mergeReaddedHost(existing: Host, incoming: Host) -> Host {
+        var merged = incoming
+        merged.id = existing.id
+        if merged.serverCertPEM == nil {
+            merged.serverCertPEM = existing.serverCertPEM
+        }
+        if !merged.isPaired && existing.isPaired && existing.serverCertPEM != nil {
+            merged.isPaired = true
+        }
+        if merged.macAddress == nil {
+            merged.macAddress = existing.macAddress
+        }
+        if merged.uniqueId == nil {
+            merged.uniqueId = existing.uniqueId
+        }
+        if merged.appVersion == nil {
+            merged.appVersion = existing.appVersion
+        }
+        if merged.gfeVersion == nil {
+            merged.gfeVersion = existing.gfeVersion
+        }
+        if merged.serverCodecModeSupport <= Int(SCM_H264), existing.serverCodecModeSupport > Int(SCM_H264) {
+            merged.serverCodecModeSupport = existing.serverCodecModeSupport
+        }
+        if merged.httpsPort == 47984 && existing.httpsPort != 47984 {
+            merged.httpsPort = existing.httpsPort
+        }
+        return merged
     }
 
     private func boxArtKey(hostID: UUID, appID: Int) -> String {
