@@ -442,8 +442,7 @@ final class LocalMockHostTests: XCTestCase {
             url: url,
             timeout: 0,
             pinnedServerCertDER: nil,
-            clientIdentity: nil,
-            allowRetry: false
+            clientIdentity: nil
         )
 
         do {
@@ -481,13 +480,177 @@ final class LocalMockHostTests: XCTestCase {
                 url: url,
                 timeout: 0,
                 pinnedServerCertDER: nil,
-                clientIdentity: nil,
-                allowRetry: false
+                clientIdentity: nil
             )
         )
         let parsed = try HostXMLParser.parsePairingResponse(data)
         XCTAssertEqual(parsed.paired, 1)
         XCTAssertEqual(server.acceptedConnections, 1)
+    }
+
+    private final class RequestLog: @unchecked Sendable {
+        private let lock = NSLock()
+        private var items: [String] = []
+        var all: [String] { lock.withLock { items } }
+        func add(_ data: Data?) {
+            guard let data else { return }
+            lock.withLock { items.append(String(decoding: data, as: UTF8.self)) }
+        }
+    }
+
+    private func serve(raw response: String, log: RequestLog, delay: TimeInterval = 0) throws -> LocalLoopbackTCPServer {
+        try LocalLoopbackTCPServer { connection in
+            connection.receive(minimumIncompleteLength: 1, maximumLength: 8192) { data, _, _, _ in
+                log.add(data)
+                DispatchQueue.global().asyncAfter(deadline: .now() + delay) {
+                    connection.send(content: Data(response.utf8), completion: .contentProcessed { _ in
+                        connection.cancel()
+                    })
+                }
+            }
+        }
+    }
+
+    private func http(_ status: String, body: String, extra: String = "") -> String {
+        "HTTP/1.1 \(status)\r\nContent-Length: \(body.utf8.count)\r\nConnection: close\r\n\(extra)\r\n\(body)"
+    }
+
+    private func loopbackClient() -> HostHTTPClient {
+        let store = ClientIdentityStore(service: "com.patrickhere.starlight.nwpath.\(UUID().uuidString)")
+        return HostHTTPClient(transport: URLSessionHostTransport(), identityStore: store)
+    }
+
+    func testOnlyPlainHTTPRequestsUseTheNetworkClient() {
+        XCTAssertTrue(URLSessionHostTransport.usesNetworkClient(for: URL(string: "http://wg.example.dev:47989/serverinfo")!))
+        XCTAssertTrue(URLSessionHostTransport.usesNetworkClient(for: URL(string: "http://136.49.196.122:47989/pair")!))
+        XCTAssertFalse(URLSessionHostTransport.usesNetworkClient(for: URL(string: "https://wg.example.dev:47984/applist")!))
+    }
+
+    func testServerInfoGoesOutAsARawNetworkRequestAndParses() async throws {
+        let log = RequestLog()
+        let body = """
+        <root status_code="200"><hostname>Gaming Rig</hostname><appversion>7.1.431.-1</appversion>\
+        <uniqueid>RIG0000000000001</uniqueid><HttpsPort>47984</HttpsPort><PairStatus>0</PairStatus></root>
+        """
+        let server = try serve(raw: http("200 OK", body: body), log: log)
+        let port = try await server.start()
+        defer { server.stop() }
+
+        let host = Host(name: "Gaming Rig", address: "127.0.0.1", httpPort: port)
+        let info = try await loopbackClient().fetchServerInfo(host: host, useHTTPS: false)
+
+        XCTAssertEqual(info.hostname, "Gaming Rig")
+        let request = try XCTUnwrap(log.all.first)
+        XCTAssertTrue(request.hasPrefix("GET /serverinfo?uniqueid="), request)
+        XCTAssertTrue(request.contains("Host: 127.0.0.1:\(port)\r\n"))
+        XCTAssertTrue(request.contains("User-Agent: Starlight\r\n"))
+    }
+
+    func testPairingStageOneGoesThroughTheNetworkClientAndWaitsForTheHost() async throws {
+        let log = RequestLog()
+        let xml = "<root status_code=\"200\"><paired>1</paired><plaincert>AB12</plaincert></root>"
+        let chunked = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n\(String(xml.utf8.count, radix: 16))\r\n\(xml)\r\n0\r\n\r\n"
+        let server = try serve(raw: chunked, log: log, delay: 0.5)
+        let port = try await server.start()
+        defer { server.stop() }
+
+        let host = Host(name: "Gaming Rig", address: "127.0.0.1", httpPort: port)
+        let data = try await loopbackClient().sendRaw(
+            host: host,
+            useHTTPS: false,
+            path: "/pair",
+            queryItems: [URLQueryItem(name: "phrase", value: "getservercert")],
+            timeout: HostHTTPRequest.waitIndefinitely,
+            pinnedCertDER: nil,
+            clientIdentity: nil
+        )
+
+        XCTAssertEqual(try HostXMLParser.parsePairingResponse(data).paired, 1)
+        XCTAssertTrue(try XCTUnwrap(log.all.first).hasPrefix("GET /pair?phrase=getservercert HTTP/1.1"))
+    }
+
+    func testContentLengthBodyArrivingInTwoPiecesIsReassembled() async throws {
+        let body = "<root status_code=\"200\"><paired>1</paired></root>"
+        let head = "HTTP/1.1 200 OK\r\nContent-Length: \(body.utf8.count)\r\nConnection: close\r\n\r\n"
+        let server = try LocalLoopbackTCPServer { connection in
+            connection.receive(minimumIncompleteLength: 1, maximumLength: 8192) { _, _, _, _ in
+                connection.send(content: Data((head + body.prefix(10)).utf8), completion: .contentProcessed { _ in
+                    DispatchQueue.global().asyncAfter(deadline: .now() + 0.2) {
+                        connection.send(content: Data(body.dropFirst(10).utf8), completion: .contentProcessed { _ in
+                            connection.cancel()
+                        })
+                    }
+                })
+            }
+        }
+        let port = try await server.start()
+        defer { server.stop() }
+
+        let data = try await loopbackClient().sendRaw(
+            host: Host(name: "Gaming Rig", address: "127.0.0.1", httpPort: port),
+            useHTTPS: false,
+            path: "/pair",
+            queryItems: [],
+            timeout: 5,
+            pinnedCertDER: nil,
+            clientIdentity: nil
+        )
+        XCTAssertEqual(String(decoding: data, as: UTF8.self), body)
+    }
+
+    func testUnauthorizedAnswersMapToNotPairedWithTheHostsName() async throws {
+        for status in ["401 Unauthorized", "403 Forbidden"] {
+            let server = try serve(raw: http(status, body: ""), log: RequestLog())
+            let port = try await server.start()
+            defer { server.stop() }
+
+            let host = Host(name: "Gaming Rig", address: "127.0.0.1", httpPort: port)
+            do {
+                _ = try await loopbackClient().fetchServerInfo(host: host, useHTTPS: false)
+                XCTFail("expected an error for \(status)")
+            } catch let error as StreamError {
+                XCTAssertEqual(error, .notPaired(hostName: "Gaming Rig"), status)
+            }
+        }
+    }
+
+    func testOtherNon2xxAnswersMapToServerError() async throws {
+        let server = try serve(raw: http("500 Internal Server Error", body: "boom"), log: RequestLog())
+        let port = try await server.start()
+        defer { server.stop() }
+
+        do {
+            _ = try await loopbackClient().fetchServerInfo(host: Host(name: "Gaming Rig", address: "127.0.0.1", httpPort: port), useHTTPS: false)
+            XCTFail("expected a server error")
+        } catch let error as StreamError {
+            guard case .serverError(let code, _) = error else { return XCTFail("got \(error)") }
+            XCTAssertEqual(code, 500)
+        }
+    }
+
+    func testSilentHostTimesOutAsOfflineUsingTheRequestTimeout() async throws {
+        let server = try LocalLoopbackTCPServer { connection in
+            connection.receive(minimumIncompleteLength: 1, maximumLength: 8192) { _, _, _, _ in }
+        }
+        let port = try await server.start()
+        defer { server.stop() }
+
+        let started = Date()
+        do {
+            _ = try await loopbackClient().sendRaw(
+                host: Host(name: "Gaming Rig", address: "127.0.0.1", httpPort: port),
+                useHTTPS: false,
+                path: "/serverinfo",
+                queryItems: [],
+                timeout: 1,
+                pinnedCertDER: nil,
+                clientIdentity: nil
+            )
+            XCTFail("expected a timeout")
+        } catch let error as StreamError {
+            XCTAssertEqual(error, .hostOffline(hostName: "Gaming Rig"))
+        }
+        XCTAssertLessThan(Date().timeIntervalSince(started), 4)
     }
 }
 

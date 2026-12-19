@@ -9,20 +9,22 @@ struct HostHTTPRequest: @unchecked Sendable {
     let timeout: TimeInterval
     let pinnedServerCertDER: Data?
     let clientIdentity: SecIdentity?
-    let allowRetry: Bool
+    let hostName: String?
+
+    static let waitIndefinitely: TimeInterval = 0
 
     init(
         url: URL,
         timeout: TimeInterval,
         pinnedServerCertDER: Data?,
         clientIdentity: SecIdentity?,
-        allowRetry: Bool = true
+        hostName: String? = nil
     ) {
         self.url = url
         self.timeout = timeout
         self.pinnedServerCertDER = pinnedServerCertDER
         self.clientIdentity = clientIdentity
-        self.allowRetry = allowRetry
+        self.hostName = hostName
     }
 }
 
@@ -31,8 +33,12 @@ protocol HostTransport: Sendable {
 }
 
 final class URLSessionHostTransport: HostTransport, @unchecked Sendable {
+    static func usesNetworkClient(for url: URL) -> Bool {
+        url.scheme?.lowercased() == "http"
+    }
+
     func send(_ request: HostHTTPRequest) async throws -> Data {
-        if !request.allowRetry, request.url.scheme?.lowercased() == "http" {
+        if Self.usesNetworkClient(for: request.url) {
             return try await SingleShotNWHTTPClient.send(request)
         }
 
@@ -57,7 +63,7 @@ final class URLSessionHostTransport: HostTransport, @unchecked Sendable {
         let (data, response) = try await session.data(for: urlRequest)
         if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
             if http.statusCode == 401 || http.statusCode == 403 {
-                throw StreamError.notPaired(hostName: request.url.host ?? "Host")
+                throw StreamError.notPaired(hostName: request.hostName ?? request.url.host ?? "Host")
             }
             throw StreamError.serverError(
                 code: http.statusCode,
@@ -69,7 +75,7 @@ final class URLSessionHostTransport: HostTransport, @unchecked Sendable {
 }
 
 private enum SingleShotNWHTTPClient {
-    private static let connectTimeoutSeconds: Double = 15
+    private static let maxConnectTimeoutSeconds: Double = 15
 
     static func send(_ request: HostHTTPRequest) async throws -> Data {
         guard let hostString = request.url.host, !hostString.isEmpty else {
@@ -91,6 +97,10 @@ private enum SingleShotNWHTTPClient {
         let hostHeader = hostString.contains(":") ? "[\(hostString)]:\(portValue)" : "\(hostString):\(portValue)"
         let rawRequest = "GET \(target) HTTP/1.1\r\nHost: \(hostHeader)\r\nUser-Agent: Starlight\r\nConnection: close\r\n\r\n"
         let requestData = Data(rawRequest.utf8)
+        let displayName = request.hostName ?? hostString
+        let connectTimeoutSeconds = request.timeout > 0
+            ? min(request.timeout, maxConnectTimeoutSeconds)
+            : maxConnectTimeoutSeconds
 
         let queue = DispatchQueue(label: "com.patrickhere.starlight.singleshot.http")
         let connection = NWConnection(host: NWEndpoint.Host(hostString), port: nwPort, using: .tcp)
@@ -245,12 +255,12 @@ private enum SingleShotNWHTTPClient {
             }
         }
 
-        let state = State(hostName: hostString, connection: connection)
+        let state = State(hostName: displayName, connection: connection)
 
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
                 let connectTimer = DispatchWorkItem {
-                    state.finish(with: .failure(StreamError.hostOffline(hostName: hostString)))
+                    state.finish(with: .failure(StreamError.hostOffline(hostName: displayName)))
                 }
                 state.install(continuation: continuation, connectTimer: connectTimer)
                 queue.asyncAfter(deadline: .now() + connectTimeoutSeconds, execute: connectTimer)
@@ -261,7 +271,7 @@ private enum SingleShotNWHTTPClient {
                         var readTimer: DispatchWorkItem?
                         if request.timeout > 0 {
                             let item = DispatchWorkItem {
-                                state.finish(with: .failure(StreamError.hostOffline(hostName: hostString)))
+                                state.finish(with: .failure(StreamError.hostOffline(hostName: displayName)))
                             }
                             queue.asyncAfter(deadline: .now() + request.timeout, execute: item)
                             readTimer = item
@@ -269,13 +279,13 @@ private enum SingleShotNWHTTPClient {
                         state.clearConnectTimerAndInstallReadTimer(readTimer)
                         connection.send(content: requestData, completion: .contentProcessed { sendErr in
                             if sendErr != nil {
-                                state.finish(with: .failure(StreamError.hostOffline(hostName: hostString)))
+                                state.finish(with: .failure(StreamError.hostOffline(hostName: displayName)))
                                 return
                             }
                             state.startReading()
                         })
                     case .failed:
-                        state.finish(with: .failure(StreamError.hostOffline(hostName: hostString)))
+                        state.finish(with: .failure(StreamError.hostOffline(hostName: displayName)))
                     case .cancelled:
                         state.finish(with: .failure(CancellationError()))
                     default:
@@ -618,7 +628,8 @@ final class HostHTTPClient: Sendable {
             url: url,
             timeout: 5,
             pinnedServerCertDER: nil,
-            clientIdentity: nil
+            clientIdentity: nil,
+            hostName: host.name
         )
         _ = try? await transport.send(req)
     }
@@ -630,8 +641,7 @@ final class HostHTTPClient: Sendable {
         queryItems: [URLQueryItem],
         timeout: TimeInterval,
         pinnedCertDER: Data?,
-        clientIdentity: SecIdentity?,
-        allowRetry: Bool = true
+        clientIdentity: SecIdentity?
     ) async throws -> Data {
         if useHTTPS {
             guard let pinnedCertDER, !pinnedCertDER.isEmpty else {
@@ -644,7 +654,7 @@ final class HostHTTPClient: Sendable {
             timeout: timeout,
             pinnedServerCertDER: pinnedCertDER,
             clientIdentity: clientIdentity,
-            allowRetry: allowRetry
+            hostName: host.name
         )
         do {
             return try await transport.send(req)
@@ -684,7 +694,8 @@ final class HostHTTPClient: Sendable {
             url: url,
             timeout: timeout,
             pinnedServerCertDER: pinnedDER,
-            clientIdentity: useHTTPS ? identity.identity : nil
+            clientIdentity: useHTTPS ? identity.identity : nil,
+            hostName: host.name
         )
         do {
             return try await transport.send(req)
