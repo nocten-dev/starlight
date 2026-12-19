@@ -301,7 +301,7 @@ final class VideoDecoder: @unchecked Sendable {
 
         let submitTime = CFAbsoluteTimeGetCurrent()
         var infoFlags = VTDecodeInfoFlags()
-        let status = VTDecompressionSessionDecodeFrameWithOutputHandler(
+        let status = VTDecompressionSessionDecodeFrame(
             session,
             sampleBuffer: sampleBuffer,
             flags: [._EnableAsynchronousDecompression],
