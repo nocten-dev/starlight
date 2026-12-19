@@ -71,7 +71,12 @@ final class VideoDecoder: @unchecked Sendable {
     private var lastRenderedFPS: Double = 0
     private var smoothedDecodeMs: Double = 0
 
-    var onMetrics: ((VideoMetricsSnapshot) -> Void)?
+    private var _onMetrics: (@Sendable (VideoMetricsSnapshot) -> Void)?
+
+    var onMetrics: (@Sendable (VideoMetricsSnapshot) -> Void)? {
+        get { lock.withLock { _onMetrics } }
+        set { lock.withLock { _onMetrics = newValue } }
+    }
 
     @MainActor
     func attach(displayLayer: AVSampleBufferDisplayLayer?) {
@@ -704,7 +709,7 @@ final class VideoDecoder: @unchecked Sendable {
             isHDRActive: hdrEnabled,
             isSlowConnection: slowConnection
         )
-        let callback = onMetrics
+        let callback = _onMetrics
         if let callback {
             DispatchQueue.main.async {
                 callback(snapshot)
