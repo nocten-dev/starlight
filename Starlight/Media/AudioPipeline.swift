@@ -6,17 +6,68 @@ struct AudioStreamParameters: Equatable, Sendable {
     let sampleRate: Int
     let channelCount: Int
     let samplesPerFrame: Int
+    let streams: Int
+    let coupledStreams: Int
+    let channelMapping: [UInt8]
 
-    init(sampleRate: Int = 48_000, channelCount: Int = 2, samplesPerFrame: Int = 240) {
+    init(
+        sampleRate: Int = 48_000,
+        channelCount: Int = 2,
+        samplesPerFrame: Int = 240,
+        streams: Int = 1,
+        coupledStreams: Int = 1,
+        channelMapping: [UInt8] = [0, 1]
+    ) {
         self.sampleRate = sampleRate
         self.channelCount = channelCount
         self.samplesPerFrame = samplesPerFrame
+        self.streams = streams
+        self.coupledStreams = coupledStreams
+        self.channelMapping = channelMapping
     }
 
     init(opusConfig: OPUS_MULTISTREAM_CONFIGURATION) {
+        let count = max(1, min(Int(opusConfig.channelCount), Int(AUDIO_CONFIGURATION_MAX_CHANNEL_COUNT)))
         self.sampleRate = Int(opusConfig.sampleRate)
-        self.channelCount = Int(opusConfig.channelCount)
+        self.channelCount = count
         self.samplesPerFrame = Int(opusConfig.samplesPerFrame)
+        self.streams = max(1, Int(opusConfig.streams))
+        self.coupledStreams = max(0, Int(opusConfig.coupledStreams))
+        let rawMap: [UInt8] = [
+            opusConfig.mapping.0,
+            opusConfig.mapping.1,
+            opusConfig.mapping.2,
+            opusConfig.mapping.3,
+            opusConfig.mapping.4,
+            opusConfig.mapping.5,
+            opusConfig.mapping.6,
+            opusConfig.mapping.7
+        ]
+        self.channelMapping = Array(rawMap.prefix(count))
+    }
+
+    /// Builds an RFC 7845 OpusHead magic cookie for single-stream (stereo) or multistream (5.1 / 7.1) Opus decoding.
+    func makeOpusHeadCookie() -> Data {
+        var cookie = Data(capacity: channelCount > 2 ? 21 + channelCount : 19)
+        cookie.append(contentsOf: Array("OpusHead".utf8))
+        cookie.append(1) // version
+        cookie.append(UInt8(clamping: channelCount))
+        cookie.append(contentsOf: [0x00, 0x00]) // pre-skip (little-endian)
+        var sr = UInt32(sampleRate).littleEndian
+        withUnsafeBytes(of: &sr) { cookie.append(contentsOf: $0) }
+        cookie.append(contentsOf: [0x00, 0x00]) // output gain (0 dB)
+
+        if channelCount > 2 {
+            cookie.append(1) // channel mapping family 1 (Vorbis surround order: 5.1 / 7.1)
+            cookie.append(UInt8(clamping: streams))
+            cookie.append(UInt8(clamping: coupledStreams))
+            for i in 0..<channelCount {
+                cookie.append(i < channelMapping.count ? channelMapping[i] : UInt8(i))
+            }
+        } else {
+            cookie.append(0) // channel mapping family 0 (mono / stereo)
+        }
+        return cookie
     }
 }
 
@@ -107,9 +158,7 @@ final class AudioPipeline: @unchecked Sendable {
         return 0
     }
 
-    func start() {
-        // Backend is already prepared during initialize; no-op keeps callbacks symmetric.
-    }
+    func start() {}
 
     func decodeAndPlay(packet: Data?) {
         lock.lock()
@@ -199,27 +248,23 @@ final class AudioPipeline: @unchecked Sendable {
         removeObservers()
         let center = NotificationCenter.default
 
-        let interruptionToken = center.addObserver(
-            forName: AVAudioSession.interruptionNotification,
+        let inactiveToken = center.addObserver(
+            forName: AVAudioSession.didBecomeInactiveNotification,
+            object: AVAudioSession.sharedInstance(),
+            queue: nil
+        ) { [weak self] _ in
+            self?.handleAudioInterruptionBegan()
+        }
+
+        let resumptionToken = center.addObserver(
+            forName: AVAudioSession.resumptionRecommendationNotification,
             object: AVAudioSession.sharedInstance(),
             queue: nil
         ) { [weak self] notification in
-            guard let self,
-                  let info = notification.userInfo,
-                  let typeValue = info[AVAudioSessionInterruptionTypeKey] as? UInt,
-                  let type = AVAudioSession.InterruptionType(rawValue: typeValue) else {
-                return
-            }
-            switch type {
-            case .began:
-                self.handleAudioInterruptionBegan()
-            case .ended:
-                let optionsValue = info[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
-                let options = AVAudioSession.InterruptionOptions(rawValue: optionsValue)
-                self.handleAudioInterruptionEnded(shouldResume: options.contains(.shouldResume))
-            @unknown default:
-                break
-            }
+            guard let self else { return }
+            let context = notification.userInfo?[AVAudioSession.resumptionContextKey] as? AVAudioSession.ResumptionContext
+            let shouldResume = (context?.recommendation == .shouldResume)
+            self.handleAudioInterruptionEnded(shouldResume: shouldResume)
         }
 
         let routeToken = center.addObserver(
@@ -234,7 +279,7 @@ final class AudioPipeline: @unchecked Sendable {
         }
 
         lock.lock()
-        notificationTokens = [interruptionToken, routeToken]
+        notificationTokens = [inactiveToken, resumptionToken, routeToken]
         lock.unlock()
     }
 
@@ -273,18 +318,14 @@ final class AVAudioEngineOpusBackend: AudioOutputBackend, @unchecked Sendable {
             try session.setCategory(.playback, mode: .default, options: [])
             try session.setPreferredSampleRate(Double(parameters.sampleRate))
             try session.setPreferredIOBufferDuration(0.005)
+            try? session.setPreferredOutputNumberOfChannels(min(parameters.channelCount, session.maximumOutputNumberOfChannels))
             try session.setActive(true)
         } catch {
             throw AudioBackendError.sessionActivationFailed("Audio device unavailable — streaming muted.")
         }
 
-        let channels = max(1, min(parameters.channelCount, 2))
-        guard let outputFormat = AVAudioFormat(
-            commonFormat: .pcmFormatFloat32,
-            sampleRate: Double(parameters.sampleRate),
-            channels: AVAudioChannelCount(channels),
-            interleaved: false
-        ) else {
+        let channels = max(1, min(parameters.channelCount, 8))
+        guard let outputFormat = Self.makePCMFormat(sampleRate: Double(parameters.sampleRate), channels: channels) else {
             throw AudioBackendError.decoderInitializationFailed(-1)
         }
 
@@ -306,14 +347,24 @@ final class AVAudioEngineOpusBackend: AudioOutputBackend, @unchecked Sendable {
             throw AudioBackendError.decoderInitializationFailed(convStatus)
         }
 
+        let opusCookie = parameters.makeOpusHeadCookie()
+        _ = opusCookie.withUnsafeBytes { rawBuf in
+            AudioConverterSetProperty(
+                createdConverter,
+                kAudioConverterDecompressionMagicCookie,
+                UInt32(opusCookie.count),
+                rawBuf.baseAddress!
+            )
+        }
+
         let newEngine = AVAudioEngine()
         let newPlayer = AVAudioPlayerNode()
         newEngine.attach(newPlayer)
-        newEngine.connect(newPlayer, to: newEngine.mainMixerNode, format: outputFormat)
 
         do {
+            try newEngine.connectNode(newPlayer, to: newEngine.mainMixerNode, format: outputFormat)
             try newEngine.start()
-            newPlayer.play()
+            try newPlayer.playAudio()
         } catch {
             AudioConverterDispose(createdConverter)
             throw AudioBackendError.engineStartFailed(error.localizedDescription)
@@ -332,7 +383,6 @@ final class AVAudioEngineOpusBackend: AudioOutputBackend, @unchecked Sendable {
             lock.unlock()
             return
         }
-        // Drop excess queued audio packets to keep latency tight if playback fell behind.
         if pendingBuffers >= maxPendingBuffers {
             lock.unlock()
             return
@@ -356,7 +406,6 @@ final class AVAudioEngineOpusBackend: AudioOutputBackend, @unchecked Sendable {
                 return
             }
         } else {
-            // Packet loss placeholder: emit a brief silent frame to preserve stream pacing.
             buffer.frameLength = frameCount
             if let channels = buffer.floatChannelData {
                 for c in 0..<Int(pcmFormat.channelCount) {
@@ -393,6 +442,40 @@ final class AVAudioEngineOpusBackend: AudioOutputBackend, @unchecked Sendable {
             AudioConverterDispose(converter)
             self.converter = nil
         }
+    }
+
+    private static func makePCMFormat(sampleRate: Double, channels: Int) -> AVAudioFormat? {
+        if channels <= 2 {
+            return AVAudioFormat(
+                commonFormat: .pcmFormatFloat32,
+                sampleRate: sampleRate,
+                channels: AVAudioChannelCount(channels),
+                interleaved: false
+            )
+        }
+        let layoutTag: AudioChannelLayoutTag
+        switch channels {
+        case 6:
+            layoutTag = kAudioChannelLayoutTag_MPEG_5_1_A
+        case 8:
+            layoutTag = kAudioChannelLayoutTag_MPEG_7_1_A
+        default:
+            layoutTag = kAudioChannelLayoutTag_DiscreteInOrder | UInt32(channels)
+        }
+        guard let layout = AVAudioChannelLayout(layoutTag: layoutTag) else {
+            return AVAudioFormat(
+                commonFormat: .pcmFormatFloat32,
+                sampleRate: sampleRate,
+                channels: 2,
+                interleaved: false
+            )
+        }
+        return AVAudioFormat(
+            commonFormat: .pcmFormatFloat32,
+            sampleRate: sampleRate,
+            interleaved: false,
+            channelLayout: layout
+        )
     }
 
     private func decodePacketLocked(
