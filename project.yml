@@ -143,17 +143,36 @@ targets:
         CODE_SIGN_IDENTITY: "-"
         DEVELOPMENT_TEAM: ""
 
+  StarlightUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: StarlightUITests
+    dependencies:
+      - target: Starlight
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.patrickhere.starlight.uitests
+        GENERATE_INFOPLIST_FILE: YES
+        SWIFT_STRICT_CONCURRENCY: complete
+        TEST_TARGET_NAME: Starlight
+        CODE_SIGNING_ALLOWED: YES
+        CODE_SIGN_IDENTITY: "-"
+        DEVELOPMENT_TEAM: ""
+
 schemes:
   Starlight:
     build:
       targets:
         Starlight: all
         StarlightTests: [test]
+        StarlightUITests: [test]
     run:
       config: Debug
     test:
       config: Debug
       targets:
         - StarlightTests
+        - StarlightUITests
     archive:
       config: Release
