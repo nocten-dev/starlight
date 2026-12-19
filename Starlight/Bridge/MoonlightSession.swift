@@ -7,7 +7,7 @@ enum StreamLifecycleState: Equatable, Sendable {
     case idle
     case connecting(stage: String)
     case streaming
-    case suspendedForBackground
+    case pausedForResume
     case reconnecting
     case ended(StreamError?)
 }
@@ -19,6 +19,7 @@ final class MoonlightSession {
     private(set) var stats = StreamStats()
     private(set) var audioState: AudioPipelineState = .idle
     private(set) var isConnectionPoor = false
+    private(set) var connectedControllerCount = 0
     private(set) var host: Host?
     private(set) var app: StreamApp?
 
@@ -26,9 +27,12 @@ final class MoonlightSession {
     private let videoDecoder = VideoDecoder()
     private let audioPipeline = AudioPipeline()
     private let controllerInput = GameControllerInput()
+    private let hardwareInput = HardwareKeyboardMouseInput()
 
     private var activeSettings: StreamSettings = .default
     private var activeNativeSize: CGSize = CGSize(width: 1920, height: 1080)
+    private var activeSafeAreaSize: CGSize?
+    private var displaySupportsHDR = false
     private var statsTimer: Timer?
     private var isStopping = false
     private var activeConnectionStarted = false
@@ -46,6 +50,10 @@ final class MoonlightSession {
                 self.stats.receivedFPS = snapshot.receivedFPS
                 self.stats.renderedFPS = snapshot.renderedFPS
                 self.stats.decodeLatencyMs = snapshot.decodeLatencyMs
+                self.stats.droppedFrames = snapshot.droppedFrames
+                self.stats.totalFrames = snapshot.totalFrames
+                self.stats.isHDRActive = snapshot.isHDRActive
+                self.stats.isSlowConnection = snapshot.isSlowConnection
             }
         }
 
@@ -54,6 +62,18 @@ final class MoonlightSession {
                 guard let self else { return }
                 self.audioState = newState
                 self.stats.audioActive = (newState == .active)
+            }
+        }
+
+        controllerInput.onExitCombo = { [weak self] in
+            Task { @MainActor [weak self] in
+                self?.disconnect()
+            }
+        }
+
+        controllerInput.onControllerCountChanged = { [weak self] count in
+            Task { @MainActor [weak self] in
+                self?.connectedControllerCount = count
             }
         }
     }
@@ -67,6 +87,8 @@ final class MoonlightSession {
         app: StreamApp,
         settings: StreamSettings,
         nativeSize: CGSize,
+        safeAreaSize: CGSize?,
+        displaySupportsHDR: Bool,
         isResume: Bool
     ) {
         activeTask?.cancel()
@@ -74,10 +96,18 @@ final class MoonlightSession {
         self.app = app
         self.activeSettings = settings
         self.activeNativeSize = nativeSize
+        self.activeSafeAreaSize = safeAreaSize
+        self.displaySupportsHDR = displaySupportsHDR
         self.isStopping = false
         self.isConnectionPoor = false
         self.stats = StreamStats()
         self.state = isResume ? .reconnecting : .connecting(stage: "Starting \(app.title)…")
+
+        videoDecoder.setFramePacing(settings.framePacing)
+        controllerInput.configure(
+            multiController: settings.multiController,
+            swapABXY: settings.swapABXYButtons
+        )
 
         activeTask = Task { [weak self] in
             await self?.runConnectFlow(
@@ -85,9 +115,24 @@ final class MoonlightSession {
                 app: app,
                 settings: settings,
                 nativeSize: nativeSize,
+                safeAreaSize: safeAreaSize,
+                displaySupportsHDR: displaySupportsHDR,
                 isResume: isResume
             )
         }
+    }
+
+    func resumeAfterBackground() {
+        guard state == .pausedForResume, let host, let app else { return }
+        start(
+            host: host,
+            app: app,
+            settings: activeSettings,
+            nativeSize: activeNativeSize,
+            safeAreaSize: activeSafeAreaSize,
+            displaySupportsHDR: displaySupportsHDR,
+            isResume: true
+        )
     }
 
     func retryAudio() {
@@ -100,6 +145,7 @@ final class MoonlightSession {
         activeTask = nil
         stopStatsTimer()
         controllerInput.stop()
+        hardwareInput.stop()
         teardownNativeConnectionAsync { [weak self] in
             Task { @MainActor [weak self] in
                 self?.state = .ended(nil)
@@ -113,6 +159,7 @@ final class MoonlightSession {
         activeTask = nil
         stopStatsTimer()
         controllerInput.stop()
+        hardwareInput.stop()
 
         await teardownNativeConnection()
         var quitError: StreamError?
@@ -137,26 +184,12 @@ final class MoonlightSession {
             activeTask = nil
             stopStatsTimer()
             controllerInput.stop()
-            state = .suspendedForBackground
+            hardwareInput.stop()
+            state = .pausedForResume
             teardownNativeConnectionAsync(completion: nil)
         default:
             break
         }
-    }
-
-    func handleWillEnterForeground() {
-        guard state == .suspendedForBackground,
-              let host,
-              let app else {
-            return
-        }
-        start(
-            host: host,
-            app: app,
-            settings: activeSettings,
-            nativeSize: activeNativeSize,
-            isResume: true
-        )
     }
 
     private func runConnectFlow(
@@ -164,6 +197,8 @@ final class MoonlightSession {
         app: StreamApp,
         settings: StreamSettings,
         nativeSize: CGSize,
+        safeAreaSize: CGSize?,
+        displaySupportsHDR: Bool,
         isResume: Bool
     ) async {
         guard host.isPaired else {
@@ -181,6 +216,7 @@ final class MoonlightSession {
                 appId: app.id,
                 settings: settings,
                 nativeSize: nativeSize,
+                safeAreaSize: safeAreaSize,
                 riKeyHex: riKeyHex,
                 riKeyId: riKeyId,
                 isResume: isResume
@@ -188,7 +224,15 @@ final class MoonlightSession {
 
             guard !Task.isCancelled, !isStopping else { return }
 
-            let dims = settings.resolution.dimensions(nativeSize: nativeSize)
+            let dims = settings.resolution.dimensions(
+                nativeSize: nativeSize,
+                safeAreaSize: safeAreaSize,
+                customWidth: settings.customWidth,
+                customHeight: settings.customHeight
+            )
+            let capabilities = HardwareVideoCapabilities.current(displaySupportsHDR: displaySupportsHDR)
+            let negotiated = VideoCodecNegotiator.negotiate(settings: settings, capabilities: capabilities)
+
             let bridgeTarget = MoonlightCallbackBridge(
                 decoder: videoDecoder,
                 audio: audioPipeline,
@@ -206,6 +250,7 @@ final class MoonlightSession {
                         guard let self, !self.isStopping else { return }
                         self.state = .streaming
                         self.controllerInput.start()
+                        self.hardwareInput.start()
                         self.startStatsTimer()
                     }
                 },
@@ -214,6 +259,7 @@ final class MoonlightSession {
                         guard let self, !self.isStopping else { return }
                         self.stopStatsTimer()
                         self.controllerInput.stop()
+                        self.hardwareInput.stop()
                         self.activeConnectionStarted = false
                         self.state = .ended(error)
                     }
@@ -233,6 +279,7 @@ final class MoonlightSession {
             let gfeVersion = host.gfeVersion
             let rtspURL = launchResult.sessionURL
             let serverCodecSupport = Int32(host.serverCodecModeSupport)
+            let audioConfig = settings.audioChannels.moonlightAudioConfiguration
 
             let startStatus: Int32 = await withCheckedContinuation { continuation in
                 DispatchQueue.global(qos: .userInitiated).async {
@@ -247,11 +294,11 @@ final class MoonlightSession {
                     streamConfig.bitrate = Int32(settings.bitrateKbps)
                     streamConfig.packetSize = 1392
                     streamConfig.streamingRemotely = Int32(STREAM_CFG_AUTO)
-                    streamConfig.audioConfiguration = Int32((0x3 << 16) | (2 << 8) | 0xCA)
-                    streamConfig.supportedVideoFormats = settings.codec.moonlightVideoFormatMask
+                    streamConfig.audioConfiguration = audioConfig
+                    streamConfig.supportedVideoFormats = negotiated.supportedVideoFormats
                     streamConfig.clientRefreshRateX100 = Int32(settings.fps.rawValue * 100)
-                    streamConfig.colorSpace = Int32(COLORSPACE_REC_709)
-                    streamConfig.colorRange = Int32(COLOR_RANGE_LIMITED)
+                    streamConfig.colorSpace = negotiated.colorSpace
+                    streamConfig.colorRange = negotiated.colorRange
                     streamConfig.encryptionFlags = Int32(ENCFLG_ALL)
 
                     riKey.withUnsafeBytes { keyBytes in
@@ -463,6 +510,31 @@ private final class MoonlightCallbackRegistry: @unchecked Sendable {
                 lowFreqMotor: lowFreq,
                 highFreqMotor: highFreq
             )
+        }
+        callbacks.rumbleTriggers = { controllerNumber, leftTrigger, rightTrigger in
+            MoonlightCallbackRegistry.shared.bridge?.controllerInput.rumbleTriggers(
+                controllerNumber: controllerNumber,
+                leftTriggerMotor: leftTrigger,
+                rightTriggerMotor: rightTrigger
+            )
+        }
+        callbacks.setMotionEventState = { controllerNumber, motionType, reportRateHz in
+            MoonlightCallbackRegistry.shared.bridge?.controllerInput.setMotionEventState(
+                controllerNumber: controllerNumber,
+                motionType: motionType,
+                reportRateHz: reportRateHz
+            )
+        }
+        callbacks.setControllerLED = { controllerNumber, r, g, b in
+            MoonlightCallbackRegistry.shared.bridge?.controllerInput.setControllerLED(
+                controllerNumber: controllerNumber,
+                r: r,
+                g: g,
+                b: b
+            )
+        }
+        callbacks.setHdrMode = { enabled in
+            MoonlightCallbackRegistry.shared.bridge?.decoder.setHDRMode(enabled: enabled)
         }
         callbacks.connectionStatusUpdate = { status in
             MoonlightCallbackRegistry.shared.bridge?.onConnectionStatus(status == CONN_STATUS_POOR)

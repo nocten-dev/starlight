@@ -6,9 +6,29 @@ final class GameControllerInput: @unchecked Sendable {
     private let lock = NSLock()
     private var slots: [ObjectIdentifier: UInt8] = [:]
     private var controllersBySlot: [UInt8: GCController] = [:]
-    private var hapticEngines: [UInt8: CHHapticEngine] = [:]
+    private var primaryEngines: [UInt8: CHHapticEngine] = [:]
+    private var leftTriggerEngines: [UInt8: CHHapticEngine] = [:]
+    private var rightTriggerEngines: [UInt8: CHHapticEngine] = [:]
+    private var accelTimers: [UInt8: Timer] = [:]
+    private var gyroTimers: [UInt8: Timer] = [:]
+    private var touchpadDown: [UInt8: (Bool, Bool)] = [:]
+    private var batteryTimer: Timer?
     private var tokens: [NSObjectProtocol] = []
     private var isActive = false
+    private var exitComboFired = false
+
+    private var multiController = true
+    private var swapABXY = false
+
+    var onExitCombo: (@Sendable () -> Void)?
+    var onControllerCountChanged: (@Sendable (Int) -> Void)?
+
+    func configure(multiController: Bool, swapABXY: Bool) {
+        lock.lock()
+        self.multiController = multiController
+        self.swapABXY = swapABXY
+        lock.unlock()
+    }
 
     func start() {
         lock.lock()
@@ -17,6 +37,7 @@ final class GameControllerInput: @unchecked Sendable {
             return
         }
         isActive = true
+        exitComboFired = false
         lock.unlock()
 
         let center = NotificationCenter.default
@@ -46,6 +67,15 @@ final class GameControllerInput: @unchecked Sendable {
         for controller in GCController.controllers() {
             attach(controller: controller)
         }
+        notifyControllerCount()
+
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.batteryTimer?.invalidate()
+            self.batteryTimer = Timer.scheduledTimer(withTimeInterval: 30.0, repeats: true) { [weak self] _ in
+                self?.reportAllBatteryStates()
+            }
+        }
     }
 
     func stop() {
@@ -60,8 +90,14 @@ final class GameControllerInput: @unchecked Sendable {
         let controllers = Array(controllersBySlot.values)
         controllersBySlot.removeAll()
         slots.removeAll()
-        let engines = Array(hapticEngines.values)
-        hapticEngines.removeAll()
+        touchpadDown.removeAll()
+        let allEngines = Array(primaryEngines.values) + Array(leftTriggerEngines.values) + Array(rightTriggerEngines.values)
+        primaryEngines.removeAll()
+        leftTriggerEngines.removeAll()
+        rightTriggerEngines.removeAll()
+        let allTimers = Array(accelTimers.values) + Array(gyroTimers.values)
+        accelTimers.removeAll()
+        gyroTimers.removeAll()
         lock.unlock()
 
         for token in existingTokens {
@@ -69,9 +105,20 @@ final class GameControllerInput: @unchecked Sendable {
         }
         for controller in controllers {
             controller.extendedGamepad?.valueChangedHandler = nil
+            if let ds = controller.extendedGamepad as? GCDualSenseGamepad {
+                ds.touchpadPrimary.valueChangedHandler = nil
+                ds.touchpadSecondary.valueChangedHandler = nil
+            }
         }
-        for engine in engines {
+        for engine in allEngines {
             engine.stop(completionHandler: nil)
+        }
+        DispatchQueue.main.async { [weak self] in
+            self?.batteryTimer?.invalidate()
+            self?.batteryTimer = nil
+            for timer in allTimers {
+                timer.invalidate()
+            }
         }
     }
 
@@ -79,25 +126,130 @@ final class GameControllerInput: @unchecked Sendable {
         guard controllerNumber < 16 else { return }
         let slot = UInt8(controllerNumber)
 
+        let intensity = max(Float(lowFreqMotor), Float(highFreqMotor)) / Float(UInt16.max)
+        let sharpness = Float(highFreqMotor) / Float(UInt16.max)
+        playHaptic(slot: slot, locality: .default, intensity: intensity, sharpness: sharpness)
+    }
+
+    func rumbleTriggers(controllerNumber: UInt16, leftTriggerMotor: UInt16, rightTriggerMotor: UInt16) {
+        guard controllerNumber < 16 else { return }
+        let slot = UInt8(controllerNumber)
+
+        let leftIntensity = Float(leftTriggerMotor) / Float(UInt16.max)
+        let rightIntensity = Float(rightTriggerMotor) / Float(UInt16.max)
+        playHaptic(slot: slot, locality: .leftTrigger, intensity: leftIntensity, sharpness: 0.6)
+        playHaptic(slot: slot, locality: .rightTrigger, intensity: rightIntensity, sharpness: 0.6)
+    }
+
+    func setMotionEventState(controllerNumber: UInt16, motionType: UInt8, reportRateHz: UInt16) {
+        guard controllerNumber < 16 else { return }
+        let slot = UInt8(controllerNumber)
+
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.lock.lock()
+            guard self.isActive, let controller = self.controllersBySlot[slot], let motion = controller.motion else {
+                self.lock.unlock()
+                return
+            }
+
+            if motionType == UInt8(LI_MOTION_TYPE_ACCEL) {
+                self.accelTimers[slot]?.invalidate()
+                self.accelTimers.removeValue(forKey: slot)
+            } else if motionType == UInt8(LI_MOTION_TYPE_GYRO) {
+                self.gyroTimers[slot]?.invalidate()
+                self.gyroTimers.removeValue(forKey: slot)
+            }
+            self.lock.unlock()
+
+            guard reportRateHz > 0 else { return }
+            let interval = 1.0 / Double(min(reportRateHz, 250))
+
+            if motionType == UInt8(LI_MOTION_TYPE_ACCEL), motion.hasGravityAndUserAcceleration {
+                motion.sensorsActive = true
+                let timer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { [weak self] _ in
+                    guard let self else { return }
+                    self.lock.lock()
+                    let currentMotion = self.controllersBySlot[slot]?.motion
+                    self.lock.unlock()
+                    guard let currentMotion else { return }
+                    let g = currentMotion.gravity
+                    let u = currentMotion.userAcceleration
+                    let scale: Float = 9.80665
+                    let x = Float(-(g.x + u.x)) * scale
+                    let y = Float((g.y + u.y)) * scale
+                    let z = Float(-(g.z + u.z)) * scale
+                    LiSendControllerMotionEvent(slot, UInt8(LI_MOTION_TYPE_ACCEL), x, y, z)
+                }
+                self.lock.lock()
+                self.accelTimers[slot] = timer
+                self.lock.unlock()
+            } else if motionType == UInt8(LI_MOTION_TYPE_GYRO), motion.hasRotationRate {
+                motion.sensorsActive = true
+                let timer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { [weak self] _ in
+                    guard let self else { return }
+                    self.lock.lock()
+                    let currentMotion = self.controllersBySlot[slot]?.motion
+                    self.lock.unlock()
+                    guard let currentMotion else { return }
+                    let r = currentMotion.rotationRate
+                    let radToDeg: Float = 180.0 / .pi
+                    LiSendControllerMotionEvent(
+                        slot,
+                        UInt8(LI_MOTION_TYPE_GYRO),
+                        Float(r.x) * radToDeg,
+                        Float(r.z) * radToDeg,
+                        Float(-r.y) * radToDeg
+                    )
+                }
+                self.lock.lock()
+                self.gyroTimers[slot] = timer
+                self.lock.unlock()
+            }
+        }
+    }
+
+    func setControllerLED(controllerNumber: UInt16, r: UInt8, g: UInt8, b: UInt8) {
+        guard controllerNumber < 16 else { return }
+        let slot = UInt8(controllerNumber)
+
+        lock.lock()
+        let controller = controllersBySlot[slot]
+        lock.unlock()
+
+        controller?.light?.color = GCColor(
+            red: Float(r) / 255.0,
+            green: Float(g) / 255.0,
+            blue: Float(b) / 255.0
+        )
+    }
+
+    private func playHaptic(slot: UInt8, locality: GCHapticsLocality, intensity: Float, sharpness: Float) {
         lock.lock()
         guard isActive, let controller = controllersBySlot[slot] else {
             lock.unlock()
             return
         }
-        let existingEngine = hapticEngines[slot]
+        let existingEngine: CHHapticEngine?
+        switch locality {
+        case .leftTrigger: existingEngine = leftTriggerEngines[slot]
+        case .rightTrigger: existingEngine = rightTriggerEngines[slot]
+        default: existingEngine = primaryEngines[slot]
+        }
         lock.unlock()
-
-        let intensity = max(Float(lowFreqMotor), Float(highFreqMotor)) / Float(UInt16.max)
-        let sharpness = Float(highFreqMotor) / Float(UInt16.max)
 
         let engine: CHHapticEngine
         if let existingEngine {
             engine = existingEngine
-        } else if let created = controller.haptics?.createEngine(withLocality: .default) {
+        } else if let created = controller.haptics?.createEngine(withLocality: locality) {
             do {
                 try created.start()
                 lock.lock()
-                hapticEngines[slot] = created
+                switch locality {
+                case .leftTrigger: leftTriggerEngines[slot] = created
+                case .rightTrigger: rightTriggerEngines[slot] = created
+                default: primaryEngines[slot] = created
+                }
                 lock.unlock()
                 engine = created
             } catch {
@@ -127,7 +279,7 @@ final class GameControllerInput: @unchecked Sendable {
             let player = try engine.makePlayer(with: pattern)
             try player.start(atTime: CHHapticTimeImmediate)
         } catch {
-            // Haptics are optional; ignore transient controller engine failures.
+            // Ignore transient haptic hardware errors.
         }
     }
 
@@ -141,7 +293,11 @@ final class GameControllerInput: @unchecked Sendable {
             return
         }
         let slot: UInt8
-        if let existing = slots[key] {
+        if !multiController {
+            slot = 0
+            slots[key] = 0
+            controllersBySlot[0] = controller
+        } else if let existing = slots[key] {
             slot = existing
         } else if let nextFree = (UInt8(0)..<UInt8(16)).first(where: { controllersBySlot[$0] == nil }) {
             slot = nextFree
@@ -156,25 +312,65 @@ final class GameControllerInput: @unchecked Sendable {
 
         let controllerType = Self.controllerType(for: controller)
         var capabilities: UInt16 = UInt16(LI_CCAP_ANALOG_TRIGGERS)
-        if controller.haptics != nil {
+        if let haptics = controller.haptics {
             capabilities |= UInt16(LI_CCAP_RUMBLE)
+            if haptics.supportedLocalities.contains(.leftTrigger) || haptics.supportedLocalities.contains(.rightTrigger) {
+                capabilities |= UInt16(LI_CCAP_TRIGGER_RUMBLE)
+            }
         }
-        let supportedButtons: UInt32 =
+        if let motion = controller.motion {
+            if motion.hasGravityAndUserAcceleration {
+                capabilities |= UInt16(LI_CCAP_ACCEL)
+            }
+            if motion.hasRotationRate {
+                capabilities |= UInt16(LI_CCAP_GYRO)
+            }
+        }
+        if controller.light != nil {
+            capabilities |= UInt16(LI_CCAP_RGB_LED)
+        }
+        if controller.battery != nil {
+            capabilities |= UInt16(LI_CCAP_BATTERY_STATE)
+        }
+        if gamepad is GCDualSenseGamepad {
+            capabilities |= UInt16(LI_CCAP_TOUCHPAD)
+        }
+
+        var supportedButtons: UInt32 =
             UInt32(A_FLAG | B_FLAG | X_FLAG | Y_FLAG |
                    UP_FLAG | DOWN_FLAG | LEFT_FLAG | RIGHT_FLAG |
                    LB_FLAG | RB_FLAG | PLAY_FLAG | BACK_FLAG |
                    LS_CLK_FLAG | RS_CLK_FLAG | SPECIAL_FLAG)
+        if gamepad is GCDualSenseGamepad {
+            supportedButtons |= UInt32(TOUCHPAD_FLAG)
+        }
 
         LiSendControllerArrivalEvent(slot, activeMask, controllerType, supportedButtons, capabilities)
+        reportBattery(controller: controller, slot: slot)
 
         gamepad.valueChangedHandler = { [weak self] pad, _ in
             self?.sendState(pad: pad, slot: slot)
         }
+
+        if let dualSense = gamepad as? GCDualSenseGamepad {
+            dualSense.touchpadPrimary.valueChangedHandler = { [weak self] _, x, y in
+                self?.handleDualSenseTouch(slot: slot, fingerIndex: 0, x: x, y: y)
+            }
+            dualSense.touchpadSecondary.valueChangedHandler = { [weak self] _, x, y in
+                self?.handleDualSenseTouch(slot: slot, fingerIndex: 1, x: x, y: y)
+            }
+        }
+
+        notifyControllerCount()
     }
 
     private func detach(controller: GCController) {
         let key = ObjectIdentifier(controller)
         controller.extendedGamepad?.valueChangedHandler = nil
+        if let ds = controller.extendedGamepad as? GCDualSenseGamepad {
+            ds.touchpadPrimary.valueChangedHandler = nil
+            ds.touchpadSecondary.valueChangedHandler = nil
+        }
 
         lock.lock()
         guard let slot = slots.removeValue(forKey: key) else {
@@ -182,12 +378,76 @@ final class GameControllerInput: @unchecked Sendable {
             return
         }
         controllersBySlot.removeValue(forKey: slot)
-        let engine = hapticEngines.removeValue(forKey: slot)
+        let e1 = primaryEngines.removeValue(forKey: slot)
+        let e2 = leftTriggerEngines.removeValue(forKey: slot)
+        let e3 = rightTriggerEngines.removeValue(forKey: slot)
+        let t1 = accelTimers.removeValue(forKey: slot)
+        let t2 = gyroTimers.removeValue(forKey: slot)
+        touchpadDown.removeValue(forKey: slot)
         let activeMask = activeGamepadMaskLocked()
         lock.unlock()
 
-        engine?.stop(completionHandler: nil)
+        e1?.stop(completionHandler: nil)
+        e2?.stop(completionHandler: nil)
+        e3?.stop(completionHandler: nil)
+        DispatchQueue.main.async {
+            t1?.invalidate()
+            t2?.invalidate()
+        }
         LiSendMultiControllerEvent(slot, activeMask, 0, 0, 0, 0, 0, 0, 0)
+        notifyControllerCount()
+    }
+
+    private func handleDualSenseTouch(slot: UInt8, fingerIndex: Int, x: Float, y: Float) {
+        let normalizedX = (x + 1.0) * 0.5
+        let normalizedY = (1.0 - y) * 0.5
+        let isTouching = (x != 0 || y != 0)
+
+        lock.lock()
+        var current = touchpadDown[slot] ?? (false, false)
+        let wasDown = (fingerIndex == 0) ? current.0 : current.1
+        if fingerIndex == 0 {
+            current.0 = isTouching
+        } else {
+            current.1 = isTouching
+        }
+        touchpadDown[slot] = current
+        lock.unlock()
+
+        let pointerId = UInt32(fingerIndex)
+        if isTouching {
+            let eventType: UInt8 = wasDown ? UInt8(LI_TOUCH_EVENT_MOVE) : UInt8(LI_TOUCH_EVENT_DOWN)
+            LiSendControllerTouchEvent(slot, eventType, pointerId, normalizedX, normalizedY, 1.0)
+        } else if wasDown {
+            LiSendControllerTouchEvent(slot, UInt8(LI_TOUCH_EVENT_UP), pointerId, normalizedX, normalizedY, 0.0)
+        }
+    }
+
+    private func reportAllBatteryStates() {
+        lock.lock()
+        let snapshot = controllersBySlot
+        lock.unlock()
+        for (slot, controller) in snapshot {
+            reportBattery(controller: controller, slot: slot)
+        }
+    }
+
+    private func reportBattery(controller: GCController, slot: UInt8) {
+        guard let battery = controller.battery else { return }
+        let state: UInt8
+        switch battery.batteryState {
+        case .discharging: state = UInt8(LI_BATTERY_STATE_DISCHARGING)
+        case .charging: state = UInt8(LI_BATTERY_STATE_CHARGING)
+        case .full: state = UInt8(LI_BATTERY_STATE_FULL)
+        default: state = UInt8(LI_BATTERY_STATE_UNKNOWN)
+        }
+        let percentage: UInt8
+        if battery.batteryLevel >= 0 {
+            percentage = UInt8(clamping: Int((battery.batteryLevel * 100.0).rounded()))
+        } else {
+            percentage = UInt8(LI_BATTERY_PERCENTAGE_UNKNOWN)
+        }
+        LiSendControllerBatteryEvent(slot, state, percentage)
     }
 
     private func sendState(pad: GCExtendedGamepad, slot: UInt8) {
@@ -197,13 +457,15 @@ final class GameControllerInput: @unchecked Sendable {
             return
         }
         let activeMask = activeGamepadMaskLocked()
+        let swap = swapABXY
+        let alreadyFiredExit = exitComboFired
         lock.unlock()
 
         var flags: Int32 = 0
-        if pad.buttonA.isPressed { flags |= Int32(A_FLAG) }
-        if pad.buttonB.isPressed { flags |= Int32(B_FLAG) }
-        if pad.buttonX.isPressed { flags |= Int32(X_FLAG) }
-        if pad.buttonY.isPressed { flags |= Int32(Y_FLAG) }
+        if pad.buttonA.isPressed { flags |= Int32(swap ? B_FLAG : A_FLAG) }
+        if pad.buttonB.isPressed { flags |= Int32(swap ? A_FLAG : B_FLAG) }
+        if pad.buttonX.isPressed { flags |= Int32(swap ? Y_FLAG : X_FLAG) }
+        if pad.buttonY.isPressed { flags |= Int32(swap ? X_FLAG : Y_FLAG) }
         if pad.dpad.up.isPressed { flags |= Int32(UP_FLAG) }
         if pad.dpad.down.isPressed { flags |= Int32(DOWN_FLAG) }
         if pad.dpad.left.isPressed { flags |= Int32(LEFT_FLAG) }
@@ -218,6 +480,17 @@ final class GameControllerInput: @unchecked Sendable {
 
         if let dualSense = pad as? GCDualSenseGamepad, dualSense.touchpadButton.isPressed {
             flags |= Int32(TOUCHPAD_FLAG)
+        }
+
+        // Exit stream button combo (Start + Select + L1 + R1), matching Moonlight iOS.
+        let exitMask = Int32(PLAY_FLAG | BACK_FLAG | LB_FLAG | RB_FLAG)
+        if (flags & exitMask) == exitMask && !alreadyFiredExit {
+            lock.lock()
+            exitComboFired = true
+            let exitHandler = onExitCombo
+            lock.unlock()
+            exitHandler?()
+            return
         }
 
         let leftTrigger = UInt8(clamping: Int((pad.leftTrigger.value * 255.0).rounded()))
@@ -239,6 +512,14 @@ final class GameControllerInput: @unchecked Sendable {
             rightX,
             rightY
         )
+    }
+
+    private func notifyControllerCount() {
+        lock.lock()
+        let count = controllersBySlot.count
+        let cb = onControllerCountChanged
+        lock.unlock()
+        cb?(count)
     }
 
     private func activeGamepadMaskLocked() -> UInt16 {

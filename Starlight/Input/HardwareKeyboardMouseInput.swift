@@ -1,0 +1,239 @@
+import Foundation
+import GameController
+
+final class HardwareKeyboardMouseInput: @unchecked Sendable {
+    private let lock = NSLock()
+    private var tokens: [NSObjectProtocol] = []
+    private var isActive = false
+    private var modifiers: CChar = 0
+
+    func start() {
+        lock.lock()
+        guard !isActive else {
+            lock.unlock()
+            return
+        }
+        isActive = true
+        modifiers = 0
+        lock.unlock()
+
+        let center = NotificationCenter.default
+        let kbConnect = center.addObserver(forName: .GCKeyboardDidConnect, object: nil, queue: .main) { [weak self] _ in
+            self?.attachKeyboard()
+        }
+        let mouseConnect = center.addObserver(forName: .GCMouseDidConnect, object: nil, queue: .main) { [weak self] _ in
+            self?.attachMouse()
+        }
+
+        lock.lock()
+        tokens = [kbConnect, mouseConnect]
+        lock.unlock()
+
+        attachKeyboard()
+        attachMouse()
+    }
+
+    func stop() {
+        lock.lock()
+        guard isActive else {
+            lock.unlock()
+            return
+        }
+        isActive = false
+        let existing = tokens
+        tokens.removeAll()
+        modifiers = 0
+        lock.unlock()
+
+        for token in existing {
+            NotificationCenter.default.removeObserver(token)
+        }
+        GCKeyboard.coalesced?.keyboardInput?.keyChangedHandler = nil
+        for mouse in GCMouse.mice() {
+            if let mouseInput = mouse.mouseInput {
+                mouseInput.mouseMovedHandler = nil
+                mouseInput.leftButton.pressedChangedHandler = nil
+                mouseInput.rightButton?.pressedChangedHandler = nil
+                mouseInput.middleButton?.pressedChangedHandler = nil
+                mouseInput.scroll.valueChangedHandler = nil
+                for aux in mouseInput.auxiliaryButtons ?? [] {
+                    aux.pressedChangedHandler = nil
+                }
+            }
+        }
+    }
+
+    private func attachKeyboard() {
+        guard let keyboardInput = GCKeyboard.coalesced?.keyboardInput else { return }
+        keyboardInput.keyChangedHandler = { [weak self] _, _, keyCode, pressed in
+            self?.handleKey(code: keyCode, pressed: pressed)
+        }
+    }
+
+    private func attachMouse() {
+        guard let mouseInput = (GCMouse.current ?? GCMouse.mice().first)?.mouseInput else { return }
+
+        mouseInput.mouseMovedHandler = { _, deltaX, deltaY in
+            let dx = Int16(clamping: Int(deltaX.rounded()))
+            let dy = Int16(clamping: Int((-deltaY).rounded()))
+            if dx != 0 || dy != 0 {
+                LiSendMouseMoveEvent(dx, dy)
+            }
+        }
+
+        mouseInput.leftButton.pressedChangedHandler = { _, _, pressed in
+            LiSendMouseButtonEvent(CChar(pressed ? BUTTON_ACTION_PRESS : BUTTON_ACTION_RELEASE), BUTTON_LEFT)
+        }
+        mouseInput.rightButton?.pressedChangedHandler = { _, _, pressed in
+            LiSendMouseButtonEvent(CChar(pressed ? BUTTON_ACTION_PRESS : BUTTON_ACTION_RELEASE), BUTTON_RIGHT)
+        }
+        mouseInput.middleButton?.pressedChangedHandler = { _, _, pressed in
+            LiSendMouseButtonEvent(CChar(pressed ? BUTTON_ACTION_PRESS : BUTTON_ACTION_RELEASE), BUTTON_MIDDLE)
+        }
+        if let aux = mouseInput.auxiliaryButtons {
+            if aux.indices.contains(0) {
+                aux[0].pressedChangedHandler = { _, _, pressed in
+                    LiSendMouseButtonEvent(CChar(pressed ? BUTTON_ACTION_PRESS : BUTTON_ACTION_RELEASE), BUTTON_X1)
+                }
+            }
+            if aux.indices.contains(1) {
+                aux[1].pressedChangedHandler = { _, _, pressed in
+                    LiSendMouseButtonEvent(CChar(pressed ? BUTTON_ACTION_PRESS : BUTTON_ACTION_RELEASE), BUTTON_X2)
+                }
+            }
+        }
+
+        mouseInput.scroll.valueChangedHandler = { _, xValue, yValue in
+            if abs(yValue) > 0.01 {
+                LiSendHighResScrollEvent(Int16(clamping: Int((yValue * 120.0).rounded())))
+            }
+            if abs(xValue) > 0.01 {
+                LiSendHighResHScrollEvent(Int16(clamping: Int((xValue * 120.0).rounded())))
+            }
+        }
+    }
+
+    private func handleKey(code: GCKeyCode, pressed: Bool) {
+        lock.lock()
+        guard isActive else {
+            lock.unlock()
+            return
+        }
+        if let modBit = Self.modifierBit(for: code) {
+            if pressed {
+                modifiers |= modBit
+            } else {
+                modifiers &= ~modBit
+            }
+        }
+        let currentModifiers = modifiers
+        lock.unlock()
+
+        guard let (vk, isExtended) = Self.win32VirtualKey(for: code) else { return }
+        var effectiveMods = currentModifiers
+        if isExtended {
+            effectiveMods |= CChar(MODIFIER_EXTENDED)
+        }
+        let action = CChar(pressed ? KEY_ACTION_DOWN : KEY_ACTION_UP)
+        LiSendKeyboardEvent(Int16(bitPattern: vk), action, effectiveMods)
+    }
+
+    private static func modifierBit(for code: GCKeyCode) -> CChar? {
+        switch code {
+        case .leftShift, .rightShift: return CChar(MODIFIER_SHIFT)
+        case .leftControl, .rightControl: return CChar(MODIFIER_CTRL)
+        case .leftAlt, .rightAlt: return CChar(MODIFIER_ALT)
+        case .leftGUI, .rightGUI: return CChar(MODIFIER_META)
+        default: return nil
+        }
+    }
+
+    private static func win32VirtualKey(for code: GCKeyCode) -> (UInt16, Bool)? {
+        switch code {
+        case .keyA: return (0x41, false)
+        case .keyB: return (0x42, false)
+        case .keyC: return (0x43, false)
+        case .keyD: return (0x44, false)
+        case .keyE: return (0x45, false)
+        case .keyF: return (0x46, false)
+        case .keyG: return (0x47, false)
+        case .keyH: return (0x48, false)
+        case .keyI: return (0x49, false)
+        case .keyJ: return (0x4A, false)
+        case .keyK: return (0x4B, false)
+        case .keyL: return (0x4C, false)
+        case .keyM: return (0x4D, false)
+        case .keyN: return (0x4E, false)
+        case .keyO: return (0x4F, false)
+        case .keyP: return (0x50, false)
+        case .keyQ: return (0x51, false)
+        case .keyR: return (0x52, false)
+        case .keyS: return (0x53, false)
+        case .keyT: return (0x54, false)
+        case .keyU: return (0x55, false)
+        case .keyV: return (0x56, false)
+        case .keyW: return (0x57, false)
+        case .keyX: return (0x58, false)
+        case .keyY: return (0x59, false)
+        case .keyZ: return (0x5A, false)
+        case .zero: return (0x30, false)
+        case .one: return (0x31, false)
+        case .two: return (0x32, false)
+        case .three: return (0x33, false)
+        case .four: return (0x34, false)
+        case .five: return (0x35, false)
+        case .six: return (0x36, false)
+        case .seven: return (0x37, false)
+        case .eight: return (0x38, false)
+        case .nine: return (0x39, false)
+        case .returnOrEnter: return (0x0D, false)
+        case .escape: return (0x1B, false)
+        case .deleteOrBackspace: return (0x08, false)
+        case .tab: return (0x09, false)
+        case .spacebar: return (0x20, false)
+        case .hyphen: return (0xBD, false)
+        case .equalSign: return (0xBB, false)
+        case .openBracket: return (0xDB, false)
+        case .closeBracket: return (0xDD, false)
+        case .backslash: return (0xDC, false)
+        case .semicolon: return (0xBA, false)
+        case .quote: return (0xDE, false)
+        case .graveAccentAndTilde: return (0xC0, false)
+        case .comma: return (0xBC, false)
+        case .period: return (0xBE, false)
+        case .slash: return (0xBF, false)
+        case .capsLock: return (0x14, false)
+        case .F1: return (0x70, false)
+        case .F2: return (0x71, false)
+        case .F3: return (0x72, false)
+        case .F4: return (0x73, false)
+        case .F5: return (0x74, false)
+        case .F6: return (0x75, false)
+        case .F7: return (0x76, false)
+        case .F8: return (0x77, false)
+        case .F9: return (0x78, false)
+        case .F10: return (0x79, false)
+        case .F11: return (0x7A, false)
+        case .F12: return (0x7B, false)
+        case .insert: return (0x2D, true)
+        case .home: return (0x24, true)
+        case .pageUp: return (0x21, true)
+        case .deleteForward: return (0x2E, true)
+        case .end: return (0x23, true)
+        case .pageDown: return (0x22, true)
+        case .rightArrow: return (0x27, true)
+        case .leftArrow: return (0x25, true)
+        case .downArrow: return (0x28, true)
+        case .upArrow: return (0x26, true)
+        case .leftControl: return (0xA2, false)
+        case .leftShift: return (0xA0, false)
+        case .leftAlt: return (0xA4, false)
+        case .leftGUI: return (0x5B, true)
+        case .rightControl: return (0xA3, true)
+        case .rightShift: return (0xA1, false)
+        case .rightAlt: return (0xA5, true)
+        case .rightGUI: return (0x5C, true)
+        default: return nil
+        }
+    }
+}
