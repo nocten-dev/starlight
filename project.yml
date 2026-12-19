@@ -86,8 +86,8 @@ targets:
       path: Starlight/Info.plist
       properties:
         CFBundleDisplayName: Starlight
-        CFBundleShortVersionString: "0.1.0"
-        CFBundleVersion: "1"
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         UILaunchScreen: {}
         UIViewControllerBasedStatusBarAppearance: true
         UISupportedInterfaceOrientations:
@@ -109,6 +109,8 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.patrickhere.starlight
         PRODUCT_NAME: Starlight
+        MARKETING_VERSION: "0.1.0"
+        CURRENT_PROJECT_VERSION: "2"
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         SWIFT_OBJC_BRIDGING_HEADER: Starlight/Bridge/Starlight-Bridging-Header.h
         HEADER_SEARCH_PATHS:
