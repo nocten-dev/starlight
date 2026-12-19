@@ -3,7 +3,6 @@ import SwiftUI
 struct HostDetailView: View {
     let host: Host
     @Bindable var model: AppModel
-    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     @State private var searchText = ""
     @State private var showHiddenApps = false
@@ -27,9 +26,10 @@ struct HostDetailView: View {
         return allApps.first(where: { $0.id == host.currentGameId })
     }
 
-    // Even column counts ensure grid items split cleanly on either side of the iPhone Duo hinge.
+    @State private var gridWidth: CGFloat = 0
+
     private var columnCount: Int {
-        horizontalSizeClass == .regular ? 4 : 2
+        LibraryGridMetrics.columnCount(forWidth: gridWidth)
     }
 
     var body: some View {
@@ -111,10 +111,10 @@ struct HostDetailView: View {
                         }
 
                         let columns = Array(
-                            repeating: GridItem(.flexible(), spacing: 16, alignment: .top),
+                            repeating: GridItem(.flexible(), spacing: LibraryGridMetrics.spacing, alignment: .top),
                             count: columnCount
                         )
-                        LazyVGrid(columns: columns, spacing: 18) {
+                        LazyVGrid(columns: columns, spacing: LibraryGridMetrics.spacing) {
                             ForEach(visibleApps) { app in
                                 let isHidden = model.isAppHidden(app.id, on: host.id)
                                 AppTileView(
@@ -139,8 +139,11 @@ struct HostDetailView: View {
                             }
                         }
                     }
-                    .padding(.horizontal)
+                    .padding(.horizontal, LibraryGridMetrics.margin)
                     .padding(.vertical, 12)
+                }
+                .onGeometryChange(for: CGFloat.self) { $0.size.width - 2 * LibraryGridMetrics.margin } action: {
+                    gridWidth = $0
                 }
                 .refreshable {
                     let task = Task { await model.refreshHost(host.id) }
@@ -157,8 +160,7 @@ struct HostDetailView: View {
                 Label("Rename Host", systemImage: "pencil")
             }
         }
-        .searchable(text: $searchText, prompt: "Search apps")
-        .searchToolbarBehavior(.minimize)
+        .searchable(text: $searchText, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search apps")
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
                 ForEach(
@@ -312,7 +314,7 @@ private struct AppTileView: View {
             VStack(alignment: .leading, spacing: 8) {
                 ZStack(alignment: .topTrailing) {
                     Color.clear
-                        .aspectRatio(3.0 / 4.0, contentMode: .fit)
+                        .aspectRatio(LibraryGridMetrics.tileAspect, contentMode: .fit)
                         .overlay {
                             artwork
                         }
@@ -342,23 +344,6 @@ private struct AppTileView: View {
                     }
                 }
 
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(app.title)
-                        .font(.headline)
-                        .foregroundStyle(isHidden ? .secondary : .primary)
-                        .lineLimit(2)
-                        .multilineTextAlignment(.leading)
-
-                    if isRunning {
-                        Text("Tap to resume")
-                            .font(.caption)
-                            .foregroundStyle(.tint)
-                    } else if isHidden {
-                        Text("Hidden")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -393,11 +378,34 @@ private struct AppTileView: View {
         } else {
             ZStack {
                 Color(.secondarySystemGroupedBackground)
-                Image(systemName: "gamecontroller.fill")
-                    .font(.largeTitle)
-                    .foregroundStyle(.secondary)
-                    .accessibilityHidden(true)
+                VStack(spacing: 10) {
+                    Image(systemName: "gamecontroller.fill")
+                        .font(.title)
+                        .foregroundStyle(.secondary)
+                        .accessibilityHidden(true)
+                    Text(app.title)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(isHidden ? .secondary : .primary)
+                        .multilineTextAlignment(.center)
+                        .lineLimit(3)
+                        .minimumScaleFactor(0.8)
+                }
+                .padding(10)
             }
         }
+    }
+}
+
+enum LibraryGridMetrics {
+    static let spacing: CGFloat = 14
+    static let margin: CGFloat = 20
+    static let tileAspect: CGFloat = 2.0 / 3.0
+    static let minimumTileWidth: CGFloat = 104
+    static let maximumColumns = 6
+
+    static func columnCount(forWidth width: CGFloat) -> Int {
+        guard width > 0 else { return 2 }
+        let fit = Int(((width + spacing) / (minimumTileWidth + spacing)).rounded(.down))
+        return min(maximumColumns, max(2, fit))
     }
 }
