@@ -1,17 +1,180 @@
 import SwiftUI
+import UIKit
 
 @main
 struct StarlightApp: App {
+    @UIApplicationDelegateAdaptor(StarlightAppDelegate.self) private var appDelegate
+    @State private var model = AppModel()
+    @State private var columnVisibility: NavigationSplitViewVisibility = .all
+
     var body: some Scene {
         WindowGroup {
-            NavigationStack {
-                ContentUnavailableView(
-                    "No Hosts Yet",
-                    systemImage: "desktopcomputer",
-                    description: Text("Add a PC running Sunshine or Moonshine to start streaming.")
-                )
-                .navigationTitle("Starlight")
+            RootContentView(model: model, columnVisibility: $columnVisibility)
+        }
+    }
+}
+
+private struct RootContentView: View {
+    @Bindable var model: AppModel
+    @Binding var columnVisibility: NavigationSplitViewVisibility
+    @Environment(\.displayScale) private var displayScale
+    @Environment(\.openURL) private var openURL
+
+    var body: some View {
+        let scale = displayScale
+        return NavigationSplitView(columnVisibility: $columnVisibility) {
+            HostListView(model: model)
+        } detail: {
+            if let host = model.selectedHost {
+                HostDetailView(host: host, model: model)
+            } else {
+                ContentUnavailableView {
+                    Label("Select a Host", systemImage: "desktopcomputer")
+                } description: {
+                    Text("Choose a PC from the list or add a new host to browse apps and start streaming.")
+                } actions: {
+                    if model.hosts.isEmpty {
+                        Button {
+                            model.isShowingAddHost = true
+                        } label: {
+                            Label("Add Host", systemImage: "plus")
+                        }
+                        .buttonStyle(.borderedProminent)
+                    }
+                }
             }
+        }
+        .background(
+            DisplayCapabilitiesObserver { maxFPS, supportsHDR in
+                model.maxDisplayFPS = maxFPS
+                model.displaySupportsHDR = supportsHDR
+            }
+            .frame(width: 0, height: 0)
+            .allowsHitTesting(false)
+        )
+        .onGeometryChange(for: CGSize.self) { proxy in
+            CGSize(
+                width: proxy.size.width * scale,
+                height: proxy.size.height * scale
+            )
+        } action: { newPixelSize in
+            if newPixelSize.width > 0 && newPixelSize.height > 0 {
+                model.scenePixelSize = newPixelSize
+            }
+        }
+        .onGeometryChange(for: CGSize.self) { proxy in
+            let insets = proxy.safeAreaInsets
+            return CGSize(
+                width: max(0, proxy.size.width - insets.leading - insets.trailing) * scale,
+                height: max(0, proxy.size.height - insets.top - insets.bottom) * scale
+            )
+        } action: { newSafePixels in
+            if newSafePixels.width > 0 && newSafePixels.height > 0 {
+                model.sceneSafeAreaPixelSize = newSafePixels
+            }
+        }
+        .sheet(isPresented: $model.isShowingAddHost) {
+            AddHostSheet(model: model)
+        }
+        .sheet(isPresented: $model.isShowingSettings) {
+            SettingsView(model: model)
+        }
+        .sheet(item: $model.pairingTargetHost) { host in
+            PairingSheet(host: host, model: model)
+        }
+        .fullScreenCover(item: $model.activeStream) { streamContext in
+            StreamView(context: streamContext, model: model)
+        }
+        .alert(
+            model.bannerError?.title ?? "Error",
+            isPresented: Binding(
+                get: { model.bannerError != nil },
+                set: { if !$0 { model.bannerError = nil } }
+            ),
+            presenting: model.bannerError
+        ) { _ in
+            Button("OK", role: .cancel) {
+                model.bannerError = nil
+            }
+        } message: { error in
+            Text(error.localizedDescription)
+        }
+        .alert(
+            model.networkTestResult?.title ?? "Network Test",
+            isPresented: Binding(
+                get: { model.networkTestResult != nil },
+                set: { if !$0 { model.networkTestResult = nil } }
+            ),
+            presenting: model.networkTestResult
+        ) { result in
+            if case .portsBlocked = result.outcome {
+                Button("Connection Help") {
+                    openURL(NetworkTester.helpURL)
+                    model.networkTestResult = nil
+                }
+            }
+            Button("OK", role: .cancel) {
+                model.networkTestResult = nil
+            }
+        } message: { result in
+            Text(result.summary)
+        }
+        .alert(
+            "Host Status",
+            isPresented: Binding(
+                get: { model.statusNotice != nil },
+                set: { if !$0 { model.statusNotice = nil } }
+            ),
+            presenting: model.statusNotice
+        ) { _ in
+            Button("OK", role: .cancel) {
+                model.statusNotice = nil
+            }
+        } message: { notice in
+            Text(notice)
+        }
+        .onAppear {
+            #if DEBUG
+            model.applyLaunchArguments()
+            #endif
+            model.startDiscovery()
+            Task { await model.refreshAllHosts() }
+        }
+    }
+}
+
+private struct DisplayCapabilitiesObserver: UIViewRepresentable {
+    let onUpdate: (Int, Bool) -> Void
+
+    func makeUIView(context: Context) -> ObserverView {
+        let view = ObserverView()
+        view.onUpdate = onUpdate
+        return view
+    }
+
+    func updateUIView(_ uiView: ObserverView, context: Context) {
+        uiView.onUpdate = onUpdate
+        uiView.reportCapabilities()
+    }
+
+    final class ObserverView: UIView {
+        var onUpdate: ((Int, Bool) -> Void)?
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            reportCapabilities()
+        }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            reportCapabilities()
+        }
+
+        func reportCapabilities() {
+            guard let screen = window?.windowScene?.screen else { return }
+            let maxFPS = max(60, screen.maximumFramesPerSecond)
+            let supportsHDR = screen.potentialEDRHeadroom > 1.0
+            onUpdate?(maxFPS, supportsHDR)
         }
     }
 }

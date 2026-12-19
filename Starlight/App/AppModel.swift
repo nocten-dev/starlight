@@ -1,0 +1,426 @@
+import CoreGraphics
+import Foundation
+import Observation
+import UIKit
+
+struct ActiveStreamContext: Identifiable, Equatable {
+    let id = UUID()
+    let host: Host
+    let app: StreamApp
+    let isResume: Bool
+}
+
+@MainActor
+@Observable
+final class AppModel {
+    var hosts: [Host] = []
+    var selectedHostID: UUID?
+    var settings: StreamSettings
+    var scenePixelSize: CGSize = CGSize(width: 1920, height: 1080)
+    var sceneSafeAreaPixelSize: CGSize = CGSize(width: 1920, height: 1080)
+    var maxDisplayFPS: Int = 120
+    var displaySupportsHDR: Bool = true
+
+    var appsByHostID: [UUID: [StreamApp]] = [:]
+    var hiddenAppIDsByHostID: [UUID: Set<Int>] = [:]
+    var boxArtByKey: [String: UIImage] = [:]
+    var loadingAppsHostIDs: Set<UUID> = []
+    var refreshingHosts = false
+
+    var isShowingAddHost = false
+    var isShowingSettings = false
+    var pairingTargetHost: Host?
+    var activeStream: ActiveStreamContext?
+    var bannerError: StreamError?
+    var statusNotice: String?
+
+    var isRunningNetworkTest = false
+    var networkTestResult: NetworkTestResult?
+
+    let discovery = HostDiscovery()
+    let identityStore: ClientIdentityStore
+    let httpClient: HostHTTPClient
+    let pairingService: PairingService
+
+    private let settingsStore: SettingsStore
+    private var inFlightBoxArtKeys: Set<String> = []
+    private var demoMode = false
+
+    init(
+        settingsStore: SettingsStore = SettingsStore(),
+        identityStore: ClientIdentityStore = ClientIdentityStore(),
+        transport: any HostTransport = URLSessionHostTransport()
+    ) {
+        self.settingsStore = settingsStore
+        self.identityStore = identityStore
+        self.httpClient = HostHTTPClient(transport: transport, identityStore: identityStore)
+        self.pairingService = PairingService(client: self.httpClient, identityStore: identityStore)
+        self.settings = settingsStore.loadSettings()
+        self.hosts = settingsStore.loadHosts()
+        self.hiddenAppIDsByHostID = settingsStore.loadHiddenApps()
+    }
+
+    var selectedHost: Host? {
+        guard let selectedHostID else { return nil }
+        return hosts.first(where: { $0.id == selectedHostID })
+    }
+
+    var clientUniqueIdPreview: String {
+        (try? identityStore.loadOrCreate().uniqueId) ?? "Unavailable"
+    }
+
+    func updateSettings(_ newSettings: StreamSettings) {
+        var clamped = newSettings
+        clamped.clamp()
+        settings = clamped
+        settingsStore.saveSettings(clamped)
+    }
+
+    func startDiscovery() {
+        guard !demoMode else { return }
+        discovery.start()
+    }
+
+    func stopDiscovery() {
+        discovery.stop()
+    }
+
+    func undiscoveredNearbyHosts() -> [DiscoveredHost] {
+        let savedAddresses = Set(hosts.map { $0.address.lowercased() })
+        return discovery.discoveredHosts.filter { !savedAddresses.contains($0.address.lowercased()) }
+    }
+
+    func addHost(address rawAddress: String, httpPort: Int, customName: String?) async throws -> Host {
+        let trimmed = rawAddress.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              !trimmed.contains(" "),
+              !trimmed.contains("/"),
+              httpPort > 0 && httpPort <= 65535 else {
+            throw StreamError.invalidAddress(rawAddress)
+        }
+
+        let displayName = (customName?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap {
+            $0.isEmpty ? nil : $0
+        } ?? trimmed
+
+        var host = Host(name: displayName, address: trimmed, httpPort: httpPort)
+        do {
+            let info = try await httpClient.fetchServerInfo(host: host, useHTTPS: false)
+            host.apply(serverInfo: info)
+            if let custom = customName?.trimmingCharacters(in: .whitespacesAndNewlines), !custom.isEmpty {
+                host.name = custom
+            }
+        } catch {
+            host.state = .offline
+        }
+
+        saveOrUpdateHost(host)
+        return host
+    }
+
+    func addDiscoveredHost(_ discovered: DiscoveredHost) async {
+        let host = Host(name: discovered.name, address: discovered.address, httpPort: discovered.port)
+        saveOrUpdateHost(host)
+        await refreshHost(host.id)
+    }
+
+    func removeHost(_ host: Host) {
+        hosts.removeAll { $0.id == host.id }
+        appsByHostID.removeValue(forKey: host.id)
+        hiddenAppIDsByHostID.removeValue(forKey: host.id)
+        if selectedHostID == host.id {
+            selectedHostID = hosts.first?.id
+        }
+        settingsStore.saveHosts(hosts)
+        settingsStore.saveHiddenApps(hiddenAppIDsByHostID)
+    }
+
+    func wakeHost(_ host: Host) async {
+        guard !demoMode else { return }
+        guard host.macAddress != nil else {
+            statusNotice = "No MAC address saved for \(host.name). Connect once while online to enable Wake-on-LAN."
+            return
+        }
+        let sent = await WakeOnLAN.wake(host: host)
+        if sent {
+            statusNotice = "Sent Wake-on-LAN packet to \(host.name)."
+            try? await Task.sleep(for: .seconds(3))
+            await refreshHost(host.id)
+        } else {
+            statusNotice = "Could not send Wake-on-LAN packet to \(host.name)."
+        }
+    }
+
+    func runNetworkTest() async {
+        guard !isRunningNetworkTest else { return }
+        isRunningNetworkTest = true
+        defer { isRunningNetworkTest = false }
+        networkTestResult = await NetworkTester.run()
+    }
+
+    func isAppHidden(_ appId: Int, on hostID: UUID) -> Bool {
+        hiddenAppIDsByHostID[hostID]?.contains(appId) ?? false
+    }
+
+    func hiddenCount(for hostID: UUID) -> Int {
+        hiddenAppIDsByHostID[hostID]?.count ?? 0
+    }
+
+    func setAppHidden(_ hidden: Bool, appId: Int, on hostID: UUID) {
+        var set = hiddenAppIDsByHostID[hostID] ?? []
+        if hidden {
+            set.insert(appId)
+        } else {
+            set.remove(appId)
+        }
+        hiddenAppIDsByHostID[hostID] = set
+        settingsStore.saveHiddenApps(hiddenAppIDsByHostID)
+    }
+
+    func refreshAllHosts() async {
+        guard !demoMode else { return }
+        refreshingHosts = true
+        defer { refreshingHosts = false }
+        let ids = hosts.map(\.id)
+        for id in ids {
+            await refreshHost(id)
+        }
+    }
+
+    func refreshHost(_ hostID: UUID) async {
+        guard !demoMode, let index = hosts.firstIndex(where: { $0.id == hostID }) else { return }
+        var host = hosts[index]
+        do {
+            let info = try await httpClient.fetchServerInfo(host: host, useHTTPS: host.isPaired)
+            host.apply(serverInfo: info)
+            hosts[index] = host
+            settingsStore.saveHosts(hosts)
+            if host.isPaired {
+                await loadApps(for: host)
+            }
+        } catch {
+            if host.isPaired, let info = try? await httpClient.fetchServerInfo(host: host, useHTTPS: false) {
+                host.apply(serverInfo: info)
+                host.isPaired = false
+                hosts[index] = host
+                settingsStore.saveHosts(hosts)
+            } else {
+                hosts[index].state = .offline
+                settingsStore.saveHosts(hosts)
+            }
+        }
+    }
+
+    func loadApps(for host: Host) async {
+        guard !demoMode, host.isPaired else { return }
+        loadingAppsHostIDs.insert(host.id)
+        defer { loadingAppsHostIDs.remove(host.id) }
+
+        do {
+            let apps = try await httpClient.fetchAppList(host: host)
+            appsByHostID[host.id] = apps
+        } catch let error as StreamError {
+            bannerError = error
+        } catch {
+            bannerError = .hostOffline(hostName: host.name)
+        }
+    }
+
+    func loadBoxArtIfNeeded(host: Host, app: StreamApp) async {
+        guard !demoMode, host.isPaired else { return }
+        let key = boxArtKey(hostID: host.id, appID: app.id)
+        if boxArtByKey[key] != nil || inFlightBoxArtKeys.contains(key) {
+            return
+        }
+        inFlightBoxArtKeys.insert(key)
+        defer { inFlightBoxArtKeys.remove(key) }
+
+        if let cached = BoxArtDiskCache.load(key: key) {
+            boxArtByKey[key] = cached
+            return
+        }
+
+        do {
+            let data = try await httpClient.fetchAppAsset(host: host, appId: app.id)
+            if let image = UIImage(data: data) {
+                boxArtByKey[key] = image
+                BoxArtDiskCache.save(data: data, key: key)
+            }
+        } catch {
+            // Missing box art is common for custom apps; fall back to placeholder artwork.
+        }
+    }
+
+    func boxArtImage(hostID: UUID, appID: Int) -> UIImage? {
+        boxArtByKey[boxArtKey(hostID: hostID, appID: appID)]
+    }
+
+    func completePairing(for hostID: UUID, outcome: PairingOutcome) {
+        guard let index = hosts.firstIndex(where: { $0.id == hostID }) else { return }
+        hosts[index].apply(serverInfo: outcome.serverInfo)
+        hosts[index].serverCertPEM = outcome.serverCertPEM
+        hosts[index].isPaired = true
+        hosts[index].state = .online
+        settingsStore.saveHosts(hosts)
+
+        let updated = hosts[index]
+        Task {
+            await loadApps(for: updated)
+        }
+    }
+
+    func launchOrResume(host: Host, app: StreamApp) {
+        guard host.isPaired else {
+            bannerError = .notPaired(hostName: host.name)
+            return
+        }
+        let isResume = (host.currentGameId == app.id)
+        activeStream = ActiveStreamContext(host: host, app: app, isResume: isResume)
+    }
+
+    func quitRunningApp(on host: Host) async {
+        do {
+            _ = try await httpClient.cancelApp(host: host)
+            if let index = hosts.firstIndex(where: { $0.id == host.id }) {
+                hosts[index].currentGameId = 0
+                settingsStore.saveHosts(hosts)
+            }
+        } catch let error as StreamError {
+            bannerError = error
+        } catch {
+            bannerError = .hostOffline(hostName: host.name)
+        }
+    }
+
+    private func saveOrUpdateHost(_ host: Host) {
+        if let existing = hosts.firstIndex(where: {
+            $0.address.caseInsensitiveCompare(host.address) == .orderedSame && $0.httpPort == host.httpPort
+        }) {
+            var merged = host
+            merged.id = hosts[existing].id
+            hosts[existing] = merged
+            selectedHostID = merged.id
+        } else {
+            hosts.append(host)
+            selectedHostID = host.id
+        }
+        settingsStore.saveHosts(hosts)
+    }
+
+    private func boxArtKey(hostID: UUID, appID: Int) -> String {
+        "\(hostID.uuidString)-\(appID)"
+    }
+
+    #if DEBUG
+    func applyLaunchArguments(_ args: [String] = ProcessInfo.processInfo.arguments) {
+        guard let idx = args.firstIndex(of: "-ui-screenshot"), idx + 1 < args.count else {
+            return
+        }
+        let screen = args[idx + 1]
+        demoMode = true
+        discovery.stop()
+
+        let workstation = Host(
+            name: "Desk PC",
+            address: "192.0.2.10",
+            httpPort: 47989,
+            httpsPort: 47984,
+            uniqueId: "A1B2C3D4E5F60001",
+            macAddress: "AA:BB:CC:DD:EE:01",
+            appVersion: "7.1.431.-1",
+            isPaired: true,
+            currentGameId: 101,
+            state: .online
+        )
+        let livingRoom = Host(
+            name: "Living Room",
+            address: "192.0.2.24",
+            httpPort: 47989,
+            httpsPort: 47984,
+            uniqueId: "A1B2C3D4E5F60002",
+            macAddress: "AA:BB:CC:DD:EE:02",
+            appVersion: "7.1.431.-1",
+            isPaired: false,
+            currentGameId: 0,
+            state: .online
+        )
+        let studio = Host(
+            name: "Studio Rig",
+            address: "192.0.2.42",
+            httpPort: 47989,
+            httpsPort: 47984,
+            uniqueId: "A1B2C3D4E5F60003",
+            macAddress: "AA:BB:CC:DD:EE:03",
+            appVersion: "7.1.431.-1",
+            isPaired: true,
+            currentGameId: 0,
+            state: .offline
+        )
+
+        hosts = [workstation, livingRoom, studio]
+        appsByHostID[workstation.id] = [
+            StreamApp(id: 101, title: "Steam Big Picture", isHDRSupported: true),
+            StreamApp(id: 102, title: "Desktop", isHDRSupported: true),
+            StreamApp(id: 103, title: "Hades II", isHDRSupported: false),
+            StreamApp(id: 104, title: "Cyberpunk 2077", isHDRSupported: true)
+        ]
+
+        switch screen {
+        case "host-list":
+            selectedHostID = nil
+        case "host-detail":
+            selectedHostID = workstation.id
+        case "add-host":
+            selectedHostID = nil
+            isShowingAddHost = true
+        case "settings":
+            selectedHostID = nil
+            isShowingSettings = true
+        case "pairing-pin":
+            selectedHostID = nil
+            pairingTargetHost = livingRoom
+        default:
+            break
+        }
+    }
+    #endif
+}
+
+private extension Host {
+    mutating func apply(serverInfo: ServerInfo) {
+        self.name = serverInfo.hostname
+        self.appVersion = serverInfo.appVersion
+        self.gfeVersion = serverInfo.gfeVersion
+        self.uniqueId = serverInfo.uniqueId
+        if let mac = serverInfo.macAddress, !mac.isEmpty {
+            self.macAddress = mac
+        }
+        self.httpsPort = serverInfo.httpsPort
+        self.currentGameId = serverInfo.currentGameId
+        self.serverCodecModeSupport = serverInfo.serverCodecModeSupport
+        self.isPaired = serverInfo.pairStatus || self.isPaired
+        self.state = .online
+    }
+}
+
+private enum BoxArtDiskCache {
+    private static var cacheDirectory: URL? {
+        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?
+            .appendingPathComponent("BoxArt", isDirectory: true)
+    }
+
+    static func load(key: String) -> UIImage? {
+        guard let url = cacheDirectory?.appendingPathComponent("\(key).img"),
+              let data = try? Data(contentsOf: url) else {
+            return nil
+        }
+        return UIImage(data: data)
+    }
+
+    static func save(data: Data, key: String) {
+        guard let dir = cacheDirectory else { return }
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let url = dir.appendingPathComponent("\(key).img")
+        try? data.write(to: url, options: .atomic)
+    }
+}
