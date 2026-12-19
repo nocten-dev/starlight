@@ -8,6 +8,7 @@ struct PairingSheet: View {
     @State private var pin: String = PairingCrypto.generatePIN()
     @State private var phase: PairingPhase = .waitingForHost
     @State private var pairingTask: Task<Void, Never>?
+    @State private var hasStartedInitialAttempt = false
     @State private var successFeedbackTrigger = 0
     @State private var errorFeedbackTrigger = 0
 
@@ -77,12 +78,15 @@ struct PairingSheet: View {
             .sensoryFeedback(.success, trigger: successFeedbackTrigger)
             .sensoryFeedback(.error, trigger: errorFeedbackTrigger)
             .onAppear {
+                guard !hasStartedInitialAttempt else { return }
+                hasStartedInitialAttempt = true
                 if !ProcessInfo.processInfo.arguments.contains("-ui-screenshot") {
                     startPairing()
                 }
             }
             .onDisappear {
                 pairingTask?.cancel()
+                pairingTask = nil
             }
         }
     }
@@ -147,12 +151,13 @@ struct PairingSheet: View {
     }
 
     private func startPairing() {
-        pairingTask?.cancel()
+        guard pairingTask == nil else { return }
         phase = .waitingForHost
         let currentPin = pin
         let currentHost = host
 
         pairingTask = Task {
+            defer { pairingTask = nil }
             do {
                 let outcome = try await model.pairingService.pair(host: currentHost, pin: currentPin)
                 guard !Task.isCancelled else { return }
@@ -177,6 +182,7 @@ struct PairingSheet: View {
     }
 
     private func restartPairing() {
+        guard pairingTask == nil else { return }
         pin = PairingCrypto.generatePIN()
         startPairing()
     }

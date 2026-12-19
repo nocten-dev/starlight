@@ -24,6 +24,7 @@ final class URLSessionHostTransport: HostTransport, @unchecked Sendable {
         config.timeoutIntervalForRequest = request.timeout
         config.timeoutIntervalForResource = max(request.timeout, 15)
         config.waitsForConnectivity = false
+        config.httpMaximumConnectionsPerHost = 1
         let session = URLSession(configuration: config, delegate: delegate, delegateQueue: nil)
         defer { session.finishTasksAndInvalidate() }
 
@@ -31,6 +32,7 @@ final class URLSessionHostTransport: HostTransport, @unchecked Sendable {
         urlRequest.httpMethod = "GET"
         urlRequest.cachePolicy = .reloadIgnoringLocalCacheData
         urlRequest.timeoutInterval = request.timeout
+        urlRequest.setValue("close", forHTTPHeaderField: "Connection")
 
         let (data, response) = try await session.data(for: urlRequest)
         if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {

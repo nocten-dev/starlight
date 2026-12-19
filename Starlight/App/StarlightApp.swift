@@ -46,8 +46,12 @@ private struct RootContentView: View {
         }
         .background(
             DisplayCapabilitiesObserver { maxFPS, supportsHDR in
-                model.maxDisplayFPS = maxFPS
-                model.displaySupportsHDR = supportsHDR
+                if model.maxDisplayFPS != maxFPS {
+                    model.maxDisplayFPS = maxFPS
+                }
+                if model.displaySupportsHDR != supportsHDR {
+                    model.displaySupportsHDR = supportsHDR
+                }
             }
             .frame(width: 0, height: 0)
             .allowsHitTesting(false)
@@ -58,7 +62,7 @@ private struct RootContentView: View {
                 height: proxy.size.height * scale
             )
         } action: { newPixelSize in
-            if newPixelSize.width > 0 && newPixelSize.height > 0 {
+            if newPixelSize.width > 0 && newPixelSize.height > 0 && model.scenePixelSize != newPixelSize {
                 model.scenePixelSize = newPixelSize
             }
         }
@@ -69,7 +73,7 @@ private struct RootContentView: View {
                 height: max(0, proxy.size.height - insets.top - insets.bottom) * scale
             )
         } action: { newSafePixels in
-            if newSafePixels.width > 0 && newSafePixels.height > 0 {
+            if newSafePixels.width > 0 && newSafePixels.height > 0 && model.sceneSafeAreaPixelSize != newSafePixels {
                 model.sceneSafeAreaPixelSize = newSafePixels
             }
         }

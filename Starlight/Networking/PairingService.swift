@@ -5,12 +5,14 @@ struct PairingOutcome: Equatable, Sendable {
     let serverCertPEM: String
 }
 
-final class PairingService: Sendable {
+final class PairingService: @unchecked Sendable {
     private static let defaultDeviceName = "roth"
     private static let placeholderUniqueId = "0123456789ABCDEF"
 
     private let client: HostHTTPClient
     private let identityStore: ClientIdentityStore
+    private let flightLock = NSLock()
+    private var activeHostKeys: Set<String> = []
 
     init(
         client: HostHTTPClient = HostHTTPClient(),
@@ -21,6 +23,19 @@ final class PairingService: Sendable {
     }
 
     func pair(host: Host, pin: String) async throws -> PairingOutcome {
+        let hostKey = "\(host.address.lowercased()):\(host.httpPort)"
+        let acquired = flightLock.withLock { () -> Bool in
+            activeHostKeys.insert(hostKey).inserted
+        }
+        guard acquired else {
+            throw StreamError.pairingAlreadyInProgress
+        }
+        defer {
+            flightLock.withLock {
+                _ = activeHostKeys.remove(hostKey)
+            }
+        }
+
         let identity = try identityStore.loadOrCreate()
         let serverInfo = try await client.fetchServerInfo(host: host, useHTTPS: false)
 
@@ -47,22 +62,23 @@ final class PairingService: Sendable {
         let saltHex = PairingCrypto.hexEncode(salt)
         let clientCertHex = PairingCrypto.hexEncode(Data(identity.certificatePEM.utf8))
 
-        let stage1Data = try await client.sendRaw(
-            host: workingHost,
-            useHTTPS: false,
-            path: "/pair",
-            queryItems: basePairQuery(uniqueId: uniqueId) + [
-                URLQueryItem(name: "phrase", value: "getservercert"),
-                URLQueryItem(name: "salt", value: saltHex),
-                URLQueryItem(name: "clientcert", value: clientCertHex)
-            ],
-            timeout: 120,
-            pinnedCertDER: nil,
-            clientIdentity: nil
-        )
-
-        var unpairNeeded = true
+        var unpairNeeded = false
         do {
+            unpairNeeded = true
+            let stage1Data = try await client.sendRaw(
+                host: workingHost,
+                useHTTPS: false,
+                path: "/pair",
+                queryItems: basePairQuery(uniqueId: uniqueId) + [
+                    URLQueryItem(name: "phrase", value: "getservercert"),
+                    URLQueryItem(name: "salt", value: saltHex),
+                    URLQueryItem(name: "clientcert", value: clientCertHex)
+                ],
+                timeout: 120,
+                pinnedCertDER: nil,
+                clientIdentity: nil
+            )
+
             let stage1 = try HostXMLParser.parsePairingResponse(stage1Data)
             guard stage1.paired == 1 else {
                 unpairNeeded = false
@@ -203,7 +219,15 @@ final class PairingService: Sendable {
             return PairingOutcome(serverInfo: serverInfo, serverCertPEM: serverCertPEM)
         } catch {
             if unpairNeeded {
-                await client.unpair(host: workingHost)
+                if Task.isCancelled || error is CancellationError {
+                    let hostToUnpair = workingHost
+                    let clientRef = client
+                    Task.detached {
+                        await clientRef.unpair(host: hostToUnpair)
+                    }
+                } else {
+                    await client.unpair(host: workingHost)
+                }
             }
             if error is CancellationError {
                 throw StreamError.cancelled

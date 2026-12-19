@@ -360,6 +360,71 @@ final class LocalMockHostTests: XCTestCase {
         settings.multiController = false
         XCTAssertEqual(HostHTTPClient.controllerMask(connectedPhysicalCount: 3, settings: settings), 0b1)
     }
+
+    func testConcurrentPairAttemptsSendOnlyOneGetServerCertRequest() async throws {
+        final class SlowStage1Transport: HostTransport, @unchecked Sendable {
+            private let lock = NSLock()
+            private var _getServerCertCount = 0
+            private let gate = DispatchSemaphore(value: 0)
+            private let stage1Entered = DispatchSemaphore(value: 0)
+
+            var getServerCertCount: Int { lock.withLock { _getServerCertCount } }
+
+            func releaseStage1() { gate.signal() }
+            func waitForStage1Entry() { _ = stage1Entered.wait(timeout: .now() + 2) }
+
+            func send(_ request: HostHTTPRequest) async throws -> Data {
+                let comps = URLComponents(url: request.url, resolvingAgainstBaseURL: false)
+                let query = Dictionary(uniqueKeysWithValues: (comps?.queryItems ?? []).map { ($0.name, $0.value ?? "") })
+                if request.url.path == "/serverinfo" {
+                    return Data("""
+                    <root status_code="200">
+                      <hostname>SlowHost</hostname>
+                      <appversion>7.1.431.-1</appversion>
+                      <uniqueid>SLOWHOST00000001</uniqueid>
+                      <HttpsPort>47984</HttpsPort>
+                      <PairStatus>0</PairStatus>
+                    </root>
+                    """.utf8)
+                }
+                if request.url.path == "/pair", query["phrase"] == "getservercert" {
+                    lock.withLock { _getServerCertCount += 1 }
+                    stage1Entered.signal()
+                    await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+                        DispatchQueue.global().async {
+                            _ = self.gate.wait(timeout: .now() + 2)
+                            cont.resume()
+                        }
+                    }
+                    return Data("<root status_code=\"200\"><paired>0</paired></root>".utf8)
+                }
+                return Data("<root status_code=\"200\"></root>".utf8)
+            }
+        }
+
+        let transport = SlowStage1Transport()
+        let identityStore = ClientIdentityStore(service: "com.patrickhere.starlight.singlepair.\(UUID().uuidString)")
+        defer { identityStore.deleteAll() }
+        let client = HostHTTPClient(transport: transport, identityStore: identityStore)
+        let pairing = PairingService(client: client, identityStore: identityStore)
+        let host = Host(name: "SlowHost", address: "127.0.0.1")
+
+        let first = Task {
+            try? await pairing.pair(host: host, pin: "4242")
+        }
+        transport.waitForStage1Entry()
+
+        do {
+            _ = try await pairing.pair(host: host, pin: "9999")
+            XCTFail("Expected concurrent pair attempt to fail with pairingAlreadyInProgress")
+        } catch let error as StreamError {
+            XCTAssertEqual(error, .pairingAlreadyInProgress)
+        }
+
+        transport.releaseStage1()
+        _ = await first.value
+        XCTAssertEqual(transport.getServerCertCount, 1)
+    }
 }
 
 private final class LocalLoopbackHTTPServer: @unchecked Sendable {
