@@ -8,7 +8,7 @@ struct StreamView: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.displayScale) private var displayScale
 
-    @State private var session: MoonlightSession
+    @State private var session: MoonlightSession?
     @State private var showStatsOverlay: Bool
     @State private var scalingMode: VideoScalingMode
     @State private var touchMode: TouchInputMode
@@ -19,7 +19,6 @@ struct StreamView: View {
         self.context = context
         self.model = model
         self.onClose = onClose
-        self._session = State(initialValue: MoonlightSession(httpClient: model.httpClient))
         self._showStatsOverlay = State(initialValue: model.settings.showStatsOverlay)
         self._scalingMode = State(initialValue: model.settings.videoScaling)
         self._touchMode = State(initialValue: model.settings.touchMode)
@@ -30,7 +29,7 @@ struct StreamView: View {
         dismiss()
     }
 
-    private var shouldShowOnScreenControls: Bool {
+    private func shouldShowOnScreenControls(for session: MoonlightSession) -> Bool {
         guard session.state == .streaming else { return false }
         switch model.settings.onScreenControls {
         case .off: return false
@@ -45,67 +44,77 @@ struct StreamView: View {
                 Color.black
                     .ignoresSafeArea()
 
-                VideoDisplayView(scalingMode: scalingMode) { layer in
-                    session.attach(displayLayer: layer)
-                }
-                .ignoresSafeArea()
-
-                TouchMouseInputView(
-                    isEnabled: session.state == .streaming,
-                    touchMode: touchMode,
-                    scalingMode: scalingMode,
-                    videoSize: CGSize(
-                        width: max(session.stats.width, 0),
-                        height: max(session.stats.height, 0)
-                    ),
-                    onEdgeSwipeDisconnect: {
-                        session.disconnect()
-                        closeStream()
+                if let session {
+                    VideoDisplayView(scalingMode: scalingMode) { layer in
+                        session.attach(displayLayer: layer)
                     }
-                )
-                .ignoresSafeArea()
+                    .ignoresSafeArea()
 
-                if shouldShowOnScreenControls {
-                    OnScreenControlsView(
-                        level: model.settings.onScreenControls,
-                        swapABXY: model.settings.swapABXYButtons,
-                        physicalGamepadMask: session.activePhysicalGamepadMask,
-                        multiController: model.settings.multiController
-                    )
-                }
-
-                SoftwareKeyboardBridge(isPresented: $showSoftwareKeyboard)
-                    .frame(width: 0, height: 0)
-                    .allowsHitTesting(false)
-
-                StreamOverlayView(
-                    session: session,
-                    showStatsOverlay: $showStatsOverlay,
-                    scalingMode: $scalingMode,
-                    touchMode: $touchMode,
-                    showSoftwareKeyboard: $showSoftwareKeyboard,
-                    onResumeAfterBackground: {
-                        session.resumeAfterBackground()
-                    },
-                    onDisconnect: {
-                        session.disconnect()
-                        closeStream()
-                    },
-                    onQuitAndDisconnect: {
-                        Task {
-                            let err = await session.quitAppAndDisconnect()
-                            if let err {
-                                model.bannerError = err
-                            }
-                            await model.refreshHost(context.host.id)
+                    TouchMouseInputView(
+                        isEnabled: session.state == .streaming,
+                        touchMode: touchMode,
+                        scalingMode: scalingMode,
+                        videoSize: CGSize(
+                            width: max(session.stats.width, 0),
+                            height: max(session.stats.height, 0)
+                        ),
+                        onEdgeSwipeDisconnect: {
+                            session.disconnect()
                             closeStream()
                         }
+                    )
+                    .ignoresSafeArea()
+
+                    if shouldShowOnScreenControls(for: session) {
+                        OnScreenControlsView(
+                            level: model.settings.onScreenControls,
+                            swapABXY: model.settings.swapABXYButtons,
+                            physicalGamepadMask: session.activePhysicalGamepadMask,
+                            multiController: model.settings.multiController
+                        )
                     }
-                )
+
+                    SoftwareKeyboardBridge(isPresented: $showSoftwareKeyboard)
+                        .frame(width: 0, height: 0)
+                        .allowsHitTesting(false)
+
+                    StreamOverlayView(
+                        session: session,
+                        showStatsOverlay: $showStatsOverlay,
+                        scalingMode: $scalingMode,
+                        touchMode: $touchMode,
+                        showSoftwareKeyboard: $showSoftwareKeyboard,
+                        onResumeAfterBackground: {
+                            session.resumeAfterBackground()
+                        },
+                        onDisconnect: {
+                            session.disconnect()
+                            closeStream()
+                        },
+                        onQuitAndDisconnect: {
+                            Task {
+                                let err = await session.quitAppAndDisconnect()
+                                if let err {
+                                    model.bannerError = err
+                                }
+                                await model.refreshHost(context.host.id)
+                                closeStream()
+                            }
+                        }
+                    )
+                }
             }
             .onAppear {
                 StarlightAppDelegate.lockLandscape(true)
                 UIApplication.shared.isIdleTimerDisabled = true
+                let activeSession: MoonlightSession
+                if let existing = session {
+                    activeSession = existing
+                } else {
+                    let created = MoonlightSession(httpClient: model.httpClient)
+                    session = created
+                    activeSession = created
+                }
                 if !hasStarted {
                     hasStarted = true
                     let pixelSize = CGSize(
@@ -117,7 +126,7 @@ struct StreamView: View {
                         width: max(320, proxy.size.width - safeInsets.leading - safeInsets.trailing) * displayScale,
                         height: max(240, proxy.size.height - safeInsets.top - safeInsets.bottom) * displayScale
                     )
-                    session.start(
+                    activeSession.start(
                         host: context.host,
                         app: context.app,
                         settings: model.settings,
@@ -131,16 +140,16 @@ struct StreamView: View {
             .onDisappear {
                 UIApplication.shared.isIdleTimerDisabled = false
                 StarlightAppDelegate.lockLandscape(false)
-                if session.state != .idle {
+                if let session, session.state != .idle {
                     session.disconnect()
                 }
             }
             .onChange(of: scenePhase) { _, newPhase in
                 if newPhase == .background {
-                    session.handleDidEnterBackground()
+                    session?.handleDidEnterBackground()
                 }
             }
-            .onChange(of: session.state) { _, newState in
+            .onChange(of: session?.state) { _, newState in
                 if case .ended(nil) = newState {
                     closeStream()
                 }
