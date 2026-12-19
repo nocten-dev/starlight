@@ -458,7 +458,8 @@ final class AVAudioEngineOpusBackend: AudioOutputBackend, @unchecked Sendable {
         case 6:
             layoutTag = kAudioChannelLayoutTag_MPEG_5_1_A
         case 8:
-            layoutTag = kAudioChannelLayoutTag_MPEG_7_1_A
+            // Moonlight's 7.1 mapping uses FL, FR, C, LFE, RL, RR, SL, SR (WAVE 7.1).
+            layoutTag = kAudioChannelLayoutTag_WAVE_7_1
         default:
             layoutTag = kAudioChannelLayoutTag_DiscreteInOrder | UInt32(channels)
         }
