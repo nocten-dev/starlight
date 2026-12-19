@@ -2,6 +2,7 @@ import SwiftUI
 
 struct HostListView: View {
     @Bindable var model: AppModel
+    var isSplitSidebar: Bool = false
     @State private var hostPendingRemoval: Host?
 
     var body: some View {
@@ -152,7 +153,7 @@ struct HostListView: View {
                 }
             }
         }
-        .navigationTitle("Starlight")
+        .navigationTitle(isSplitSidebar ? "" : "Starlight")
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {
                 Button {

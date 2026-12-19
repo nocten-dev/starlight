@@ -18,12 +18,13 @@ private struct RootContentView: View {
     @Bindable var model: AppModel
     @Binding var columnVisibility: NavigationSplitViewVisibility
     @Environment(\.displayScale) private var displayScale
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.openURL) private var openURL
 
     var body: some View {
         let scale = displayScale
         return NavigationSplitView(columnVisibility: $columnVisibility) {
-            HostListView(model: model)
+            HostListView(model: model, isSplitSidebar: horizontalSizeClass == .regular)
         } detail: {
             if let host = model.selectedHost {
                 HostDetailView(host: host, model: model)
