@@ -22,6 +22,7 @@ final class StarlightAppDelegate: NSObject, UIApplicationDelegate {
             guard let windowScene = scene as? UIWindowScene else { continue }
             for window in windowScene.windows {
                 window.rootViewController?.setNeedsUpdateOfSupportedInterfaceOrientations()
+                window.rootViewController?.presentedViewController?.setNeedsUpdateOfSupportedInterfaceOrientations()
             }
             let preferences = UIWindowScene.GeometryPreferences.iOS(interfaceOrientations: target)
             windowScene.requestGeometryUpdate(preferences) { _ in }
@@ -29,33 +30,76 @@ final class StarlightAppDelegate: NSObject, UIApplicationDelegate {
     }
 }
 
-/// Applies full-screen game presentation traits (hidden status bar, auto-hidden home indicator,
-/// deferred screen-edge system gestures) to the hosting window's view controller hierarchy.
-struct StreamSystemChromeModifier: UIViewControllerRepresentable {
-    func makeUIViewController(context: Context) -> StreamChromeViewController {
-        StreamChromeViewController()
-    }
-
-    func updateUIViewController(_ uiViewController: StreamChromeViewController, context: Context) {
-        uiViewController.refreshSystemChrome()
-    }
-}
-
-final class StreamChromeViewController: UIViewController {
+/// Top-level presented hosting controller for full-screen game streaming so UIKit
+/// directly queries status bar, home indicator, screen-edge deferral, and pointer lock.
+final class StreamHostingController<Content: View>: UIHostingController<Content> {
     override var prefersStatusBarHidden: Bool { true }
     override var prefersHomeIndicatorAutoHidden: Bool { true }
     override var preferredScreenEdgesDeferringSystemGestures: UIRectEdge { .all }
     override var prefersPointerLocked: Bool { true }
+    override var supportedInterfaceOrientations: UIInterfaceOrientationMask { [.landscapeLeft, .landscapeRight] }
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
-        refreshSystemChrome()
-    }
-
-    func refreshSystemChrome() {
         setNeedsStatusBarAppearanceUpdate()
         setNeedsUpdateOfHomeIndicatorAutoHidden()
         setNeedsUpdateOfScreenEdgesDeferringSystemGestures()
         setNeedsUpdateOfPrefersPointerLocked()
+    }
+}
+
+struct StreamFullScreenPresenter<Item: Identifiable & Equatable, Content: View>: UIViewControllerRepresentable {
+    @Binding var item: Item?
+    let content: (Item, @escaping () -> Void) -> Content
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator()
+    }
+
+    func makeUIViewController(context: Context) -> UIViewController {
+        let vc = UIViewController()
+        vc.view.backgroundColor = .clear
+        vc.view.isUserInteractionEnabled = false
+        return vc
+    }
+
+    func updateUIViewController(_ uiViewController: UIViewController, context: Context) {
+        let coordinator = context.coordinator
+        if let active = item {
+            if coordinator.presentedID == active.id {
+                return
+            }
+            if let existing = coordinator.presentedController {
+                existing.dismiss(animated: false)
+                coordinator.presentedController = nil
+                coordinator.presentedID = nil
+            }
+            let onClose: () -> Void = {
+                item = nil
+            }
+            let hosting = StreamHostingController(rootView: content(active, onClose))
+            hosting.modalPresentationStyle = .fullScreen
+            hosting.modalTransitionStyle = .crossDissolve
+            hosting.view.backgroundColor = .black
+            coordinator.presentedID = active.id
+            coordinator.presentedController = hosting
+
+            DispatchQueue.main.async {
+                guard uiViewController.presentedViewController == nil else { return }
+                uiViewController.present(hosting, animated: true)
+            }
+        } else if let existing = coordinator.presentedController {
+            coordinator.presentedController = nil
+            coordinator.presentedID = nil
+            DispatchQueue.main.async {
+                existing.dismiss(animated: true)
+            }
+        }
+    }
+
+    @MainActor
+    final class Coordinator {
+        var presentedID: Item.ID?
+        weak var presentedController: UIViewController?
     }
 }

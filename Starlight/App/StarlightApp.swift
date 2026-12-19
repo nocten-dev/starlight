@@ -82,9 +82,13 @@ private struct RootContentView: View {
         .sheet(item: $model.pairingTargetHost) { host in
             PairingSheet(host: host, model: model)
         }
-        .fullScreenCover(item: $model.activeStream) { streamContext in
-            StreamView(context: streamContext, model: model)
-        }
+        .background(
+            StreamFullScreenPresenter(item: $model.activeStream) { streamContext, onClose in
+                StreamView(context: streamContext, model: model, onClose: onClose)
+            }
+            .frame(width: 0, height: 0)
+            .allowsHitTesting(false)
+        )
         .alert(
             model.bannerError?.title ?? "Error",
             isPresented: Binding(

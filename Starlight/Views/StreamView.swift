@@ -3,6 +3,7 @@ import SwiftUI
 struct StreamView: View {
     let context: ActiveStreamContext
     @Bindable var model: AppModel
+    var onClose: () -> Void = {}
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.displayScale) private var displayScale
@@ -14,13 +15,19 @@ struct StreamView: View {
     @State private var showSoftwareKeyboard = false
     @State private var hasStarted = false
 
-    init(context: ActiveStreamContext, model: AppModel) {
+    init(context: ActiveStreamContext, model: AppModel, onClose: @escaping () -> Void = {}) {
         self.context = context
         self.model = model
+        self.onClose = onClose
         self._session = State(initialValue: MoonlightSession(httpClient: model.httpClient))
         self._showStatsOverlay = State(initialValue: model.settings.showStatsOverlay)
         self._scalingMode = State(initialValue: model.settings.videoScaling)
         self._touchMode = State(initialValue: model.settings.touchMode)
+    }
+
+    private func closeStream() {
+        onClose()
+        dismiss()
     }
 
     private var shouldShowOnScreenControls: Bool {
@@ -48,7 +55,7 @@ struct StreamView: View {
                     touchMode: touchMode,
                     onEdgeSwipeDisconnect: {
                         session.disconnect()
-                        dismiss()
+                        closeStream()
                     }
                 )
                 .ignoresSafeArea()
@@ -64,10 +71,6 @@ struct StreamView: View {
                     .frame(width: 0, height: 0)
                     .allowsHitTesting(false)
 
-                StreamSystemChromeModifier()
-                    .frame(width: 0, height: 0)
-                    .allowsHitTesting(false)
-
                 StreamOverlayView(
                     session: session,
                     showStatsOverlay: $showStatsOverlay,
@@ -79,7 +82,7 @@ struct StreamView: View {
                     },
                     onDisconnect: {
                         session.disconnect()
-                        dismiss()
+                        closeStream()
                     },
                     onQuitAndDisconnect: {
                         Task {
@@ -88,7 +91,7 @@ struct StreamView: View {
                                 model.bannerError = err
                             }
                             await model.refreshHost(context.host.id)
-                            dismiss()
+                            closeStream()
                         }
                     }
                 )
@@ -132,7 +135,7 @@ struct StreamView: View {
             }
             .onChange(of: session.state) { _, newState in
                 if case .ended(nil) = newState {
-                    dismiss()
+                    closeStream()
                 }
             }
         }
