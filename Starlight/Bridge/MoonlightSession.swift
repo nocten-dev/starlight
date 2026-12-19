@@ -30,6 +30,7 @@ struct NativeStartParameters: Sendable {
     let encryptionFlags: Int32
     let riKey: Data
     let riKeyId: UInt32
+    var network: StreamNetworkProfile = .lan
 }
 
 protocol NativeConnectionDriver: Sendable {
@@ -49,8 +50,8 @@ struct LimelightConnectionDriver: NativeConnectionDriver {
         streamConfig.height = params.height
         streamConfig.fps = params.fps
         streamConfig.bitrate = params.bitrateKbps
-        streamConfig.packetSize = 1392
-        streamConfig.streamingRemotely = Int32(STREAM_CFG_AUTO)
+        streamConfig.packetSize = params.network.packetSize
+        streamConfig.streamingRemotely = params.network.streamingRemotely
         streamConfig.audioConfiguration = params.audioConfiguration
         streamConfig.supportedVideoFormats = params.supportedVideoFormats
         streamConfig.clientRefreshRateX100 = params.fps * 100
@@ -589,7 +590,8 @@ final class MoonlightSession {
                 colorRange: negotiated.colorRange,
                 encryptionFlags: Int32(ENCFLG_AUDIO),
                 riKey: riKey,
-                riKeyId: riKeyId
+                riKeyId: riKeyId,
+                network: StreamNetworkPolicy.profile(onVPN: await StreamPathProbe.isVPNActive())
             )
 
             let startStatus = await coordinator.start(
