@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <linearGradient id="starGrad" x1="25%" y1="15%" x2="75%" y2="85%">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="55%" stop-color="#DDE9FF"/>
+      <stop offset="100%" stop-color="#9BB8FF"/>
+    </linearGradient>
+  </defs>
+  <path d="M512 168 C536 392, 632 488, 856 512 C632 536, 536 632, 512 856 C488 632, 392 536, 168 512 C392 488, 488 392, 512 168 Z" fill="url(#starGrad)"/>
+</svg>
