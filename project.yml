@@ -1,0 +1,154 @@
+name: Starlight
+options:
+  bundleIdPrefix: com.patrickhere
+  deploymentTarget:
+    iOS: "26.0"
+  xcodeVersion: "27.0"
+  createIntermediateGroups: true
+  generateEmptyDirectories: true
+
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    IPHONEOS_DEPLOYMENT_TARGET: "26.0"
+    TARGETED_DEVICE_FAMILY: "1,2"
+    CODE_SIGN_STYLE: Manual
+    CODE_SIGNING_REQUIRED: NO
+    CODE_SIGNING_ALLOWED: NO
+    DEVELOPMENT_TEAM: ""
+    ENABLE_USER_SCRIPT_SANDBOXING: YES
+
+targets:
+  MoonlightCommonC:
+    type: library.static
+    platform: iOS
+    sources:
+      - path: ThirdParty/moonlight-common-c/src
+        excludes:
+          - PlatformCrypto.c
+          - Pairing.c
+      - path: ThirdParty/moonlight-common-c/enet
+        includes:
+          - callbacks.c
+          - compress.c
+          - host.c
+          - list.c
+          - packet.c
+          - peer.c
+          - protocol.c
+          - unix.c
+      - path: ThirdParty/moonlight-common-c/nanors
+        includes:
+          - rs.c
+          - deps/obl/oblas_common.c
+          - deps/obl/oblas_lite.c
+    settings:
+      base:
+        CLANG_ENABLE_MODULES: NO
+        GCC_C_LANGUAGE_STANDARD: gnu11
+        HEADER_SEARCH_PATHS:
+          - "$(SRCROOT)/ThirdParty/moonlight-common-c/src"
+          - "$(SRCROOT)/ThirdParty/moonlight-common-c/enet/include"
+          - "$(SRCROOT)/ThirdParty/moonlight-common-c/nanors"
+          - "$(SRCROOT)/ThirdParty/moonlight-common-c/nanors/deps"
+          - "$(SRCROOT)/ThirdParty/moonlight-common-c/nanors/deps/obl"
+        GCC_PREPROCESSOR_DEFINITIONS:
+          - "$(inherited)"
+          - HAS_FCNTL=1
+          - HAS_IOCTL=1
+          - HAS_POLL=1
+          - HAS_GETADDRINFO=1
+          - HAS_GETNAMEINFO=1
+          - HAS_INET_PTON=1
+          - HAS_INET_NTOP=1
+          - HAS_MSGHDR_FLAGS=1
+          - HAS_SOCKLEN_T=1
+          - NDEBUG=1
+        OTHER_CFLAGS:
+          - "$(inherited)"
+          - -w
+
+  Starlight:
+    type: application
+    platform: iOS
+    sources:
+      - path: Starlight
+    dependencies:
+      - target: MoonlightCommonC
+      - sdk: AVFoundation.framework
+      - sdk: AudioToolbox.framework
+      - sdk: CoreMedia.framework
+      - sdk: GameController.framework
+      - sdk: Network.framework
+      - sdk: Security.framework
+      - sdk: VideoToolbox.framework
+    info:
+      path: Starlight/Info.plist
+      properties:
+        CFBundleDisplayName: Starlight
+        CFBundleShortVersionString: "0.1.0"
+        CFBundleVersion: "1"
+        UILaunchScreen: {}
+        UIViewControllerBasedStatusBarAppearance: true
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        NSLocalNetworkUsageDescription: "Starlight discovers and streams games from computers on your local network."
+        NSBonjourServices:
+          - _nvstream._tcp
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+          NSAllowsArbitraryLoads: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.patrickhere.starlight
+        PRODUCT_NAME: Starlight
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        SWIFT_OBJC_BRIDGING_HEADER: Starlight/Bridge/Starlight-Bridging-Header.h
+        HEADER_SEARCH_PATHS:
+          - "$(SRCROOT)/ThirdParty/moonlight-common-c/src"
+          - "$(SRCROOT)/Starlight/Bridge"
+        SWIFT_STRICT_CONCURRENCY: complete
+        CLANG_WARN_DOCUMENTATION_COMMENTS: NO
+        GCC_C_LANGUAGE_STANDARD: gnu11
+        CODE_SIGNING_ALLOWED: YES
+        CODE_SIGN_IDENTITY: "-"
+        DEVELOPMENT_TEAM: ""
+      configs:
+        Release:
+          CODE_SIGNING_ALLOWED: NO
+          CODE_SIGN_IDENTITY: ""
+
+  StarlightTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: StarlightTests
+    dependencies:
+      - target: Starlight
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.patrickhere.starlight.tests
+        GENERATE_INFOPLIST_FILE: YES
+        SWIFT_STRICT_CONCURRENCY: complete
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/Starlight.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/Starlight"
+        BUNDLE_LOADER: "$(TEST_HOST)"
+        CODE_SIGNING_ALLOWED: YES
+        CODE_SIGN_IDENTITY: "-"
+        DEVELOPMENT_TEAM: ""
+
+schemes:
+  Starlight:
+    build:
+      targets:
+        Starlight: all
+        StarlightTests: [test]
+    run:
+      config: Debug
+    test:
+      config: Debug
+      targets:
+        - StarlightTests
+    archive:
+      config: Release
