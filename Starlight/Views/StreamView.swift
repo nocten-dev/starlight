@@ -64,6 +64,7 @@ struct StreamView: View {
 
     @ViewBuilder
     private func gamepadControls(_ session: MoonlightSession, pose: StreamPose) -> some View {
+        let style: OnScreenControlsStyle = pose == .upright || pose == .laptop ? .portraitDeck : .overlay
         if let level = StreamControlsPolicy.gamepadLevel(
             pose: pose,
             setting: model.settings.onScreenControls,
@@ -72,6 +73,7 @@ struct StreamView: View {
         ) {
             OnScreenControlsView(
                 level: level,
+                style: style,
                 swapABXY: model.settings.swapABXYButtons,
                 physicalGamepadMask: session.activePhysicalGamepadMask,
                 multiController: model.settings.multiController

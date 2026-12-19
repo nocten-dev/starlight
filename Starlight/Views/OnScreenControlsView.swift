@@ -10,8 +10,23 @@ enum OnScreenControlsSlotResolver {
     }
 }
 
+enum OnScreenControlsStyle: Equatable, Sendable {
+    case overlay
+    case portraitDeck
+}
+
+enum OnScreenControlsMetrics {
+    static let deckReferenceSize = CGSize(width: 320, height: 330)
+
+    static func deckScale(for size: CGSize) -> CGFloat {
+        let fit = min(size.width / deckReferenceSize.width, size.height / deckReferenceSize.height)
+        return min(max(fit, 0.75), 1.5)
+    }
+}
+
 struct OnScreenControlsView: View {
     let level: OnScreenControlsLevel
+    var style: OnScreenControlsStyle = .overlay
     let swapABXY: Bool
     var physicalGamepadMask: UInt16 = 0
     var multiController: Bool = true
@@ -29,74 +44,12 @@ struct OnScreenControlsView: View {
 
     var body: some View {
         GeometryReader { proxy in
-            let reserved = ReservedRegionInsets.compute(from: proxy)
-            let bottomPad = max(16, reserved.bottomExtra)
-            let leadingPad = max(16, reserved.leadingExtra)
-            let trailingPad = max(16, reserved.trailingExtra)
-            let stacksCenterCluster = proxy.size.width < Self.narrowWidth
-
-            VStack {
-                Spacer(minLength: 0)
-
-                if isFull {
-                    HStack {
-                        HStack(spacing: 10) {
-                            padButton("L2", triggerSide: .left)
-                            padButton("L1", flag: Int32(LB_FLAG))
-                        }
-                        Spacer(minLength: 24)
-                        HStack(spacing: 10) {
-                            padButton("R1", flag: Int32(RB_FLAG))
-                            padButton("R2", triggerSide: .right)
-                        }
-                    }
-                    .padding(.bottom, 8)
-                }
-
-                if stacksCenterCluster {
-                    centerCluster
-                        .padding(.bottom, 12)
-                }
-
-                HStack(alignment: .bottom) {
-                    VStack(alignment: .leading, spacing: 12) {
-                        dpadCluster
-                        if isFull {
-                            HStack(spacing: 12) {
-                                VirtualThumbstick(value: $leftStick, reduceTransparency: reduceTransparency) {
-                                    sendControllerState()
-                                }
-                                padButton("L3", flag: Int32(LS_CLK_FLAG))
-                            }
-                        }
-                    }
-
-                    Spacer(minLength: 16)
-
-                    if !stacksCenterCluster {
-                        centerCluster
-                            .padding(.bottom, 6)
-
-                        Spacer(minLength: 16)
-                    }
-
-                    VStack(alignment: .trailing, spacing: 12) {
-                        faceButtonsCluster
-                        if isFull {
-                            HStack(spacing: 12) {
-                                padButton("R3", flag: Int32(RS_CLK_FLAG))
-                                VirtualThumbstick(value: $rightStick, reduceTransparency: reduceTransparency) {
-                                    sendControllerState()
-                                }
-                            }
-                        }
-                    }
-                }
+            switch style {
+            case .overlay:
+                overlayBody(proxy)
+            case .portraitDeck:
+                portraitDeckBody(proxy.size)
             }
-            .padding(.leading, leadingPad)
-            .padding(.trailing, trailingPad)
-            .padding(.bottom, bottomPad)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .onDisappear {
             pressedFlags = 0
@@ -112,10 +65,124 @@ struct OnScreenControlsView: View {
         }
     }
 
+
+    private func overlayBody(_ proxy: GeometryProxy) -> some View {
+        let reserved = ReservedRegionInsets.compute(from: proxy)
+        let bottomPad = max(16, reserved.bottomExtra)
+        let leadingPad = max(16, reserved.leadingExtra)
+        let trailingPad = max(16, reserved.trailingExtra)
+        let stacksCenterCluster = proxy.size.width < Self.narrowWidth
+
+        return VStack {
+            Spacer(minLength: 0)
+
+            if isFull {
+                shouldersRow
+                    .padding(.bottom, 8)
+            }
+
+            if stacksCenterCluster {
+                centerCluster(vertical: false)
+                    .padding(.bottom, 12)
+            }
+
+            HStack(alignment: .bottom) {
+                VStack(alignment: .leading, spacing: 12) {
+                    dpadCluster
+                    if isFull {
+                        leftStickRow
+                    }
+                }
+
+                Spacer(minLength: 16)
+
+                if !stacksCenterCluster {
+                    centerCluster(vertical: false)
+                        .padding(.bottom, 6)
+
+                    Spacer(minLength: 16)
+                }
+
+                VStack(alignment: .trailing, spacing: 12) {
+                    faceButtonsCluster
+                    if isFull {
+                        rightStickRow
+                    }
+                }
+            }
+        }
+        .padding(.leading, leadingPad)
+        .padding(.trailing, trailingPad)
+        .padding(.bottom, bottomPad)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func portraitDeckBody(_ size: CGSize) -> some View {
+        let scale = OnScreenControlsMetrics.deckScale(for: size)
+        return VStack(spacing: 0) {
+            if isFull {
+                shouldersRow
+            }
+            Spacer(minLength: 8)
+            HStack(alignment: .center, spacing: 0) {
+                dpadCluster
+                Spacer(minLength: 8)
+                centerCluster(vertical: true)
+                Spacer(minLength: 8)
+                faceButtonsCluster
+            }
+            Spacer(minLength: 8)
+            if isFull {
+                HStack(alignment: .center) {
+                    leftStickRow
+                    Spacer(minLength: 8)
+                    rightStickRow
+                }
+            }
+        }
+        .padding(16)
+        .frame(width: size.width / scale, height: size.height / scale)
+        .scaleEffect(scale, anchor: .topLeading)
+        .frame(width: size.width, height: size.height, alignment: .topLeading)
+    }
+
+    private var shouldersRow: some View {
+        HStack {
+            HStack(spacing: 10) {
+                padButton("L2", triggerSide: .left)
+                padButton("L1", flag: Int32(LB_FLAG))
+            }
+            Spacer(minLength: 24)
+            HStack(spacing: 10) {
+                padButton("R1", flag: Int32(RB_FLAG))
+                padButton("R2", triggerSide: .right)
+            }
+        }
+    }
+
+    private var leftStickRow: some View {
+        HStack(spacing: 12) {
+            VirtualThumbstick(value: $leftStick, reduceTransparency: reduceTransparency) {
+                sendControllerState()
+            }
+            padButton("L3", flag: Int32(LS_CLK_FLAG))
+        }
+    }
+
+    private var rightStickRow: some View {
+        HStack(spacing: 12) {
+            padButton("R3", flag: Int32(RS_CLK_FLAG))
+            VirtualThumbstick(value: $rightStick, reduceTransparency: reduceTransparency) {
+                sendControllerState()
+            }
+        }
+    }
+
     private static let narrowWidth: CGFloat = 520
 
-    private var centerCluster: some View {
-        HStack(spacing: 12) {
+    private func centerCluster(vertical: Bool) -> some View {
+        let arrangement = vertical ? AnyLayout(VStackLayout(spacing: 10)) : AnyLayout(HStackLayout(spacing: 12))
+        return arrangement {
             padButton("Select", symbol: "rectangle.on.rectangle", flag: Int32(BACK_FLAG))
             if isFull {
                 padButton("Home", symbol: "house", flag: Int32(SPECIAL_FLAG))
