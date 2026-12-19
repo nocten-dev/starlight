@@ -33,7 +33,7 @@ struct Host: Identifiable, Codable, Hashable, Sendable {
         serverCertPEM: String? = nil,
         appVersion: String? = nil,
         gfeVersion: String? = nil,
-        serverCodecModeSupport: Int = 0,
+        serverCodecModeSupport: Int = Int(SCM_H264),
         isPaired: Bool = false,
         currentGameId: Int = 0,
         state: HostReachability = .unknown

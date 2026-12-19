@@ -51,6 +51,7 @@ final class HostXMLParserTests: XCTestCase {
         XCTAssertFalse(info.pairStatus)
         XCTAssertEqual(info.httpsPort, 47984)
         XCTAssertEqual(info.currentGameId, 0)
+        XCTAssertEqual(info.serverCodecModeSupport, Int(SCM_H264))
         XCTAssertNil(info.macAddress)
     }
 

@@ -25,7 +25,8 @@ enum HostXMLParser {
         let currentGameId = Int(doc.fields["currentgame"] ?? "") ?? 0
         let httpsPort = Int(doc.fields["HttpsPort"] ?? "") ?? 47984
         let externalPort = Int(doc.fields["ExternalPort"] ?? "")
-        let codecSupport = Int(doc.fields["ServerCodecModeSupport"] ?? "") ?? 0
+        let parsedCodecSupport = Int(doc.fields["ServerCodecModeSupport"] ?? "") ?? 0
+        let codecSupport = parsedCodecSupport > 0 ? parsedCodecSupport : Int(SCM_H264)
         let maxLumaHEVC = Int(doc.fields["MaxLumaPixelsHEVC"] ?? "") ?? 0
 
         return ServerInfo(

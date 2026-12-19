@@ -550,7 +550,7 @@ final class MoonlightSession {
                 appVersion: host.appVersion ?? "7.1.431.-1",
                 gfeVersion: host.gfeVersion,
                 rtspSessionURL: launchResult.sessionURL,
-                serverCodecModeSupport: Int32(host.serverCodecModeSupport),
+                serverCodecModeSupport: host.serverCodecModeSupport > 0 ? Int32(host.serverCodecModeSupport) : Int32(SCM_H264),
                 width: Int32(dims.width),
                 height: Int32(dims.height),
                 fps: Int32(settings.fps.rawValue),
