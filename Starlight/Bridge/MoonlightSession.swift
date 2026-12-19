@@ -557,7 +557,7 @@ final class MoonlightSession {
                 supportedVideoFormats: negotiated.supportedVideoFormats,
                 colorSpace: negotiated.colorSpace,
                 colorRange: negotiated.colorRange,
-                encryptionFlags: Int32(ENCFLG_ALL),
+                encryptionFlags: Int32(ENCFLG_AUDIO),
                 riKey: riKey,
                 riKeyId: riKeyId
             )
