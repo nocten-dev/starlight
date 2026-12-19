@@ -338,10 +338,6 @@ private struct AppTileView: View {
                         Text("Hidden")
                             .font(.caption)
                             .foregroundStyle(.secondary)
-                    } else if app.isHDRSupported {
-                        Text("HDR")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
                     }
                 }
             }
