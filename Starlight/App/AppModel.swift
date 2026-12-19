@@ -46,7 +46,7 @@ final class AppModel {
 
     private let settingsStore: SettingsStore
     private var inFlightBoxArtKeys: Set<String> = []
-    private var demoMode = false
+    private(set) var demoMode = false
     private(set) var demoStream = false
 
     init(
@@ -486,7 +486,13 @@ final class AppModel {
             StreamApp(id: 101, title: "Steam Big Picture", isHDRSupported: true),
             StreamApp(id: 102, title: "Desktop", isHDRSupported: true),
             StreamApp(id: 103, title: "Hades II", isHDRSupported: false),
-            StreamApp(id: 104, title: "Cyberpunk 2077", isHDRSupported: true)
+            StreamApp(id: 104, title: "Cyberpunk 2077", isHDRSupported: true),
+            StreamApp(id: 105, title: "Elden Ring", isHDRSupported: true),
+            StreamApp(id: 106, title: "Baldur's Gate 3", isHDRSupported: false),
+            StreamApp(id: 107, title: "Forza Horizon 5", isHDRSupported: true),
+            StreamApp(id: 108, title: "Hollow Knight", isHDRSupported: false),
+            StreamApp(id: 109, title: "Doom Eternal", isHDRSupported: true),
+            StreamApp(id: 110, title: "Disco Elysium", isHDRSupported: false)
         ]
 
         switch screen {

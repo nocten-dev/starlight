@@ -161,6 +161,13 @@ struct StreamView: View {
                 Color.black
                     .ignoresSafeArea()
 
+                #if DEBUG
+                if model.demoStream {
+                    DebugOrientationMarker()
+                        .zIndex(100)
+                }
+                #endif
+
                 if let session {
                     let railState = StreamRailPolicy.displayState(
                         streamState: session.state,

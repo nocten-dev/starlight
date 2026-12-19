@@ -1,6 +1,17 @@
 #if DEBUG
 import SwiftUI
 
+struct DebugOrientationMarker: View {
+    var body: some View {
+        Color(red: 1, green: 0, blue: 1)
+            .frame(width: 5, height: 5)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .ignoresSafeArea()
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+}
+
 struct StreamDemoVideoCard: View {
     var scalingMode: VideoScalingMode = .fit
 

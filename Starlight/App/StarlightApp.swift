@@ -23,18 +23,21 @@ private struct RootContentView: View {
 
     var body: some View {
         let scale = displayScale
-        return NavigationSplitView(columnVisibility: $columnVisibility) {
-            HostListView(model: model, isSplitSidebar: horizontalSizeClass == .regular)
-        } detail: {
-            if let host = model.selectedHost {
-                HostDetailView(host: host, model: model)
-            } else {
-                ContentUnavailableView {
-                    Label("Select a Host", systemImage: "desktopcomputer")
-                } description: {
-                    Text("Choose a PC from the list to browse apps and start streaming.")
+        return LibraryPoseContainer {
+            NavigationSplitView(columnVisibility: $columnVisibility) {
+                HostListView(model: model, isSplitSidebar: horizontalSizeClass == .regular)
+            } detail: {
+                if let host = model.selectedHost {
+                    HostDetailView(host: host, model: model)
+                } else {
+                    ContentUnavailableView {
+                        Label("Select a Host", systemImage: "desktopcomputer")
+                    } description: {
+                        Text("Choose a PC from the list to browse apps and start streaming.")
+                    }
                 }
             }
+            .navigationSplitViewStyle(.balanced)
         }
         .background(
             DisplayCapabilitiesObserver { maxFPS, supportsHDR in
@@ -70,6 +73,13 @@ private struct RootContentView: View {
                 model.sceneSafeAreaPixelSize = newSafePixels
                 model.syncAutomaticBitrateIfNeeded()
             }
+        }
+        .overlay {
+            #if DEBUG
+            if model.demoMode {
+                DebugOrientationMarker()
+            }
+            #endif
         }
         .sheet(isPresented: $model.isShowingAddHost) {
             AddHostSheet(model: model)
@@ -158,6 +168,12 @@ private struct RootContentView: View {
         .onAppear {
             #if DEBUG
             model.applyLaunchArguments()
+            if model.demoMode, model.selectedHost != nil {
+                Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(400))
+                    columnVisibility = .detailOnly
+                }
+            }
             #endif
             model.startDiscovery()
             Task { await model.refreshAllHosts() }

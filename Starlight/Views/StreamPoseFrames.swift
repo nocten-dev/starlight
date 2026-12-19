@@ -79,7 +79,7 @@ extension StreamPoseResolver {
         width > 0 ? CGRect(x: x, y: 0, width: width, height: height) : nil
     }
 
-    private static func horizontalHalves(bounds: CGRect, fold: StreamFold?) -> (top: CGRect, bottom: CGRect) {
+    static func horizontalHalves(bounds: CGRect, fold: StreamFold?) -> (top: CGRect, bottom: CGRect) {
         let fold = fold.flatMap { $0.axis == .horizontal ? $0 : nil }
         let mid = fold?.frame.midY ?? bounds.midY
         let gap = fold.map { $0.isActive ? $0.frame.height : 0 } ?? 0
