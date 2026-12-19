@@ -154,7 +154,7 @@ final class PairingService: Sendable {
                 certSignature: serverCertSignature,
                 secret: serverSecret
             )
-            guard expectedServerHash == serverResponseHash else {
+            guard PairingCrypto.constantTimeEqual(expectedServerHash, serverResponseHash) else {
                 throw StreamError.pairingPinMismatch
             }
 

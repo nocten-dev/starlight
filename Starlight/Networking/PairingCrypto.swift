@@ -28,6 +28,15 @@ enum PairingCrypto {
         return Data(SHA256.hash(data: input))
     }
 
+    static func constantTimeEqual(_ lhs: Data, _ rhs: Data) -> Bool {
+        guard lhs.count == rhs.count else { return false }
+        var diff: UInt8 = 0
+        for (a, b) in zip(lhs, rhs) {
+            diff |= a ^ b
+        }
+        return diff == 0
+    }
+
     static func generateRandomBytes(count: Int) throws -> Data {
         guard count > 0 else { return Data() }
         var bytes = Data(count: count)
