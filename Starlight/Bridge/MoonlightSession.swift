@@ -472,6 +472,17 @@ final class MoonlightSession {
         }
 
         do {
+            var resolvedHost = host
+            if resolvedHost.appVersion?.isEmpty != false {
+                let info = try await httpClient.fetchServerInfo(host: resolvedHost, useHTTPS: true)
+                resolvedHost.appVersion = info.appVersion
+                resolvedHost.gfeVersion = info.gfeVersion
+                resolvedHost.serverCodecModeSupport = info.serverCodecModeSupport
+            }
+            guard let appVersion = resolvedHost.appVersion, !appVersion.isEmpty else {
+                throw StreamError.invalidResponse("missing host appVersion")
+            }
+
             let capabilities = HardwareVideoCapabilities.current(displaySupportsHDR: displaySupportsHDR)
             let negotiated = VideoCodecNegotiator.negotiate(settings: settings, capabilities: capabilities)
 
@@ -480,7 +491,7 @@ final class MoonlightSession {
             let riKeyId = UInt32.random(in: 1...UInt32(Int32.max))
 
             let launchResult = try await httpClient.launchOrResumeApp(
-                host: host,
+                host: resolvedHost,
                 appId: app.id,
                 settings: settings,
                 nativeSize: nativeSize,
@@ -548,11 +559,13 @@ final class MoonlightSession {
             )
 
             let startParams = NativeStartParameters(
-                address: host.address,
-                appVersion: host.appVersion ?? "7.1.431.-1",
-                gfeVersion: host.gfeVersion,
+                address: resolvedHost.address,
+                appVersion: appVersion,
+                gfeVersion: resolvedHost.gfeVersion,
                 rtspSessionURL: launchResult.sessionURL,
-                serverCodecModeSupport: host.serverCodecModeSupport > 0 ? Int32(host.serverCodecModeSupport) : Int32(SCM_H264),
+                serverCodecModeSupport: resolvedHost.serverCodecModeSupport > 0
+                    ? Int32(resolvedHost.serverCodecModeSupport)
+                    : Int32(SCM_H264),
                 width: Int32(dims.width),
                 height: Int32(dims.height),
                 fps: Int32(settings.fps.rawValue),
