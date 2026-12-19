@@ -2,6 +2,63 @@ import CoreHaptics
 import Foundation
 import GameController
 
+struct ControllerSlotTable<ID: Hashable> {
+    private(set) var slotById: [ID: UInt8] = [:]
+    private(set) var membersBySlot: [UInt8: [ID]] = [:]
+
+    mutating func attach(_ id: ID, multiController: Bool) -> (slot: UInt8, isFirstInSlot: Bool)? {
+        if let existing = slotById[id] {
+            return (existing, false)
+        }
+        let slot: UInt8
+        if !multiController {
+            slot = 0
+        } else if let nextFree = (UInt8(0)..<UInt8(16)).first(where: { (membersBySlot[$0]?.isEmpty ?? true) }) {
+            slot = nextFree
+        } else {
+            return nil
+        }
+        let wasEmpty = membersBySlot[slot]?.isEmpty ?? true
+        slotById[id] = slot
+        membersBySlot[slot, default: []].append(id)
+        return (slot, wasEmpty)
+    }
+
+    mutating func detach(_ id: ID) -> (slot: UInt8, slotEmptied: Bool, newPrimary: ID?)? {
+        guard let slot = slotById.removeValue(forKey: id) else { return nil }
+        var members = membersBySlot[slot] ?? []
+        members.removeAll { $0 == id }
+        if members.isEmpty {
+            membersBySlot.removeValue(forKey: slot)
+            return (slot, true, nil)
+        } else {
+            membersBySlot[slot] = members
+            return (slot, false, members.first)
+        }
+    }
+
+    func primaryId(for slot: UInt8) -> ID? {
+        membersBySlot[slot]?.first
+    }
+
+    var activeMask: UInt16 {
+        var mask: UInt16 = 0
+        for (slot, members) in membersBySlot where !members.isEmpty && slot < 16 {
+            mask |= (1 << slot)
+        }
+        return mask
+    }
+
+    var connectedCount: Int {
+        slotById.count
+    }
+
+    mutating func removeAll() {
+        slotById.removeAll()
+        membersBySlot.removeAll()
+    }
+}
+
 final class GameControllerInput: @unchecked Sendable {
     private enum HapticLocalityKey: Hashable {
         case primary
@@ -121,8 +178,8 @@ final class GameControllerInput: @unchecked Sendable {
     }
 
     private let lock = NSLock()
-    private var slots: [ObjectIdentifier: UInt8] = [:]
-    private var controllersBySlot: [UInt8: GCController] = [:]
+    private var slotTable = ControllerSlotTable<ObjectIdentifier>()
+    private var controllersById: [ObjectIdentifier: GCController] = [:]
     private var hapticChannels: [HapticChannelKey: HapticChannel] = [:]
     private var accelTimers: [UInt8: Timer] = [:]
     private var gyroTimers: [UInt8: Timer] = [:]
@@ -202,9 +259,9 @@ final class GameControllerInput: @unchecked Sendable {
         isActive = false
         let existingTokens = tokens
         tokens.removeAll()
-        let controllers = Array(controllersBySlot.values)
-        controllersBySlot.removeAll()
-        slots.removeAll()
+        let controllers = Array(controllersById.values)
+        controllersById.removeAll()
+        slotTable.removeAll()
         touchpadDown.removeAll()
         let allChannels = Array(hapticChannels.values)
         hapticChannels.removeAll()
@@ -261,7 +318,7 @@ final class GameControllerInput: @unchecked Sendable {
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             self.lock.lock()
-            guard self.isActive, let controller = self.controllersBySlot[slot], let motion = controller.motion else {
+            guard self.isActive, let controller = self.primaryControllerLocked(for: slot), let motion = controller.motion else {
                 self.lock.unlock()
                 return
             }
@@ -283,7 +340,7 @@ final class GameControllerInput: @unchecked Sendable {
                 let timer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { [weak self] _ in
                     guard let self else { return }
                     self.lock.lock()
-                    let currentMotion = self.controllersBySlot[slot]?.motion
+                    let currentMotion = self.primaryControllerLocked(for: slot)?.motion
                     self.lock.unlock()
                     guard let currentMotion else { return }
                     let g = currentMotion.gravity
@@ -302,7 +359,7 @@ final class GameControllerInput: @unchecked Sendable {
                 let timer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { [weak self] _ in
                     guard let self else { return }
                     self.lock.lock()
-                    let currentMotion = self.controllersBySlot[slot]?.motion
+                    let currentMotion = self.primaryControllerLocked(for: slot)?.motion
                     self.lock.unlock()
                     guard let currentMotion else { return }
                     let r = currentMotion.rotationRate
@@ -327,7 +384,7 @@ final class GameControllerInput: @unchecked Sendable {
         let slot = UInt8(controllerNumber)
 
         lock.lock()
-        let controller = controllersBySlot[slot]
+        let controller = primaryControllerLocked(for: slot)
         lock.unlock()
 
         controller?.light?.color = GCColor(
@@ -340,7 +397,7 @@ final class GameControllerInput: @unchecked Sendable {
     private func playHaptic(slot: UInt8, locality: HapticLocalityKey, intensity: Float, sharpness: Float) {
         let key = HapticChannelKey(slot: slot, locality: locality)
         lock.lock()
-        guard isActive, let controller = controllersBySlot[slot] else {
+        guard isActive, let controller = primaryControllerLocked(for: slot) else {
             lock.unlock()
             return
         }
@@ -356,7 +413,7 @@ final class GameControllerInput: @unchecked Sendable {
                 return
             }
             lock.lock()
-            if isActive, controllersBySlot[slot] === controller {
+            if isActive, primaryControllerLocked(for: slot) === controller {
                 if let raced = hapticChannels[key] {
                     channel = raced
                 } else {
@@ -386,22 +443,13 @@ final class GameControllerInput: @unchecked Sendable {
             lock.unlock()
             return
         }
-        let slot: UInt8
-        if !multiController {
-            slot = 0
-            slots[key] = 0
-            controllersBySlot[0] = controller
-        } else if let existing = slots[key] {
-            slot = existing
-        } else if let nextFree = (UInt8(0)..<UInt8(16)).first(where: { controllersBySlot[$0] == nil }) {
-            slot = nextFree
-            slots[key] = slot
-            controllersBySlot[slot] = controller
-        } else {
+        guard let assigned = slotTable.attach(key, multiController: multiController) else {
             lock.unlock()
             return
         }
-        let activeMask = activeGamepadMaskLocked()
+        let slot = assigned.slot
+        controllersById[key] = controller
+        let activeMask = slotTable.activeMask
         lock.unlock()
 
         let controllerType = Self.controllerType(for: controller)
@@ -467,30 +515,43 @@ final class GameControllerInput: @unchecked Sendable {
         }
 
         lock.lock()
-        guard let slot = slots.removeValue(forKey: key) else {
+        let wasPrimary = slotTable.slotById[key].flatMap { slotTable.primaryId(for: $0) } == key
+        guard let detached = slotTable.detach(key) else {
             lock.unlock()
             return
         }
-        controllersBySlot.removeValue(forKey: slot)
-        let removedChannels = [
-            hapticChannels.removeValue(forKey: HapticChannelKey(slot: slot, locality: .primary)),
-            hapticChannels.removeValue(forKey: HapticChannelKey(slot: slot, locality: .leftTrigger)),
-            hapticChannels.removeValue(forKey: HapticChannelKey(slot: slot, locality: .rightTrigger))
-        ].compactMap { $0 }
-        let t1 = accelTimers.removeValue(forKey: slot)
-        let t2 = gyroTimers.removeValue(forKey: slot)
-        touchpadDown.removeValue(forKey: slot)
-        let activeMask = activeGamepadMaskLocked()
+        controllersById.removeValue(forKey: key)
+        let slot = detached.slot
+        var removedChannels: [HapticChannel] = []
+        var t1: Timer?
+        var t2: Timer?
+        if detached.slotEmptied || wasPrimary {
+            removedChannels = [
+                hapticChannels.removeValue(forKey: HapticChannelKey(slot: slot, locality: .primary)),
+                hapticChannels.removeValue(forKey: HapticChannelKey(slot: slot, locality: .leftTrigger)),
+                hapticChannels.removeValue(forKey: HapticChannelKey(slot: slot, locality: .rightTrigger))
+            ].compactMap { $0 }
+        }
+        if detached.slotEmptied {
+            t1 = accelTimers.removeValue(forKey: slot)
+            t2 = gyroTimers.removeValue(forKey: slot)
+            touchpadDown.removeValue(forKey: slot)
+        }
+        let activeMask = slotTable.activeMask
         lock.unlock()
 
         for channel in removedChannels {
             channel.shutdown()
         }
-        DispatchQueue.main.async {
-            t1?.invalidate()
-            t2?.invalidate()
+        if t1 != nil || t2 != nil {
+            DispatchQueue.main.async {
+                t1?.invalidate()
+                t2?.invalidate()
+            }
         }
-        LiSendMultiControllerEvent(slot, activeMask, 0, 0, 0, 0, 0, 0, 0)
+        if detached.slotEmptied {
+            LiSendMultiControllerEvent(slot, activeMask, 0, 0, 0, 0, 0, 0, 0)
+        }
         notifyControllerCount()
     }
 
@@ -521,7 +582,12 @@ final class GameControllerInput: @unchecked Sendable {
 
     private func reportAllBatteryStates() {
         lock.lock()
-        let snapshot = controllersBySlot
+        var snapshot: [(UInt8, GCController)] = []
+        for slot in slotTable.membersBySlot.keys {
+            if let controller = primaryControllerLocked(for: slot) {
+                snapshot.append((slot, controller))
+            }
+        }
         lock.unlock()
         for (slot, controller) in snapshot {
             reportBattery(controller: controller, slot: slot)
@@ -612,19 +678,20 @@ final class GameControllerInput: @unchecked Sendable {
 
     private func notifyControllerCount() {
         lock.lock()
-        let count = controllersBySlot.count
-        let mask = activeGamepadMaskLocked()
+        let count = slotTable.connectedCount
+        let mask = slotTable.activeMask
         let cb = onControllerCountChanged
         lock.unlock()
         cb?(count, mask)
     }
 
+    private func primaryControllerLocked(for slot: UInt8) -> GCController? {
+        guard let id = slotTable.primaryId(for: slot) else { return nil }
+        return controllersById[id]
+    }
+
     private func activeGamepadMaskLocked() -> UInt16 {
-        var mask: UInt16 = 0
-        for slot in controllersBySlot.keys where slot < 16 {
-            mask |= (1 << slot)
-        }
-        return mask
+        slotTable.activeMask
     }
 
     private static func axisToInt16(_ value: Float) -> Int16 {

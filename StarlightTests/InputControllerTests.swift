@@ -21,4 +21,29 @@ final class InputControllerTests: XCTestCase {
         XCTAssertEqual(single.slot, 0)
         XCTAssertEqual(single.activeMask, 0b1)
     }
+
+    func testSingleControllerModeKeepsSlot0ActiveUntilLastControllerDetaches() {
+        var table = ControllerSlotTable<String>()
+        let first = table.attach("padA", multiController: false)
+        let second = table.attach("padB", multiController: false)
+
+        XCTAssertEqual(first?.slot, 0)
+        XCTAssertEqual(second?.slot, 0)
+        XCTAssertEqual(table.activeMask, 0b1)
+        XCTAssertEqual(table.connectedCount, 2)
+
+        let detachFirst = table.detach("padA")
+        XCTAssertEqual(detachFirst?.slot, 0)
+        XCTAssertEqual(detachFirst?.slotEmptied, false)
+        XCTAssertEqual(detachFirst?.newPrimary, "padB")
+        XCTAssertEqual(table.activeMask, 0b1)
+        XCTAssertEqual(table.connectedCount, 1)
+
+        let detachSecond = table.detach("padB")
+        XCTAssertEqual(detachSecond?.slot, 0)
+        XCTAssertEqual(detachSecond?.slotEmptied, true)
+        XCTAssertNil(detachSecond?.newPrimary)
+        XCTAssertEqual(table.activeMask, 0)
+        XCTAssertEqual(table.connectedCount, 0)
+    }
 }
