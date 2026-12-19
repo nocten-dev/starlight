@@ -6,6 +6,12 @@ struct StreamPoseFrames: Equatable, Sendable {
     var rail: CGRect?
 }
 
+enum StreamBookMetrics {
+    static func columnWidth(forWidth width: CGFloat) -> CGFloat {
+        min(152, width * 0.16)
+    }
+}
+
 extension StreamPoseResolver {
     static let minimumRailHeight: CGFloat = 304
 
@@ -37,9 +43,14 @@ extension StreamPoseResolver {
             return StreamPoseFrames(video: video, controls: controls, rail: rail)
 
         case .book:
-            let (leading, trailing) = verticalHalves(bounds: bounds, fold: inputs.fold)
-            let controls = CGRect(x: trailing.minX, y: 0, width: trailing.width - railWidth, height: bounds.height)
-            return StreamPoseFrames(video: leading, controls: controls, rail: railFrame(x: controls.maxX, height: bounds.height, width: railWidth))
+            let column = StreamBookMetrics.columnWidth(forWidth: bounds.width)
+            let area = CGRect(x: column, y: 0, width: bounds.width - 2 * column - railWidth, height: bounds.height)
+            let controls = CGRect(x: 0, y: 0, width: bounds.width - railWidth, height: bounds.height)
+            return StreamPoseFrames(
+                video: fitted(aspect: videoAspect, in: area, anchoredToTop: false),
+                controls: controls,
+                rail: railFrame(x: controls.maxX, height: bounds.height, width: railWidth)
+            )
 
         case .tent:
             let controls = CGRect(x: 0, y: 0, width: bounds.width - railWidth, height: bounds.height)
@@ -72,18 +83,6 @@ extension StreamPoseResolver {
         return (
             CGRect(x: 0, y: 0, width: bounds.width, height: topHeight),
             CGRect(x: 0, y: bottomY, width: bounds.width, height: bounds.height - bottomY)
-        )
-    }
-
-    private static func verticalHalves(bounds: CGRect, fold: StreamFold?) -> (leading: CGRect, trailing: CGRect) {
-        let fold = fold.flatMap { $0.axis == .vertical ? $0 : nil }
-        let mid = fold?.frame.midX ?? bounds.midX
-        let gap = fold.map { $0.isActive ? $0.frame.width : 0 } ?? 0
-        let leadingWidth = max(0, mid - gap / 2)
-        let trailingX = min(bounds.width, mid + gap / 2)
-        return (
-            CGRect(x: 0, y: 0, width: leadingWidth, height: bounds.height),
-            CGRect(x: trailingX, y: 0, width: bounds.width - trailingX, height: bounds.height)
         )
     }
 }

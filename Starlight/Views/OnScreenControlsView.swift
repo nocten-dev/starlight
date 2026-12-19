@@ -13,6 +13,7 @@ enum OnScreenControlsSlotResolver {
 enum OnScreenControlsStyle: Equatable, Sendable {
     case overlay
     case portraitDeck
+    case splitColumns(columnWidth: CGFloat)
 }
 
 enum OnScreenControlsMetrics {
@@ -49,6 +50,8 @@ struct OnScreenControlsView: View {
                 overlayBody(proxy)
             case .portraitDeck:
                 portraitDeckBody(proxy.size)
+            case .splitColumns(let columnWidth):
+                splitColumnsBody(columnWidth: columnWidth)
             }
         }
         .onDisappear {
@@ -146,6 +149,47 @@ struct OnScreenControlsView: View {
         .frame(width: size.width, height: size.height, alignment: .topLeading)
     }
 
+    private func splitColumnsBody(columnWidth: CGFloat) -> some View {
+        HStack(spacing: 0) {
+            VStack(spacing: 12) {
+                if isFull {
+                    HStack(spacing: 8) {
+                        padButton("L2", triggerSide: .left)
+                        padButton("L1", flag: Int32(LB_FLAG))
+                    }
+                }
+                centerCluster(vertical: false, spacing: 4)
+                Spacer(minLength: 8)
+                dpadCluster
+                Spacer(minLength: 8)
+                if isFull {
+                    leftStickRow
+                }
+            }
+            .frame(width: columnWidth)
+
+            Spacer(minLength: 0)
+
+            VStack(spacing: 12) {
+                if isFull {
+                    HStack(spacing: 8) {
+                        padButton("R1", flag: Int32(RB_FLAG))
+                        padButton("R2", triggerSide: .right)
+                    }
+                }
+                Spacer(minLength: 8)
+                faceButtonsCluster
+                Spacer(minLength: 8)
+                if isFull {
+                    rightStickRow
+                }
+            }
+            .frame(width: columnWidth)
+        }
+        .padding(.vertical, 16)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
     private var shouldersRow: some View {
         HStack {
             HStack(spacing: 10) {
@@ -180,8 +224,10 @@ struct OnScreenControlsView: View {
 
     private static let narrowWidth: CGFloat = 520
 
-    private func centerCluster(vertical: Bool) -> some View {
-        let arrangement = vertical ? AnyLayout(VStackLayout(spacing: 10)) : AnyLayout(HStackLayout(spacing: 12))
+    private func centerCluster(vertical: Bool, spacing: CGFloat? = nil) -> some View {
+        let arrangement = vertical
+            ? AnyLayout(VStackLayout(spacing: spacing ?? 10))
+            : AnyLayout(HStackLayout(spacing: spacing ?? 12))
         return arrangement {
             padButton("Select", symbol: "rectangle.on.rectangle", flag: Int32(BACK_FLAG))
             if isFull {

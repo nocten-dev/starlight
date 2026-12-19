@@ -1,5 +1,9 @@
 import XCTest
 
+private enum StreamRailMetricsForUITests {
+    static let width: CGFloat = 68
+}
+
 @MainActor
 final class StreamPoseUITests: XCTestCase {
     private var app: XCUIApplication!
@@ -136,12 +140,21 @@ final class StreamPoseUITests: XCTestCase {
         XCTAssertTrue(app.buttons["A"].waitForExistence(timeout: 3))
     }
 
-    func testBookKeepsVideoOffTheHinge() throws {
+    func testBookSpansTheFoldWithPadPiecesAtBothOuterEdges() throws {
         try enter(angle: 1.8, portrait: false)
         snapshot("book")
         XCTAssertGreaterThan(window.width, window.height)
-        XCTAssertLessThanOrEqual(video.maxX, window.midX)
-        XCTAssertGreaterThan(app.buttons["A"].frame.minX, window.midX)
+        XCTAssertLessThan(video.minX, window.midX - 30)
+        XCTAssertGreaterThan(video.maxX, window.midX + 30)
+        XCTAssertGreaterThanOrEqual(video.minX, -1)
+        XCTAssertLessThanOrEqual(video.maxX, window.maxX + 1)
+        let column = window.width * 0.2
+        XCTAssertLessThan(app.buttons["Left"].frame.maxX, column)
+        XCTAssertLessThan(app.buttons["L1"].frame.maxX, column)
+        XCTAssertGreaterThan(app.buttons["A"].frame.minX, window.width - column - StreamRailMetricsForUITests.width)
+        XCTAssertGreaterThan(app.buttons["R1"].frame.minX, window.width - column - StreamRailMetricsForUITests.width)
+        XCTAssertGreaterThan(app.buttons["Left"].frame.minX, -1)
+        XCTAssertFalse(app.buttons["A"].frame.intersects(app.buttons["Show Keyboard"].frame))
     }
 
     func testFlatLandscapeKeepsControlsOverVideo() throws {
