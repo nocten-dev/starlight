@@ -19,6 +19,10 @@ enum OnScreenControlsStyle: Equatable, Sendable {
 enum OnScreenControlsMetrics {
     static let deckReferenceSize = CGSize(width: 320, height: 330)
 
+    static func overlayScale(for size: CGSize) -> CGFloat {
+        size.height < 520 ? 0.8 : 1
+    }
+
     static func deckScale(for size: CGSize) -> CGFloat {
         let fit = min(size.width / deckReferenceSize.width, size.height / deckReferenceSize.height)
         return min(max(fit, 0.75), 1.5)
@@ -47,7 +51,7 @@ struct OnScreenControlsView: View {
         GeometryReader { proxy in
             switch style {
             case .overlay:
-                overlayBody(proxy)
+                overlayScaledBody(proxy)
             case .portraitDeck:
                 portraitDeckBody(proxy.size)
             case .splitColumns(let columnWidth):
@@ -69,12 +73,21 @@ struct OnScreenControlsView: View {
     }
 
 
-    private func overlayBody(_ proxy: GeometryProxy) -> some View {
+    private func overlayScaledBody(_ proxy: GeometryProxy) -> some View {
+        let scale = OnScreenControlsMetrics.overlayScale(for: proxy.size)
+        let inner = CGSize(width: proxy.size.width / scale, height: proxy.size.height / scale)
+        return overlayBody(proxy, size: inner)
+            .frame(width: inner.width, height: inner.height)
+            .scaleEffect(scale, anchor: .topLeading)
+            .frame(width: proxy.size.width, height: proxy.size.height, alignment: .topLeading)
+    }
+
+    private func overlayBody(_ proxy: GeometryProxy, size: CGSize) -> some View {
         let reserved = ReservedRegionInsets.compute(from: proxy)
         let bottomPad = max(16, reserved.bottomExtra)
         let leadingPad = max(16, reserved.leadingExtra)
         let trailingPad = max(16, reserved.trailingExtra)
-        let stacksCenterCluster = proxy.size.width < Self.narrowWidth
+        let stacksCenterCluster = size.width < Self.narrowWidth
 
         return VStack {
             Spacer(minLength: 0)

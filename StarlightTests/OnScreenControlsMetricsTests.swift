@@ -15,4 +15,9 @@ final class OnScreenControlsMetricsTests: XCTestCase {
     func testDeckAtTheReferenceSizeIsUnscaled() {
         XCTAssertEqual(OnScreenControlsMetrics.deckScale(for: OnScreenControlsMetrics.deckReferenceSize), 1)
     }
+
+    func testOverlayPadShrinksOnShortScreensOnly() {
+        XCTAssertEqual(OnScreenControlsMetrics.overlayScale(for: CGSize(width: 610, height: 466)), 0.8)
+        XCTAssertEqual(OnScreenControlsMetrics.overlayScale(for: CGSize(width: 883, height: 669)), 1)
+    }
 }
