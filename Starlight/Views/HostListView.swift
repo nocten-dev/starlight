@@ -149,7 +149,8 @@ struct HostListView: View {
                     }
                 }
                 .refreshable {
-                    await model.refreshAllHosts()
+                    let task = Task { await model.refreshAllHosts() }
+                    await task.value
                 }
             }
         }

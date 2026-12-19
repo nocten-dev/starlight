@@ -143,7 +143,8 @@ struct HostDetailView: View {
                     .padding(.vertical, 12)
                 }
                 .refreshable {
-                    await model.refreshHost(host.id)
+                    let task = Task { await model.refreshHost(host.id) }
+                    await task.value
                 }
             }
         }

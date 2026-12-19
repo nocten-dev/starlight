@@ -222,24 +222,42 @@ final class AppModel {
     }
 
     func refreshHost(_ hostID: UUID) async {
-        guard !demoMode, let index = hosts.firstIndex(where: { $0.id == hostID }) else { return }
-        var host = hosts[index]
+        guard !demoMode, let initialIndex = hosts.firstIndex(where: { $0.id == hostID }) else { return }
+        var host = hosts[initialIndex]
         do {
             let useHTTPS = host.isPaired && (host.serverCertPEM?.isEmpty == false)
             let info = try await httpClient.fetchServerInfo(host: host, useHTTPS: useHTTPS)
+            guard !Task.isCancelled else { return }
             host.apply(serverInfo: info, authenticatedOverHTTPS: useHTTPS)
-            hosts[index] = host
-            settingsStore.saveHosts(hosts)
+            if let index = hosts.firstIndex(where: { $0.id == hostID }) {
+                hosts[index] = host
+                settingsStore.saveHosts(hosts)
+            }
             if host.isPaired {
                 await loadApps(for: host)
             }
         } catch {
-            if host.isPaired, let info = try? await httpClient.fetchServerInfo(host: host, useHTTPS: false) {
-                host.apply(serverInfo: info, authenticatedOverHTTPS: false)
-                host.isPaired = false
-                hosts[index] = host
-                settingsStore.saveHosts(hosts)
-            } else {
+            if Self.isCancellation(error) {
+                return
+            }
+            if host.isPaired {
+                do {
+                    let info = try await httpClient.fetchServerInfo(host: host, useHTTPS: false)
+                    guard !Task.isCancelled else { return }
+                    host.apply(serverInfo: info, authenticatedOverHTTPS: false)
+                    host.isPaired = false
+                    if let index = hosts.firstIndex(where: { $0.id == hostID }) {
+                        hosts[index] = host
+                        settingsStore.saveHosts(hosts)
+                    }
+                    return
+                } catch {
+                    if Self.isCancellation(error) {
+                        return
+                    }
+                }
+            }
+            if let index = hosts.firstIndex(where: { $0.id == hostID }) {
                 hosts[index].state = .offline
                 settingsStore.saveHosts(hosts)
             }
@@ -253,12 +271,31 @@ final class AppModel {
 
         do {
             let apps = try await httpClient.fetchAppList(host: host)
+            guard !Task.isCancelled else { return }
             appsByHostID[host.id] = apps
-        } catch let error as StreamError {
-            bannerError = error
         } catch {
-            bannerError = .hostOffline(hostName: host.name)
+            if Self.isCancellation(error) {
+                return
+            }
+            if let streamError = error as? StreamError {
+                bannerError = streamError
+            } else {
+                bannerError = .hostOffline(hostName: host.name)
+            }
         }
+    }
+
+    private static func isCancellation(_ error: Error) -> Bool {
+        if Task.isCancelled || error is CancellationError {
+            return true
+        }
+        if let urlError = error as? URLError, urlError.code == .cancelled {
+            return true
+        }
+        if let streamError = error as? StreamError, streamError == .cancelled {
+            return true
+        }
+        return false
     }
 
     func loadBoxArtIfNeeded(host: Host, app: StreamApp) async {

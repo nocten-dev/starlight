@@ -107,4 +107,51 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(afterRefresh.uniqueId, "HOSTUNIQUE000001")
         XCTAssertTrue(afterRefresh.isPaired)
     }
+
+    @MainActor
+    func testCancelledRefreshAndAppLoadLeaveHostStateAndBannerErrorUnchanged() async throws {
+        final class CancellingTransport: HostTransport, @unchecked Sendable {
+            var errorToThrow: Error = URLError(.cancelled)
+
+            func send(_ request: HostHTTPRequest) async throws -> Data {
+                throw errorToThrow
+            }
+        }
+
+        let suite = "com.patrickhere.starlight.cancel.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let identityStore = ClientIdentityStore(service: "com.patrickhere.starlight.cancel.\(UUID().uuidString)")
+        defer { identityStore.deleteAll() }
+
+        let certIdentity = try ClientIdentityStore.generateEphemeral(uniqueId: "SERVER0000000077")
+        let host = Host(
+            name: "Desk PC",
+            address: "192.0.2.60",
+            httpPort: 47989,
+            httpsPort: 47984,
+            uniqueId: "HOSTUNIQUE000077",
+            serverCertPEM: certIdentity.certificatePEM,
+            appVersion: "7.1.431.-1",
+            isPaired: true,
+            state: .online
+        )
+        let store = SettingsStore(defaults: defaults)
+        store.saveHosts([host])
+
+        let transport = CancellingTransport()
+        let model = AppModel(settingsStore: store, identityStore: identityStore, transport: transport)
+
+        for err in [URLError(.cancelled) as Error, CancellationError(), StreamError.cancelled] {
+            transport.errorToThrow = err
+            await model.refreshHost(host.id)
+            await model.loadApps(for: host)
+
+            XCTAssertNil(model.bannerError)
+            let current = try XCTUnwrap(model.hosts.first)
+            XCTAssertTrue(current.isPaired)
+            XCTAssertEqual(current.state, .online)
+        }
+    }
 }

@@ -341,6 +341,8 @@ final class HostHTTPClient: Sendable {
         )
         do {
             return try await transport.send(req)
+        } catch is CancellationError {
+            throw StreamError.cancelled
         } catch let error as StreamError {
             throw error
         } catch let urlError as URLError {
@@ -379,6 +381,8 @@ final class HostHTTPClient: Sendable {
         )
         do {
             return try await transport.send(req)
+        } catch is CancellationError {
+            throw StreamError.cancelled
         } catch let error as StreamError {
             throw error
         } catch let urlError as URLError {
