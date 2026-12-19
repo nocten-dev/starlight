@@ -25,11 +25,20 @@ final class StreamControlsPolicyTests: XCTestCase {
         }
     }
 
-    func testPadPosesAlwaysShowAGamepad() {
+    func testPadPosesShowAGamepadWhenNoControllerIsConnected() {
         for pose in [StreamPose.upright, .laptop, .book] {
             XCTAssertEqual(level(pose, .off), .full)
-            XCTAssertEqual(level(pose, .auto, controllers: 1), .full)
+            XCTAssertEqual(level(pose, .auto), .full)
             XCTAssertEqual(level(pose, .simple), .simple)
+        }
+    }
+
+    func testPadPosesHideTheGamepadWhileAControllerIsConnected() {
+        for pose in [StreamPose.upright, .laptop, .book] {
+            for setting in OnScreenControlsLevel.allCases {
+                XCTAssertNil(level(pose, setting, controllers: 1))
+                XCTAssertNil(level(pose, setting, controllers: 2))
+            }
         }
     }
 

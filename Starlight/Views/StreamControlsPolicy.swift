@@ -16,6 +16,7 @@ enum StreamControlsPolicy {
         case .tent:
             return nil
         case .upright, .laptop, .book:
+            guard controllerCount == 0 else { return nil }
             return setting == .simple ? .simple : .full
         }
     }
