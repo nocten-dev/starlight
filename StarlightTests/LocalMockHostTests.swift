@@ -14,6 +14,7 @@ final class LocalMockHostTests: XCTestCase {
         private var serverChallenge = Data()
         private var serverSecret = Data()
         private var paired = false
+        var httpsPort = 47984
         private(set) var unpairCallCount = 0
         private(set) var launchedPaths: [String] = []
         private(set) var lastLaunchQuery: [String: String] = [:]
@@ -40,7 +41,7 @@ final class LocalMockHostTests: XCTestCase {
                   <appversion>7.1.431.-1</appversion>
                   <GfeVersion>3.23.0.74</GfeVersion>
                   <uniqueid>MOCKHOST00001234</uniqueid>
-                  <HttpsPort>47984</HttpsPort>
+                  <HttpsPort>\(httpsPort)</HttpsPort>
                   <PairStatus>\(pairFlag)</PairStatus>
                   <currentgame>0</currentgame>
                   <state>SUNSHINE_SERVER_FREE</state>
@@ -437,7 +438,7 @@ final class LocalMockHostTests: XCTestCase {
         defer { server.stop() }
 
         let url = URL(string: "http://127.0.0.1:\(port)/pair?phrase=getservercert")!
-        let transport = URLSessionHostTransport()
+        let transport = NWHostTransport()
         let req = HostHTTPRequest(
             url: url,
             timeout: 0,
@@ -474,7 +475,7 @@ final class LocalMockHostTests: XCTestCase {
         defer { server.stop() }
 
         let url = URL(string: "http://127.0.0.1:\(port)/pair?phrase=getservercert")!
-        let transport = URLSessionHostTransport()
+        let transport = NWHostTransport()
         let data = try await transport.send(
             HostHTTPRequest(
                 url: url,
@@ -512,18 +513,16 @@ final class LocalMockHostTests: XCTestCase {
     }
 
     private func http(_ status: String, body: String, extra: String = "") -> String {
+        Self.rawHTTP(status, body: body, extra: extra)
+    }
+
+    private static func rawHTTP(_ status: String, body: String, extra: String = "") -> String {
         "HTTP/1.1 \(status)\r\nContent-Length: \(body.utf8.count)\r\nConnection: close\r\n\(extra)\r\n\(body)"
     }
 
     private func loopbackClient() -> HostHTTPClient {
         let store = ClientIdentityStore(service: "com.patrickhere.starlight.nwpath.\(UUID().uuidString)")
-        return HostHTTPClient(transport: URLSessionHostTransport(), identityStore: store)
-    }
-
-    func testOnlyPlainHTTPRequestsUseTheNetworkClient() {
-        XCTAssertTrue(URLSessionHostTransport.usesNetworkClient(for: URL(string: "http://wg.example.dev:47989/serverinfo")!))
-        XCTAssertTrue(URLSessionHostTransport.usesNetworkClient(for: URL(string: "http://136.49.196.122:47989/pair")!))
-        XCTAssertFalse(URLSessionHostTransport.usesNetworkClient(for: URL(string: "https://wg.example.dev:47984/applist")!))
+        return HostHTTPClient(transport: NWHostTransport(), identityStore: store)
     }
 
     func testServerInfoGoesOutAsARawNetworkRequestAndParses() async throws {
@@ -651,6 +650,258 @@ final class LocalMockHostTests: XCTestCase {
             XCTAssertEqual(error, .hostOffline(hostName: "Gaming Rig"))
         }
         XCTAssertLessThan(Date().timeIntervalSince(started), 4)
+    }
+
+    private func tlsMaterial() throws -> ClientIdentityMaterial {
+        let store = ClientIdentityStore(service: "com.patrickhere.starlight.tlstest.\(UUID().uuidString)")
+        addTeardownBlock { store.deleteAll() }
+        let material = try store.loadOrCreate()
+        XCTAssertNotNil(material.identity, "keychain identity is needed for the tls listener")
+        return material
+    }
+
+    private func httpsRequest(port: Int, pinned: Data?, identity: SecIdentity? = nil, path: String = "/serverinfo") -> HostHTTPRequest {
+        HostHTTPRequest(
+            url: URL(string: "https://127.0.0.1:\(port)\(path)")!,
+            timeout: 5,
+            pinnedServerCertDER: pinned,
+            clientIdentity: identity,
+            hostName: "Gaming Rig"
+        )
+    }
+
+    func testHTTPSAcceptsTheCertificateThatWasPinned() async throws {
+        let cert = try tlsMaterial()
+        let body = "<root status_code=\"200\"><hostname>Gaming Rig</hostname></root>"
+        let server = try LocalLoopbackTLSServer(identity: try XCTUnwrap(cert.identity), requireClientCertificate: false) { _ in
+            Data(Self.rawHTTP("200 OK", body: body).utf8)
+        }
+        let port = try await server.start()
+        defer { server.stop() }
+
+        let data = try await NWHostTransport().send(httpsRequest(port: port, pinned: cert.certificateDER))
+        XCTAssertEqual(String(decoding: data, as: UTF8.self), body)
+    }
+
+    func testHTTPSWithADifferentPinnedCertificateMeansNotPaired() async throws {
+        let cert = try tlsMaterial()
+        let other = try ClientIdentityStore.generateEphemeral()
+        let server = try LocalLoopbackTLSServer(identity: try XCTUnwrap(cert.identity), requireClientCertificate: false) { _ in
+            Data(Self.rawHTTP("200 OK", body: "<root/>").utf8)
+        }
+        let port = try await server.start()
+        defer { server.stop() }
+
+        do {
+            _ = try await NWHostTransport().send(httpsRequest(port: port, pinned: other.certificateDER))
+            XCTFail("a certificate that does not match the pin must be refused")
+        } catch let error as StreamError {
+            XCTAssertEqual(error, .notPaired(hostName: "Gaming Rig"))
+        }
+    }
+
+    func testHTTPSWithoutAPinnedCertificateIsRefused() async throws {
+        let cert = try tlsMaterial()
+        let server = try LocalLoopbackTLSServer(identity: try XCTUnwrap(cert.identity), requireClientCertificate: false) { _ in
+            Data(Self.rawHTTP("200 OK", body: "<root/>").utf8)
+        }
+        let port = try await server.start()
+        defer { server.stop() }
+
+        for pinned in [nil, Data()] {
+            do {
+                _ = try await NWHostTransport().send(httpsRequest(port: port, pinned: pinned))
+                XCTFail("no pin must never mean trust")
+            } catch let error as StreamError {
+                XCTAssertEqual(error, .notPaired(hostName: "Gaming Rig"))
+            }
+        }
+    }
+
+    func testHTTPSPresentsTheClientIdentity() async throws {
+        let serverCert = try tlsMaterial()
+        let clientCert = try tlsMaterial()
+        let server = try LocalLoopbackTLSServer(identity: try XCTUnwrap(serverCert.identity), requireClientCertificate: true) { _ in
+            Data(Self.rawHTTP("200 OK", body: "<root/>").utf8)
+        }
+        let port = try await server.start()
+        defer { server.stop() }
+
+        _ = try await NWHostTransport().send(
+            httpsRequest(port: port, pinned: serverCert.certificateDER, identity: clientCert.identity)
+        )
+        XCTAssertEqual(server.clientCertificates, [clientCert.certificateDER])
+    }
+
+    func testHTTPSHostThatWantsAClientCertificateRefusesAClientWithoutOne() async throws {
+        let serverCert = try tlsMaterial()
+        let server = try LocalLoopbackTLSServer(identity: try XCTUnwrap(serverCert.identity), requireClientCertificate: true) { _ in
+            Data(Self.rawHTTP("200 OK", body: "<root/>").utf8)
+        }
+        let port = try await server.start()
+        defer { server.stop() }
+
+        do {
+            _ = try await NWHostTransport().send(httpsRequest(port: port, pinned: serverCert.certificateDER, identity: nil))
+            XCTFail("the host should have refused a client without a certificate")
+        } catch let error as StreamError {
+            XCTAssertEqual(error, .notPaired(hostName: "Gaming Rig"))
+        }
+    }
+
+    func testHTTPSToAClosedPortMeansHostOffline() async throws {
+        let cert = try tlsMaterial()
+        let probe = try LocalLoopbackTCPServer { _ in }
+        let port = try await probe.start()
+        probe.stop()
+        try? await Task.sleep(for: .milliseconds(100))
+
+        do {
+            _ = try await NWHostTransport().send(httpsRequest(port: port, pinned: cert.certificateDER))
+            XCTFail("nothing is listening")
+        } catch let error as StreamError {
+            XCTAssertEqual(error, .hostOffline(hostName: "Gaming Rig"))
+        }
+    }
+
+    func testFullPairingAgainstTheMockOverRealSocketsEndsWithTheHTTPSStage() async throws {
+        let serverCert = try tlsMaterial()
+        let mock = MockSunshineTransport(serverIdentity: serverCert, expectedPin: "4829")
+
+        @Sendable func route(_ target: String, scheme: String, port: Int) async -> Data {
+            guard let url = URL(string: "\(scheme)://127.0.0.1:\(port)\(target)") else {
+                return Data(Self.rawHTTP("400 Bad Request", body: "").utf8)
+            }
+            do {
+                let body = try await mock.send(HostHTTPRequest(url: url, timeout: 5, pinnedServerCertDER: nil, clientIdentity: nil))
+                return Data(Self.rawHTTP("200 OK", body: String(decoding: body, as: UTF8.self)).utf8)
+            } catch {
+                return Data(Self.rawHTTP("500 Internal Server Error", body: "").utf8)
+            }
+        }
+
+        let tls = try LocalLoopbackTLSServer(identity: try XCTUnwrap(serverCert.identity), requireClientCertificate: true) { target in
+            await route(target, scheme: "https", port: mock.httpsPort)
+        }
+        let httpsPort = try await tls.start()
+        mock.httpsPort = httpsPort
+        defer { tls.stop() }
+
+        let plain = try LocalLoopbackTCPServer { connection in
+            connection.receive(minimumIncompleteLength: 1, maximumLength: 16384) { data, _, _, _ in
+                let line = String(decoding: data ?? Data(), as: UTF8.self).components(separatedBy: "\r\n").first ?? ""
+                let target = line.split(separator: " ").dropFirst().first.map(String.init) ?? "/"
+                Task {
+                    let response = await route(target, scheme: "http", port: 0)
+                    connection.send(content: response, completion: .contentProcessed { _ in connection.cancel() })
+                }
+            }
+        }
+        let httpPort = try await plain.start()
+        defer { plain.stop() }
+
+        let clientStore = ClientIdentityStore(service: "com.patrickhere.starlight.tlspair.\(UUID().uuidString)")
+        defer { clientStore.deleteAll() }
+        let clientMaterial = try clientStore.loadOrCreate()
+        let client = HostHTTPClient(transport: NWHostTransport(), identityStore: clientStore)
+        let pairing = PairingService(client: client, identityStore: clientStore)
+        let host = Host(name: "MockPC", address: "127.0.0.1", httpPort: httpPort)
+
+        let outcome = try await pairing.pair(host: host, pin: "4829")
+        XCTAssertEqual(outcome.serverCertPEM, serverCert.certificatePEM)
+        XCTAssertEqual(outcome.serverInfo.httpsPort, httpsPort)
+        XCTAssertEqual(mock.unpairCallCount, 0)
+        XCTAssertEqual(tls.clientCertificates, [clientMaterial.certificateDER])
+
+        var paired = host
+        paired.isPaired = true
+        paired.httpsPort = httpsPort
+        paired.serverCertPEM = outcome.serverCertPEM
+        let apps = try await client.fetchAppList(host: paired)
+        XCTAssertEqual(apps.map(\.title), ["Desktop", "Steam"])
+    }
+}
+
+private final class LocalLoopbackTLSServer: @unchecked Sendable {
+    private let queue = DispatchQueue(label: "com.patrickhere.starlight.test.tlsloopback")
+    private let respond: @Sendable (String) async -> Data
+    private var listener: NWListener?
+    private let lock = NSLock()
+    private var _clientCertificates: [Data] = []
+
+    var clientCertificates: [Data] { lock.withLock { _clientCertificates } }
+
+    init(
+        identity: SecIdentity,
+        requireClientCertificate: Bool,
+        respond: @escaping @Sendable (String) async -> Data
+    ) throws {
+        self.respond = respond
+        let tls = NWProtocolTLS.Options()
+        let options = tls.securityProtocolOptions
+        if let secIdentity = sec_identity_create(identity) {
+            sec_protocol_options_set_local_identity(options, secIdentity)
+        }
+        if requireClientCertificate {
+            sec_protocol_options_set_peer_authentication_required(options, true)
+            sec_protocol_options_set_verify_block(options, { [weak self] _, secTrust, complete in
+                let trust = sec_trust_copy_ref(secTrust).takeRetainedValue()
+                if let chain = SecTrustCopyCertificateChain(trust) as? [SecCertificate], let leaf = chain.first {
+                    self?.lock.withLock { self?._clientCertificates.append(SecCertificateCopyData(leaf) as Data) }
+                }
+                complete(true)
+            }, queue)
+        }
+        self.listener = try NWListener(using: NWParameters(tls: tls, tcp: NWProtocolTCP.Options()), on: .any)
+    }
+
+    func start() async throws -> Int {
+        guard let listener else { throw StreamError.invalidResponse("no listener") }
+        let queue = self.queue
+        let respond = self.respond
+        listener.newConnectionHandler = { connection in
+            connection.start(queue: queue)
+            connection.receive(minimumIncompleteLength: 1, maximumLength: 16384) { data, _, _, error in
+                guard error == nil, let data else {
+                    connection.cancel()
+                    return
+                }
+                let line = String(decoding: data, as: UTF8.self).components(separatedBy: "\r\n").first ?? ""
+                let target = line.split(separator: " ").dropFirst().first.map(String.init) ?? "/"
+                Task {
+                    let response = await respond(target)
+                    connection.send(content: response, completion: .contentProcessed { _ in connection.cancel() })
+                }
+            }
+        }
+
+        return try await withCheckedThrowingContinuation { continuation in
+            final class Gate: @unchecked Sendable { var done = false }
+            let gate = Gate()
+            listener.stateUpdateHandler = { state in
+                guard !gate.done else { return }
+                switch state {
+                case .ready:
+                    gate.done = true
+                    if let port = listener.port?.rawValue {
+                        continuation.resume(returning: Int(port))
+                    } else {
+                        continuation.resume(throwing: StreamError.invalidResponse("no port"))
+                    }
+                case .failed(let err):
+                    gate.done = true
+                    continuation.resume(throwing: err)
+                default:
+                    break
+                }
+            }
+            listener.start(queue: queue)
+        }
+    }
+
+    func stop() {
+        listener?.cancel()
+        listener = nil
     }
 }
 

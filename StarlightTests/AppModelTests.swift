@@ -111,7 +111,7 @@ final class AppModelTests: XCTestCase {
     @MainActor
     func testCancelledRefreshAndAppLoadLeaveHostStateAndBannerErrorUnchanged() async throws {
         final class CancellingTransport: HostTransport, @unchecked Sendable {
-            var errorToThrow: Error = URLError(.cancelled)
+            var errorToThrow: Error = CancellationError()
 
             func send(_ request: HostHTTPRequest) async throws -> Data {
                 throw errorToThrow
@@ -143,7 +143,7 @@ final class AppModelTests: XCTestCase {
         let transport = CancellingTransport()
         let model = AppModel(settingsStore: store, identityStore: identityStore, transport: transport)
 
-        for err in [URLError(.cancelled) as Error, CancellationError(), StreamError.cancelled] {
+        for err in [CancellationError() as Error, StreamError.cancelled] {
             transport.errorToThrow = err
             await model.refreshHost(host.id)
             await model.loadApps(for: host)

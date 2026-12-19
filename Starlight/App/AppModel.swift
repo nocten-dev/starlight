@@ -52,7 +52,7 @@ final class AppModel {
     init(
         settingsStore: SettingsStore = SettingsStore(),
         identityStore: ClientIdentityStore = ClientIdentityStore(),
-        transport: any HostTransport = URLSessionHostTransport()
+        transport: any HostTransport = NWHostTransport()
     ) {
         self.settingsStore = settingsStore
         self.identityStore = identityStore
@@ -288,9 +288,6 @@ final class AppModel {
 
     private static func isCancellation(_ error: Error) -> Bool {
         if Task.isCancelled || error is CancellationError {
-            return true
-        }
-        if let urlError = error as? URLError, urlError.code == .cancelled {
             return true
         }
         if let streamError = error as? StreamError, streamError == .cancelled {

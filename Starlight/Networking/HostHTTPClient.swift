@@ -32,45 +32,9 @@ protocol HostTransport: Sendable {
     func send(_ request: HostHTTPRequest) async throws -> Data
 }
 
-final class URLSessionHostTransport: HostTransport, @unchecked Sendable {
-    static func usesNetworkClient(for url: URL) -> Bool {
-        url.scheme?.lowercased() == "http"
-    }
-
+final class NWHostTransport: HostTransport, Sendable {
     func send(_ request: HostHTTPRequest) async throws -> Data {
-        if Self.usesNetworkClient(for: request.url) {
-            return try await SingleShotNWHTTPClient.send(request)
-        }
-
-        let delegate = HostTLSDelegate(
-            pinnedServerCertDER: request.pinnedServerCertDER,
-            clientIdentity: request.clientIdentity
-        )
-        let config = URLSessionConfiguration.ephemeral
-        config.timeoutIntervalForRequest = request.timeout
-        config.timeoutIntervalForResource = max(request.timeout, 15)
-        config.waitsForConnectivity = false
-        config.httpMaximumConnectionsPerHost = 1
-        let session = URLSession(configuration: config, delegate: delegate, delegateQueue: nil)
-        defer { session.finishTasksAndInvalidate() }
-
-        var urlRequest = URLRequest(url: request.url)
-        urlRequest.httpMethod = "GET"
-        urlRequest.cachePolicy = .reloadIgnoringLocalCacheData
-        urlRequest.timeoutInterval = request.timeout
-        urlRequest.setValue("close", forHTTPHeaderField: "Connection")
-
-        let (data, response) = try await session.data(for: urlRequest)
-        if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
-            if http.statusCode == 401 || http.statusCode == 403 {
-                throw StreamError.notPaired(hostName: request.hostName ?? request.url.host ?? "Host")
-            }
-            throw StreamError.serverError(
-                code: http.statusCode,
-                message: "Host returned HTTP \(http.statusCode)."
-            )
-        }
-        return data
+        try await SingleShotNWHTTPClient.send(request)
     }
 }
 
@@ -81,7 +45,8 @@ private enum SingleShotNWHTTPClient {
         guard let hostString = request.url.host, !hostString.isEmpty else {
             throw StreamError.invalidAddress(request.url.absoluteString)
         }
-        let portValue = UInt16(request.url.port ?? 80)
+        let overTLS = request.url.scheme?.lowercased() == "https"
+        let portValue = UInt16(request.url.port ?? (overTLS ? 443 : 80))
         guard let nwPort = NWEndpoint.Port(rawValue: portValue) else {
             throw StreamError.invalidAddress(request.url.absoluteString)
         }
@@ -103,7 +68,10 @@ private enum SingleShotNWHTTPClient {
             : maxConnectTimeoutSeconds
 
         let queue = DispatchQueue(label: "com.patrickhere.starlight.singleshot.http")
-        let connection = NWConnection(host: NWEndpoint.Host(hostString), port: nwPort, using: .tcp)
+        let parameters = overTLS
+            ? tlsParameters(pinnedServerCertDER: request.pinnedServerCertDER, clientIdentity: request.clientIdentity)
+            : NWParameters.tcp
+        let connection = NWConnection(host: NWEndpoint.Host(hostString), port: nwPort, using: parameters)
 
         final class State: @unchecked Sendable {
             private let lock = NSLock()
@@ -119,10 +87,19 @@ private enum SingleShotNWHTTPClient {
 
             let hostName: String
             let connection: NWConnection
+            let overTLS: Bool
 
-            init(hostName: String, connection: NWConnection) {
+            init(hostName: String, connection: NWConnection, overTLS: Bool) {
                 self.hostName = hostName
                 self.connection = connection
+                self.overTLS = overTLS
+            }
+
+            func mapped(_ error: NWError) -> StreamError {
+                if overTLS, case .tls = error {
+                    return .notPaired(hostName: hostName)
+                }
+                return .hostOffline(hostName: hostName)
             }
 
             func install(
@@ -243,8 +220,8 @@ private enum SingleShotNWHTTPClient {
             func startReading() {
                 connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { [weak self] data, _, isComplete, error in
                     guard let self else { return }
-                    if error != nil {
-                        self.finish(with: .failure(StreamError.hostOffline(hostName: self.hostName)))
+                    if let error {
+                        self.finish(with: .failure(self.mapped(error)))
                         return
                     }
                     let done = self.appendReceived(data, isComplete: isComplete)
@@ -255,7 +232,7 @@ private enum SingleShotNWHTTPClient {
             }
         }
 
-        let state = State(hostName: displayName, connection: connection)
+        let state = State(hostName: displayName, connection: connection, overTLS: overTLS)
 
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
@@ -284,8 +261,14 @@ private enum SingleShotNWHTTPClient {
                             }
                             state.startReading()
                         })
-                    case .failed:
-                        state.finish(with: .failure(StreamError.hostOffline(hostName: displayName)))
+                    case .failed(let error):
+                        state.finish(with: .failure(state.mapped(error)))
+                    case .waiting(let error):
+                        if overTLS, case .tls = error {
+                            state.finish(with: .failure(state.mapped(error)))
+                        } else if case .posix(let code) = error, code == .ECONNREFUSED {
+                            state.finish(with: .failure(StreamError.hostOffline(hostName: displayName)))
+                        }
                     case .cancelled:
                         state.finish(with: .failure(CancellationError()))
                     default:
@@ -298,6 +281,32 @@ private enum SingleShotNWHTTPClient {
         } onCancel: {
             state.cancelFromCaller()
         }
+    }
+
+    private static func tlsParameters(pinnedServerCertDER: Data?, clientIdentity: SecIdentity?) -> NWParameters {
+        let tls = NWProtocolTLS.Options()
+        let options = tls.securityProtocolOptions
+
+        if let clientIdentity, let identity = sec_identity_create(clientIdentity) {
+            sec_protocol_options_set_local_identity(options, identity)
+        }
+
+        let pinned = pinnedServerCertDER
+        sec_protocol_options_set_verify_block(options, { _, secTrust, complete in
+            guard let pinned, !pinned.isEmpty else {
+                complete(false)
+                return
+            }
+            let trust = sec_trust_copy_ref(secTrust).takeRetainedValue()
+            guard let chain = SecTrustCopyCertificateChain(trust) as? [SecCertificate],
+                  let leaf = chain.first else {
+                complete(false)
+                return
+            }
+            complete((SecCertificateCopyData(leaf) as Data) == pinned)
+        }, DispatchQueue(label: "com.patrickhere.starlight.singleshot.verify"))
+
+        return NWParameters(tls: tls, tcp: NWProtocolTCP.Options())
     }
 
     private struct ParsedHeaders {
@@ -363,53 +372,6 @@ private enum SingleShotNWHTTPClient {
     }
 }
 
-private final class HostTLSDelegate: NSObject, URLSessionDelegate, @unchecked Sendable {
-    private let pinnedServerCertDER: Data?
-    private let clientIdentity: SecIdentity?
-
-    init(pinnedServerCertDER: Data?, clientIdentity: SecIdentity?) {
-        self.pinnedServerCertDER = pinnedServerCertDER
-        self.clientIdentity = clientIdentity
-    }
-
-    func urlSession(
-        _ session: URLSession,
-        didReceive challenge: URLAuthenticationChallenge,
-        completionHandler: @escaping @Sendable (URLSession.AuthChallengeDisposition, URLCredential?) -> Void
-    ) {
-        let method = challenge.protectionSpace.authenticationMethod
-
-        if method == NSURLAuthenticationMethodClientCertificate {
-            if let identity = clientIdentity {
-                completionHandler(.useCredential, URLCredential(identity: identity, certificates: nil, persistence: .none))
-            } else {
-                completionHandler(.performDefaultHandling, nil)
-            }
-            return
-        }
-
-        if method == NSURLAuthenticationMethodServerTrust,
-           let trust = challenge.protectionSpace.serverTrust {
-            guard let pinnedDER = pinnedServerCertDER,
-                  !pinnedDER.isEmpty,
-                  let certs = SecTrustCopyCertificateChain(trust) as? [SecCertificate],
-                  let leaf = certs.first else {
-                completionHandler(.cancelAuthenticationChallenge, nil)
-                return
-            }
-            let leafDER = SecCertificateCopyData(leaf) as Data
-            if leafDER == pinnedDER {
-                completionHandler(.useCredential, URLCredential(trust: trust))
-            } else {
-                completionHandler(.cancelAuthenticationChallenge, nil)
-            }
-            return
-        }
-
-        completionHandler(.performDefaultHandling, nil)
-    }
-}
-
 struct ResolvedServerInfo: Equatable, Sendable {
     let info: ServerInfo
     let endpoint: HostAddress
@@ -434,7 +396,7 @@ final class HostHTTPClient: Sendable {
     private let memory = EndpointMemory()
 
     init(
-        transport: any HostTransport = URLSessionHostTransport(),
+        transport: any HostTransport = NWHostTransport(),
         identityStore: ClientIdentityStore = ClientIdentityStore()
     ) {
         self.transport = transport
@@ -444,7 +406,7 @@ final class HostHTTPClient: Sendable {
     static func shouldTryNextEndpoint(after error: Error) -> Bool {
         guard let streamError = error as? StreamError else { return false }
         switch streamError {
-        case .hostOffline, .connectionFailed, .invalidAddress: return true
+        case .hostOffline, .invalidAddress: return true
         default: return false
         }
     }
@@ -772,8 +734,6 @@ final class HostHTTPClient: Sendable {
             throw StreamError.cancelled
         } catch let error as StreamError {
             throw error
-        } catch let urlError as URLError {
-            throw StreamError.fromPairing(urlError: urlError, hostName: host.name, overHTTPS: useHTTPS)
         } catch {
             throw StreamError.hostOffline(hostName: host.name)
         }
@@ -813,8 +773,6 @@ final class HostHTTPClient: Sendable {
             throw StreamError.cancelled
         } catch let error as StreamError {
             throw error
-        } catch let urlError as URLError {
-            throw StreamError.from(urlError: urlError, hostName: host.name, overHTTPS: useHTTPS)
         } catch {
             throw StreamError.hostOffline(hostName: host.name)
         }

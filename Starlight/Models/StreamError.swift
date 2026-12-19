@@ -11,7 +11,6 @@ enum StreamError: LocalizedError, Equatable, Sendable {
     case invalidAddress(String)
     case invalidResponse(String)
     case serverError(code: Int, message: String)
-    case connectionFailed(hostName: String, detail: String)
     case cancelled
 
     var title: String {
@@ -28,7 +27,7 @@ enum StreamError: LocalizedError, Equatable, Sendable {
             return "Pairing Failed"
         case .invalidAddress:
             return "Invalid Address"
-        case .invalidResponse, .serverError, .connectionFailed:
+        case .invalidResponse, .serverError:
             return "Connection Error"
         case .cancelled:
             return "Cancelled"
@@ -63,41 +62,9 @@ enum StreamError: LocalizedError, Equatable, Sendable {
             return "The host returned an unexpected response (\(detail))."
         case .serverError(_, let message):
             return message
-        case .connectionFailed(let hostName, let detail):
-            return "Couldn't connect to \(hostName): \(detail)"
         case .cancelled:
             return "The operation was cancelled."
         }
-    }
-
-    static func from(urlError: URLError, hostName: String, overHTTPS: Bool) -> StreamError {
-        switch urlError.code {
-        case .cancelled:
-            return .cancelled
-        case .timedOut, .cannotFindHost, .cannotConnectToHost, .networkConnectionLost, .notConnectedToInternet, .dnsLookupFailed:
-            return .hostOffline(hostName: hostName)
-        case .clientCertificateRejected, .clientCertificateRequired:
-            return overHTTPS
-                ? .notPaired(hostName: hostName)
-                : .connectionFailed(hostName: hostName, detail: describe(urlError))
-        case .secureConnectionFailed, .serverCertificateUntrusted, .serverCertificateHasBadDate,
-             .serverCertificateHasUnknownRoot, .serverCertificateNotYetValid:
-            return overHTTPS
-                ? .notPaired(hostName: hostName)
-                : .connectionFailed(hostName: hostName, detail: describe(urlError))
-        default:
-            return .connectionFailed(hostName: hostName, detail: describe(urlError))
-        }
-    }
-
-    static func fromPairing(urlError: URLError, hostName: String, overHTTPS: Bool) -> StreamError {
-        let mapped = from(urlError: urlError, hostName: hostName, overHTTPS: overHTTPS)
-        guard case .notPaired = mapped else { return mapped }
-        return .pairingFailed(reason: "Couldn't reach \(hostName) over a secure connection: \(describe(urlError))")
-    }
-
-    private static func describe(_ urlError: URLError) -> String {
-        "\(urlError.localizedDescription) (\(urlError.code.rawValue))"
     }
 
     static func from(moonlightStage: Int32, errorCode: Int32, hostName: String) -> StreamError {

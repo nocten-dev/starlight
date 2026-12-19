@@ -128,12 +128,8 @@ final class ApplePlatformCryptoTests: XCTestCase {
     }
 
     func testStreamErrorMappingsArePlainLanguage() {
-        let offline = StreamError.from(urlError: URLError(.cannotConnectToHost), hostName: "Desk PC", overHTTPS: false)
-        XCTAssertEqual(offline, .hostOffline(hostName: "Desk PC"))
-        XCTAssertEqual(offline.title, "Host Offline")
-
-        let notPaired = StreamError.from(urlError: URLError(.clientCertificateRejected), hostName: "Desk PC", overHTTPS: true)
-        XCTAssertEqual(notPaired, .notPaired(hostName: "Desk PC"))
+        XCTAssertEqual(StreamError.hostOffline(hostName: "Desk PC").title, "Host Offline")
+        XCTAssertEqual(StreamError.notPaired(hostName: "Desk PC").title, "Host Not Paired")
 
         let blocked = StreamError.from(terminationCode: ML_ERROR_NO_VIDEO_TRAFFIC)
         XCTAssertEqual(blocked.title, "Network Ports Blocked")
