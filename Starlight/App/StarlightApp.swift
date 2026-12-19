@@ -31,16 +31,7 @@ private struct RootContentView: View {
                 ContentUnavailableView {
                     Label("Select a Host", systemImage: "desktopcomputer")
                 } description: {
-                    Text("Choose a PC from the list or add a new host to browse apps and start streaming.")
-                } actions: {
-                    if model.hosts.isEmpty {
-                        Button {
-                            model.isShowingAddHost = true
-                        } label: {
-                            Label("Add Host", systemImage: "plus")
-                        }
-                        .buttonStyle(.borderedProminent)
-                    }
+                    Text("Choose a PC from the list to browse apps and start streaming.")
                 }
             }
         }
