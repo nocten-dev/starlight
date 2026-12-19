@@ -68,4 +68,37 @@ final class StreamPoseFramesTests: XCTestCase {
         XCTAssertEqual(frames.video, CGRect(x: 0, y: 0, width: 669, height: 475.5))
         XCTAssertEqual(frames.controls, CGRect(x: 0, y: 475.5, width: 669, height: 475.5))
     }
+
+    func testEveryFrameStaysInsideTheWindowOnDuoSizes() {
+        let sizes = [
+            CGSize(width: 669, height: 951),
+            CGSize(width: 951, height: 669),
+            CGSize(width: 466, height: 678),
+            CGSize(width: 678, height: 466)
+        ]
+        let poses: [StreamPose] = [.overlay, .upright, .laptop, .book, .tent]
+        for size in sizes {
+            let bounds = CGRect(origin: .zero, size: size).insetBy(dx: -0.001, dy: -0.001)
+            let folds: [StreamFold?] = [
+                nil,
+                StreamFold(frame: CGRect(x: 0, y: size.height / 2 - 20, width: size.width, height: 41), isActive: true),
+                StreamFold(frame: CGRect(x: 0, y: size.height / 2 - 20, width: size.width, height: 41), isActive: false),
+                StreamFold(frame: CGRect(x: size.width / 2 - 20, y: 0, width: 41, height: size.height), isActive: true),
+                StreamFold(frame: CGRect(x: size.width / 2 - 20, y: 0, width: 41, height: size.height), isActive: false)
+            ]
+            for pose in poses {
+                for fold in folds {
+                    for hasRail in [true, false] {
+                        let frames = StreamPoseResolver.frames(for: pose, inputs: inputs(size: size, fold: fold), hasRail: hasRail)
+                        let context = "\(pose) \(size) fold=\(String(describing: fold)) rail=\(hasRail)"
+                        XCTAssertTrue(bounds.contains(frames.video), "video \(frames.video) outside \(context)")
+                        XCTAssertTrue(bounds.contains(frames.controls), "controls \(frames.controls) outside \(context)")
+                        if let railFrame = frames.rail {
+                            XCTAssertTrue(bounds.contains(railFrame), "rail \(railFrame) outside \(context)")
+                        }
+                    }
+                }
+            }
+        }
+    }
 }

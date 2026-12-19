@@ -98,15 +98,16 @@ struct StreamView: View {
         )
     }
 
-    private func videoSurface(_ session: MoonlightSession) -> some View {
-        ZStack {
-            VideoDisplayView(scalingMode: scalingMode) { layer in
+    private func videoSurface(_ session: MoonlightSession, pose: StreamPose) -> some View {
+        let scaling = StreamVideoScaling.effective(pose: pose, setting: scalingMode)
+        return ZStack {
+            VideoDisplayView(scalingMode: scaling) { layer in
                 session.attach(displayLayer: layer)
             }
 
             #if DEBUG
             if model.demoStream {
-                StreamDemoVideoCard()
+                StreamDemoVideoCard(scalingMode: scaling)
                     .allowsHitTesting(false)
             }
             #endif
@@ -131,6 +132,7 @@ struct StreamView: View {
                 .frame(width: 0, height: 0)
                 .allowsHitTesting(false)
         }
+        .clipped()
     }
 
     var body: some View {
@@ -167,7 +169,7 @@ struct StreamView: View {
                         )
 
                         layout {
-                            videoSurface(session)
+                            videoSurface(session, pose: activePose)
                                 .streamRole(.video)
 
                             if activePose == .laptop || activePose == .book {

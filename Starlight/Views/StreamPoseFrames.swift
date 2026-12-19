@@ -39,6 +39,7 @@ extension StreamPoseResolver {
     }
 
     private static func horizontalHalves(bounds: CGRect, fold: StreamFold?) -> (top: CGRect, bottom: CGRect) {
+        let fold = fold.flatMap { $0.axis == .horizontal ? $0 : nil }
         let mid = fold?.frame.midY ?? bounds.midY
         let gap = fold.map { $0.isActive ? $0.frame.height : 0 } ?? 0
         let topHeight = max(0, mid - gap / 2)
@@ -50,6 +51,7 @@ extension StreamPoseResolver {
     }
 
     private static func verticalHalves(bounds: CGRect, fold: StreamFold?) -> (leading: CGRect, trailing: CGRect) {
+        let fold = fold.flatMap { $0.axis == .vertical ? $0 : nil }
         let mid = fold?.frame.midX ?? bounds.midX
         let gap = fold.map { $0.isActive ? $0.frame.width : 0 } ?? 0
         let leadingWidth = max(0, mid - gap / 2)
