@@ -1,5 +1,6 @@
 import CoreGraphics
 import Foundation
+import GameController
 import Security
 
 struct HostHTTPRequest: @unchecked Sendable {
@@ -169,6 +170,33 @@ final class HostHTTPClient: Sendable {
         )
     }
 
+    static func controllerMask(connectedPhysicalCount: Int, settings: StreamSettings) -> Int {
+        let physicalSlots: Int
+        if connectedPhysicalCount <= 0 {
+            physicalSlots = 0
+        } else if settings.multiController {
+            physicalSlots = min(connectedPhysicalCount, 16)
+        } else {
+            physicalSlots = 1
+        }
+
+        var mask = physicalSlots > 0 ? ((1 << physicalSlots) - 1) : 0
+        switch settings.onScreenControls {
+        case .off:
+            break
+        case .auto:
+            if mask == 0 {
+                mask = 1
+            }
+        case .simple, .full:
+            if physicalSlots < 16 {
+                let oscSlot = settings.multiController ? physicalSlots : 0
+                mask |= (1 << oscSlot)
+            }
+        }
+        return mask
+    }
+
     func launchOrResumeApp(
         host: Host,
         appId: Int,
@@ -176,6 +204,7 @@ final class HostHTTPClient: Sendable {
         nativeSize: CGSize,
         safeAreaSize: CGSize? = nil,
         hdrRequested: Bool = false,
+        connectedControllerCount: Int? = nil,
         riKeyHex: String,
         riKeyId: UInt32,
         isResume: Bool
@@ -210,12 +239,17 @@ final class HostHTTPClient: Sendable {
             ])
         }
 
+        let physicalCount = connectedControllerCount
+            ?? GCController.controllers().filter { $0.extendedGamepad != nil }.count
+        let gcMask = Self.controllerMask(connectedPhysicalCount: physicalCount, settings: settings)
+        let gcPersist = settings.multiController ? "0" : "1"
+
         items.append(contentsOf: [
             URLQueryItem(name: "localAudioPlayMode", value: settings.playAudioOnPC ? "1" : "0"),
             URLQueryItem(name: "surroundAudioInfo", value: String(settings.audioChannels.surroundAudioInfoParameter)),
-            URLQueryItem(name: "remoteControllersBitmap", value: "1"),
-            URLQueryItem(name: "gcmap", value: "1"),
-            URLQueryItem(name: "gcpersist", value: "1")
+            URLQueryItem(name: "remoteControllersBitmap", value: String(gcMask)),
+            URLQueryItem(name: "gcmap", value: String(gcMask)),
+            URLQueryItem(name: "gcpersist", value: gcPersist)
         ])
 
         if let extraParams = LiGetLaunchUrlQueryParameters() {

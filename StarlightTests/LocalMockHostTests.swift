@@ -342,6 +342,24 @@ final class LocalMockHostTests: XCTestCase {
         XCTAssertEqual(info.hostname, "LoopbackPC")
         XCTAssertEqual(info.uniqueId, "LOOPBACK00000001")
     }
+
+    func testControllerMaskMatchesConnectedControllersAndSettings() {
+        var settings = StreamSettings.default
+        settings.multiController = true
+        settings.onScreenControls = .off
+        XCTAssertEqual(HostHTTPClient.controllerMask(connectedPhysicalCount: 0, settings: settings), 0)
+        XCTAssertEqual(HostHTTPClient.controllerMask(connectedPhysicalCount: 2, settings: settings), 0b11)
+
+        settings.onScreenControls = .auto
+        XCTAssertEqual(HostHTTPClient.controllerMask(connectedPhysicalCount: 0, settings: settings), 0b1)
+        XCTAssertEqual(HostHTTPClient.controllerMask(connectedPhysicalCount: 2, settings: settings), 0b11)
+
+        settings.onScreenControls = .full
+        XCTAssertEqual(HostHTTPClient.controllerMask(connectedPhysicalCount: 2, settings: settings), 0b111)
+
+        settings.multiController = false
+        XCTAssertEqual(HostHTTPClient.controllerMask(connectedPhysicalCount: 3, settings: settings), 0b1)
+    }
 }
 
 private final class LocalLoopbackHTTPServer: @unchecked Sendable {
