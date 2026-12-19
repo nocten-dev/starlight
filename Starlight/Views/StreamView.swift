@@ -89,15 +89,6 @@ struct StreamView: View {
         }
     }
 
-    private func shouldShowOnScreenControls(for session: MoonlightSession) -> Bool {
-        guard session.state == .streaming else { return false }
-        switch model.settings.onScreenControls {
-        case .off: return false
-        case .auto: return session.connectedControllerCount == 0
-        case .simple, .full: return true
-        }
-    }
-
     var body: some View {
         GeometryReader { proxy in
             let foldPresent = StreamOrientationPolicy.foldPresent(
@@ -130,9 +121,14 @@ struct StreamView: View {
                             videoSurface(session)
                                 .streamRole(.video)
 
-                            if shouldShowOnScreenControls(for: session) {
+                            if let level = StreamControlsPolicy.gamepadLevel(
+                                pose: activePose,
+                                setting: model.settings.onScreenControls,
+                                streaming: session.state == .streaming,
+                                controllerCount: session.connectedControllerCount
+                            ) {
                                 OnScreenControlsView(
-                                    level: model.settings.onScreenControls,
+                                    level: level,
                                     swapABXY: model.settings.swapABXYButtons,
                                     physicalGamepadMask: session.activePhysicalGamepadMask,
                                     multiController: model.settings.multiController
