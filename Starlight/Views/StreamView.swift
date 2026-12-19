@@ -68,7 +68,8 @@ struct StreamView: View {
             pose: pose,
             setting: model.settings.onScreenControls,
             streaming: session.state == .streaming,
-            controllerCount: session.connectedControllerCount
+            controllerCount: session.connectedControllerCount,
+            overlayRevealed: railRevealedByTouch
         ) {
             OnScreenControlsView(
                 level: level,
@@ -147,10 +148,15 @@ struct StreamView: View {
                     GeometryReader { full in
                         let inputs = StreamPoseInputs(proxy: full, hinge: hinge)
                         let activePose = StreamPoseResolver.resolve(inputs, previous: pose)
+                        let railVisible = StreamControlsPolicy.showsRail(
+                            pose: activePose,
+                            railState: railState,
+                            overlayRevealed: railRevealedByTouch
+                        )
                         let layout = StreamPoseLayouts.make(
                             for: activePose,
                             fold: inputs.fold,
-                            hasRail: railState != .hidden
+                            hasRail: railVisible
                         )
 
                         layout {
@@ -189,7 +195,7 @@ struct StreamView: View {
                             )
                             .streamRole(.hud)
 
-                            if railState != .hidden {
+                            if railVisible {
                                 StreamSideRailView(
                                     displayState: railState,
                                     showSoftwareKeyboard: $showSoftwareKeyboard,

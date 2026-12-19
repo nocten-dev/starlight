@@ -6,9 +6,16 @@ final class StreamControlsPolicyTests: XCTestCase {
         _ pose: StreamPose,
         _ setting: OnScreenControlsLevel,
         streaming: Bool = true,
-        controllers: Int = 0
+        controllers: Int = 0,
+        revealed: Bool = false
     ) -> OnScreenControlsLevel? {
-        StreamControlsPolicy.gamepadLevel(pose: pose, setting: setting, streaming: streaming, controllerCount: controllers)
+        StreamControlsPolicy.gamepadLevel(
+            pose: pose,
+            setting: setting,
+            streaming: streaming,
+            controllerCount: controllers,
+            overlayRevealed: revealed
+        )
     }
 
     func testOverlayFollowsTheSettingLikeBefore() {
@@ -42,7 +49,22 @@ final class StreamControlsPolicyTests: XCTestCase {
         }
     }
 
-    func testTentShowsNoGamepad() {
+    func testTentHidesTheGamepadUntilTouched() {
         XCTAssertNil(level(.tent, .full))
+        XCTAssertNil(level(.tent, .auto, controllers: 1, revealed: true))
+        XCTAssertEqual(level(.tent, .full, revealed: true), .full)
+        XCTAssertEqual(level(.tent, .auto, revealed: true), .auto)
+        XCTAssertNil(level(.tent, .off, revealed: true))
+        XCTAssertNil(level(.tent, .full, streaming: false, revealed: true))
+    }
+
+    func testTentRailOverlaysOnlyWhileRevealed() {
+        typealias Policy = StreamControlsPolicy
+        XCTAssertFalse(Policy.showsRail(pose: .tent, railState: .dimmed, overlayRevealed: false))
+        XCTAssertTrue(Policy.showsRail(pose: .tent, railState: .visible, overlayRevealed: true))
+        XCTAssertFalse(Policy.showsRail(pose: .tent, railState: .hidden, overlayRevealed: true))
+        XCTAssertTrue(Policy.showsRail(pose: .laptop, railState: .dimmed, overlayRevealed: false))
+        XCTAssertTrue(Policy.showsRail(pose: .overlay, railState: .visible, overlayRevealed: false))
+        XCTAssertFalse(Policy.showsRail(pose: .overlay, railState: .hidden, overlayRevealed: false))
     }
 }
