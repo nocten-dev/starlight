@@ -134,137 +134,158 @@ final class VideoDecoder: @unchecked Sendable {
     }
 
     func setup(videoFormat: Int32, width: Int32, height: Int32) -> Int32 {
-        lock.lock()
-        defer { lock.unlock() }
-
-        teardownLocked()
-        self.videoFormat = videoFormat
-        self.width = Int(width)
-        self.height = Int(height)
-        self.needsIDR = true
-        self.receivedFrameCount = 0
-        self.renderedFrameCount = 0
-        self.droppedFrameCount = 0
-        self.totalFrameCount = 0
-        self.windowDroppedCount = 0
-        self.lastMetricsWindowTime = CFAbsoluteTimeGetCurrent()
-        self.lastReceivedFPS = 0
-        self.lastRenderedFPS = 0
-        self.smoothedDecodeMs = 0
+        let oldSession: VTDecompressionSession? = lock.withLock {
+            let previous = teardownLocked()
+            self.videoFormat = videoFormat
+            self.width = Int(width)
+            self.height = Int(height)
+            self.needsIDR = true
+            self.receivedFrameCount = 0
+            self.renderedFrameCount = 0
+            self.droppedFrameCount = 0
+            self.totalFrameCount = 0
+            self.windowDroppedCount = 0
+            self.lastMetricsWindowTime = CFAbsoluteTimeGetCurrent()
+            self.lastReceivedFPS = 0
+            self.lastRenderedFPS = 0
+            self.smoothedDecodeMs = 0
+            return previous
+        }
+        Self.invalidateSessionUnlocked(oldSession)
         return 0
     }
 
     func cleanup() {
-        lock.lock()
-        teardownLocked()
-        lock.unlock()
+        let oldSession = lock.withLock {
+            teardownLocked()
+        }
+        Self.invalidateSessionUnlocked(oldSession)
     }
 
     func submitDecodeUnit(_ decodeUnit: UnsafeMutablePointer<DECODE_UNIT>) -> Int32 {
-        lock.lock()
-        defer { lock.unlock() }
-
         let du = decodeUnit.pointee
-        receivedFrameCount += 1
-        totalFrameCount += 1
-        updateMetricsWindowLocked()
+        let isAV1 = (lock.withLock { videoFormat } & VIDEO_FORMAT_MASK_AV1) != 0
 
-        let isAV1 = (videoFormat & VIDEO_FORMAT_MASK_AV1) != 0
+        let prepared: (payload: Data, formatDesc: CMVideoFormatDescription, session: VTDecompressionSession, rtpTimestamp: UInt32)?
+        let oldSessionToInvalidate: VTDecompressionSession?
+
         if isAV1 {
-            return submitAV1DecodeUnitLocked(du)
-        }
-
-        var pictureNALUs: [Data] = []
-        var sawParameterSet = false
-
-        var current = du.bufferList
-        while let entryPtr = current {
-            let entry = entryPtr.pointee
-            if entry.length > 0, let rawData = entry.data {
-                let data = Data(bytes: rawData, count: Int(entry.length))
-                let nalus = Self.splitAnnexBNALUs(data)
-                switch entry.bufferType {
-                case BUFFER_TYPE_VPS, BUFFER_TYPE_SPS, BUFFER_TYPE_PPS:
-                    if let nalu = nalus.first, !nalu.isEmpty {
-                        parameterSets[entry.bufferType] = nalu
-                        sawParameterSet = true
-                    }
-                default:
-                    pictureNALUs.append(contentsOf: nalus)
+            var frameData = Data(capacity: max(0, Int(du.fullLength)))
+            var current = du.bufferList
+            while let entryPtr = current {
+                let entry = entryPtr.pointee
+                if entry.length > 0, let rawData = entry.data {
+                    frameData.append(Data(bytes: rawData, count: Int(entry.length)))
                 }
+                current = entry.next
             }
-            current = entry.next
-        }
+            guard !frameData.isEmpty else { return DR_OK }
 
-        if du.frameType == FRAME_TYPE_IDR && sawParameterSet {
-            if !configureH264OrHEVCDecoderLocked() {
-                needsIDR = true
-                return DR_NEED_IDR
+            let result = lock.withLock { () -> (Int32?, (Data, CMVideoFormatDescription, VTDecompressionSession, UInt32)?, VTDecompressionSession?) in
+                receivedFrameCount += 1
+                totalFrameCount += 1
+                updateMetricsWindowLocked()
+
+                var staleSession: VTDecompressionSession?
+                if du.frameType == FRAME_TYPE_IDR {
+                    let (ok, previous) = configureAV1DecoderLocked(idrFrameData: frameData)
+                    staleSession = previous
+                    if !ok {
+                        needsIDR = true
+                        return (DR_NEED_IDR, nil, staleSession)
+                    }
+                    needsIDR = false
+                }
+
+                if needsIDR || decompressionSession == nil || formatDescription == nil {
+                    droppedFrameCount += 1
+                    windowDroppedCount += 1
+                    return (DR_NEED_IDR, nil, staleSession)
+                }
+
+                guard let formatDesc = formatDescription, let session = decompressionSession else {
+                    return (DR_OK, nil, staleSession)
+                }
+                return (nil, (frameData, formatDesc, session, du.rtpTimestamp), staleSession)
             }
-            needsIDR = false
+
+            Self.invalidateSessionUnlocked(result.2)
+            if let earlyReturn = result.0 { return earlyReturn }
+            prepared = result.1
+            oldSessionToInvalidate = nil
+        } else {
+            var pictureNALUs: [Data] = []
+            var newParamSets: [Int32: Data] = [:]
+
+            var current = du.bufferList
+            while let entryPtr = current {
+                let entry = entryPtr.pointee
+                if entry.length > 0, let rawData = entry.data {
+                    let data = Data(bytes: rawData, count: Int(entry.length))
+                    let nalus = Self.splitAnnexBNALUs(data)
+                    switch entry.bufferType {
+                    case BUFFER_TYPE_VPS, BUFFER_TYPE_SPS, BUFFER_TYPE_PPS:
+                        if let nalu = nalus.first, !nalu.isEmpty {
+                            newParamSets[entry.bufferType] = nalu
+                        }
+                    default:
+                        pictureNALUs.append(contentsOf: nalus)
+                    }
+                }
+                current = entry.next
+            }
+
+            let result = lock.withLock { () -> (Int32?, (Data, CMVideoFormatDescription, VTDecompressionSession, UInt32)?, VTDecompressionSession?) in
+                receivedFrameCount += 1
+                totalFrameCount += 1
+                updateMetricsWindowLocked()
+
+                for (k, v) in newParamSets {
+                    parameterSets[k] = v
+                }
+
+                var staleSession: VTDecompressionSession?
+                if du.frameType == FRAME_TYPE_IDR && !newParamSets.isEmpty {
+                    let (ok, previous) = configureH264OrHEVCDecoderLocked()
+                    staleSession = previous
+                    if !ok {
+                        needsIDR = true
+                        return (DR_NEED_IDR, nil, staleSession)
+                    }
+                    needsIDR = false
+                }
+
+                if needsIDR || decompressionSession == nil || formatDescription == nil {
+                    droppedFrameCount += 1
+                    windowDroppedCount += 1
+                    return (DR_NEED_IDR, nil, staleSession)
+                }
+
+                guard !pictureNALUs.isEmpty,
+                      let formatDesc = formatDescription,
+                      let session = decompressionSession else {
+                    return (DR_OK, nil, staleSession)
+                }
+                let avccPayload = Self.packLengthPrefixedNALUs(pictureNALUs)
+                return (nil, (avccPayload, formatDesc, session, du.rtpTimestamp), staleSession)
+            }
+
+            oldSessionToInvalidate = result.2
+            Self.invalidateSessionUnlocked(oldSessionToInvalidate)
+            if let earlyReturn = result.0 { return earlyReturn }
+            prepared = result.1
         }
 
-        if needsIDR || decompressionSession == nil || formatDescription == nil {
-            droppedFrameCount += 1
-            windowDroppedCount += 1
-            return DR_NEED_IDR
-        }
-
-        guard !pictureNALUs.isEmpty,
-              let formatDesc = formatDescription,
-              let session = decompressionSession else {
-            return DR_OK
-        }
-
-        let avccPayload = Self.packLengthPrefixedNALUs(pictureNALUs)
-        return decodeEncodedPayloadLocked(
-            payload: avccPayload,
-            formatDescription: formatDesc,
-            session: session,
-            rtpTimestamp: du.rtpTimestamp
+        guard let prepared else { return DR_OK }
+        return decodeEncodedPayloadUnlocked(
+            payload: prepared.payload,
+            formatDescription: prepared.formatDesc,
+            session: prepared.session,
+            rtpTimestamp: prepared.rtpTimestamp
         )
     }
 
-    private func submitAV1DecodeUnitLocked(_ du: DECODE_UNIT) -> Int32 {
-        var frameData = Data(capacity: max(0, Int(du.fullLength)))
-        var current = du.bufferList
-        while let entryPtr = current {
-            let entry = entryPtr.pointee
-            if entry.length > 0, let rawData = entry.data {
-                frameData.append(Data(bytes: rawData, count: Int(entry.length)))
-            }
-            current = entry.next
-        }
-
-        guard !frameData.isEmpty else { return DR_OK }
-
-        if du.frameType == FRAME_TYPE_IDR {
-            if !configureAV1DecoderLocked(idrFrameData: frameData) {
-                needsIDR = true
-                return DR_NEED_IDR
-            }
-            needsIDR = false
-        }
-
-        if needsIDR || decompressionSession == nil || formatDescription == nil {
-            droppedFrameCount += 1
-            windowDroppedCount += 1
-            return DR_NEED_IDR
-        }
-
-        guard let formatDesc = formatDescription, let session = decompressionSession else {
-            return DR_OK
-        }
-
-        return decodeEncodedPayloadLocked(
-            payload: frameData,
-            formatDescription: formatDesc,
-            session: session,
-            rtpTimestamp: du.rtpTimestamp
-        )
-    }
-
-    private func decodeEncodedPayloadLocked(
+    private func decodeEncodedPayloadUnlocked(
         payload: Data,
         formatDescription: CMVideoFormatDescription,
         session: VTDecompressionSession,
@@ -279,32 +300,42 @@ final class VideoDecoder: @unchecked Sendable {
         }
 
         let submitTime = CFAbsoluteTimeGetCurrent()
-        let frameBox = DecodeFrameContext(decoder: self, submitTime: submitTime)
-        let refCon = Unmanaged.passRetained(frameBox).toOpaque()
-
         var infoFlags = VTDecodeInfoFlags()
-        let status = VTDecompressionSessionDecodeFrame(
+        let status = VTDecompressionSessionDecodeFrameWithOutputHandler(
             session,
             sampleBuffer: sampleBuffer,
             flags: [._EnableAsynchronousDecompression],
-            frameRefcon: refCon,
             infoFlagsOut: &infoFlags
-        )
+        ) { [weak self] decodeStatus, decodeInfoFlags, imageBuffer, presentationTimeStamp, _ in
+            guard let self else { return }
+            guard decodeStatus == noErr,
+                  !decodeInfoFlags.contains(.frameDropped),
+                  let imageBuffer else {
+                self.recordDroppedFrame()
+                return
+            }
+            self.handleDecodedFrame(
+                imageBuffer: imageBuffer,
+                presentationTimeStamp: presentationTimeStamp,
+                submitTime: submitTime
+            )
+        }
 
         if status != noErr {
-            Unmanaged<DecodeFrameContext>.fromOpaque(refCon).release()
-            droppedFrameCount += 1
-            windowDroppedCount += 1
-            needsIDR = true
+            lock.withLock {
+                droppedFrameCount += 1
+                windowDroppedCount += 1
+                needsIDR = true
+            }
             return DR_NEED_IDR
         }
 
         return DR_OK
     }
 
-    private func configureAV1DecoderLocked(idrFrameData: Data) -> Bool {
+    private func configureAV1DecoderLocked(idrFrameData: Data) -> (Bool, VTDecompressionSession?) {
         guard let seqHeader = AV1BitstreamParser.parseSequenceHeader(from: idrFrameData) else {
-            return false
+            return (false, nil)
         }
 
         var extensions: [CFString: Any] = [
@@ -343,13 +374,13 @@ final class VideoDecoder: @unchecked Sendable {
             formatDescriptionOut: &newFormatDesc
         )
         guard status == noErr, let formatDesc = newFormatDesc else {
-            return false
+            return (false, nil)
         }
 
         return installFormatDescriptionAndSessionLocked(formatDesc)
     }
 
-    private func configureH264OrHEVCDecoderLocked() -> Bool {
+    private func configureH264OrHEVCDecoderLocked() -> (Bool, VTDecompressionSession?) {
         let isHEVC = (videoFormat & VIDEO_FORMAT_MASK_H265) != 0
         var newFormatDesc: CMVideoFormatDescription?
 
@@ -357,7 +388,7 @@ final class VideoDecoder: @unchecked Sendable {
             guard let vps = parameterSets[BUFFER_TYPE_VPS],
                   let sps = parameterSets[BUFFER_TYPE_SPS],
                   let pps = parameterSets[BUFFER_TYPE_PPS] else {
-                return false
+                return (false, nil)
             }
 
             var extensions: [CFString: Any] = [:]
@@ -395,11 +426,11 @@ final class VideoDecoder: @unchecked Sendable {
                     }
                 }
             }
-            guard status == noErr else { return false }
+            guard status == noErr else { return (false, nil) }
         } else {
             guard let sps = parameterSets[BUFFER_TYPE_SPS],
                   let pps = parameterSets[BUFFER_TYPE_PPS] else {
-                return false
+                return (false, nil)
             }
             let status: OSStatus = sps.withUnsafeBytes { (spsBuf: UnsafeRawBufferPointer) -> OSStatus in
                 pps.withUnsafeBytes { (ppsBuf: UnsafeRawBufferPointer) -> OSStatus in
@@ -419,25 +450,23 @@ final class VideoDecoder: @unchecked Sendable {
                     )
                 }
             }
-            guard status == noErr else { return false }
+            guard status == noErr else { return (false, nil) }
         }
 
-        guard let formatDesc = newFormatDesc else { return false }
+        guard let formatDesc = newFormatDesc else { return (false, nil) }
         return installFormatDescriptionAndSessionLocked(formatDesc)
     }
 
-    private func installFormatDescriptionAndSessionLocked(_ formatDesc: CMVideoFormatDescription) -> Bool {
+    private func installFormatDescriptionAndSessionLocked(_ formatDesc: CMVideoFormatDescription) -> (Bool, VTDecompressionSession?) {
         formatDescription = formatDesc
 
         if let existing = decompressionSession,
            VTDecompressionSessionCanAcceptFormatDescription(existing, formatDescription: formatDesc) {
-            return true
+            return (true, nil)
         }
 
-        if let existing = decompressionSession {
-            VTDecompressionSessionInvalidate(existing)
-            decompressionSession = nil
-        }
+        let oldSession = decompressionSession
+        decompressionSession = nil
 
         let is10Bit = (videoFormat & VIDEO_FORMAT_MASK_10BIT) != 0 || hdrEnabled
         let pixelFormat: OSType = is10Bit
@@ -453,28 +482,29 @@ final class VideoDecoder: @unchecked Sendable {
             kCVPixelBufferMetalCompatibilityKey: true
         ]
 
-        var callbackRecord = VTDecompressionOutputCallbackRecord(
-            decompressionOutputCallback: videoToolboxOutputCallback,
-            decompressionOutputRefCon: nil
-        )
-
         var newSession: VTDecompressionSession?
         let createStatus = VTDecompressionSessionCreate(
             allocator: kCFAllocatorDefault,
             formatDescription: formatDesc,
             decoderSpecification: decoderSpec as CFDictionary,
             imageBufferAttributes: destinationAttrs as CFDictionary,
-            outputCallback: &callbackRecord,
+            outputCallback: nil,
             decompressionSessionOut: &newSession
         )
 
         guard createStatus == noErr, let session = newSession else {
-            return false
+            return (false, oldSession)
         }
 
         VTSessionSetProperty(session, key: kVTDecompressionPropertyKey_RealTime, value: kCFBooleanTrue)
         decompressionSession = session
-        return true
+        return (true, oldSession)
+    }
+
+    private static func invalidateSessionUnlocked(_ session: VTDecompressionSession?) {
+        guard let session else { return }
+        VTDecompressionSessionWaitForAsynchronousFrames(session)
+        VTDecompressionSessionInvalidate(session)
     }
 
     fileprivate func handleDecodedFrame(
@@ -681,11 +711,9 @@ final class VideoDecoder: @unchecked Sendable {
         return "H.264"
     }
 
-    private func teardownLocked() {
-        if let session = decompressionSession {
-            VTDecompressionSessionInvalidate(session)
-            decompressionSession = nil
-        }
+    private func teardownLocked() -> VTDecompressionSession? {
+        let oldSession = decompressionSession
+        decompressionSession = nil
         formatDescription = nil
         parameterSets.removeAll()
         needsIDR = true
@@ -700,6 +728,7 @@ final class VideoDecoder: @unchecked Sendable {
                 layer.preferredDynamicRange = .standard
             }
         }
+        return oldSession
     }
 
     static func splitAnnexBNALUs(_ data: Data) -> [Data] {
@@ -799,39 +828,4 @@ final class VideoDecoder: @unchecked Sendable {
         guard sbStatus == noErr else { return nil }
         return sampleBuffer
     }
-}
-
-private final class DecodeFrameContext {
-    weak var decoder: VideoDecoder?
-    let submitTime: CFAbsoluteTime
-
-    init(decoder: VideoDecoder, submitTime: CFAbsoluteTime) {
-        self.decoder = decoder
-        self.submitTime = submitTime
-    }
-}
-
-private func videoToolboxOutputCallback(
-    decompressionOutputRefCon: UnsafeMutableRawPointer?,
-    sourceFrameRefCon: UnsafeMutableRawPointer?,
-    status: OSStatus,
-    infoFlags: VTDecodeInfoFlags,
-    imageBuffer: CVImageBuffer?,
-    presentationTimeStamp: CMTime,
-    presentationDuration: CMTime
-) {
-    guard let sourceFrameRefCon else { return }
-    let ctx = Unmanaged<DecodeFrameContext>.fromOpaque(sourceFrameRefCon).takeRetainedValue()
-    guard let decoder = ctx.decoder else { return }
-    guard status == noErr,
-          !infoFlags.contains(.frameDropped),
-          let imageBuffer else {
-        decoder.recordDroppedFrame()
-        return
-    }
-    decoder.handleDecodedFrame(
-        imageBuffer: imageBuffer,
-        presentationTimeStamp: presentationTimeStamp,
-        submitTime: ctx.submitTime
-    )
 }
