@@ -53,6 +53,7 @@ final class VideoDecoder: @unchecked Sendable {
     private var framePacing: FramePacingMode = .lowestLatency
     private var formatDescription: CMVideoFormatDescription?
     private var decompressionSession: VTDecompressionSession?
+    private var sessionIs10Bit = false
     private var parameterSets: [Int32: Data] = [:]
     private var needsIDR = true
     private var timebaseAligned = false
@@ -471,15 +472,17 @@ final class VideoDecoder: @unchecked Sendable {
     private func installFormatDescriptionAndSessionLocked(_ formatDesc: CMVideoFormatDescription) -> (Bool, VTDecompressionSession?) {
         formatDescription = formatDesc
 
+        let is10Bit = (videoFormat & VIDEO_FORMAT_MASK_10BIT) != 0 || hdrEnabled
         if let existing = decompressionSession,
+           sessionIs10Bit == is10Bit,
            VTDecompressionSessionCanAcceptFormatDescription(existing, formatDescription: formatDesc) {
             return (true, nil)
         }
 
         let oldSession = decompressionSession
         decompressionSession = nil
+        sessionIs10Bit = false
 
-        let is10Bit = (videoFormat & VIDEO_FORMAT_MASK_10BIT) != 0 || hdrEnabled
         let pixelFormat: OSType = is10Bit
             ? kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange
             : kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
@@ -509,6 +512,7 @@ final class VideoDecoder: @unchecked Sendable {
 
         VTSessionSetProperty(session, key: kVTDecompressionPropertyKey_RealTime, value: kCFBooleanTrue)
         decompressionSession = session
+        sessionIs10Bit = is10Bit
         return (true, oldSession)
     }
 
@@ -736,6 +740,7 @@ final class VideoDecoder: @unchecked Sendable {
     private func teardownLocked() -> VTDecompressionSession? {
         let oldSession = decompressionSession
         decompressionSession = nil
+        sessionIs10Bit = false
         formatDescription = nil
         parameterSets.removeAll()
         needsIDR = true
