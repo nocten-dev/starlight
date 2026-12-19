@@ -114,7 +114,6 @@ struct SettingsView: View {
                     }
 
                     Toggle("Play Audio on PC", isOn: $draft.playAudioOnPC)
-                    LabeledContent("Audio Fallback", value: "Continue Muted")
                 } header: {
                     Text("Audio")
                 } footer: {
