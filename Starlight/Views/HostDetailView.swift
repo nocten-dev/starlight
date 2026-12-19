@@ -153,49 +153,66 @@ struct HostDetailView: View {
         .searchToolbarBehavior(.minimize)
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
-                if model.hiddenCount(for: host.id) > 0 || showHiddenApps {
-                    Button {
-                        showHiddenApps.toggle()
-                    } label: {
-                        Label(
-                            showHiddenApps ? "Hide Hidden Apps" : "Show Hidden Apps",
-                            systemImage: showHiddenApps ? "eye.fill" : "eye.slash"
-                        )
+                ForEach(
+                    HostRailPolicy.hostDetailItems(
+                        for: host,
+                        hiddenAppCount: model.hiddenCount(for: host.id),
+                        showingHiddenApps: showHiddenApps,
+                        isRefreshing: model.refreshingHosts
+                    )
+                ) { item in
+                    switch item {
+                    case .wakePC:
+                        Button {
+                            Task { await model.wakeHost(host) }
+                        } label: {
+                            Label("Wake PC", systemImage: "power")
+                        }
+                    case .pairHost:
+                        Button {
+                            model.pairingTargetHost = host
+                        } label: {
+                            Label("Pair Host", systemImage: "lock.shield")
+                        }
+                    case .resumeApp:
+                        Button {
+                            let target = runningApp ?? StreamApp(
+                                id: host.currentGameId,
+                                title: "Running App",
+                                isHDRSupported: false
+                            )
+                            model.launchOrResume(host: host, app: target)
+                        } label: {
+                            Label("Resume App", systemImage: "play.fill")
+                        }
+                    case .quitApp:
+                        Button(role: .destructive) {
+                            showQuitConfirmation = true
+                        } label: {
+                            Label("Quit Running App", systemImage: "xmark.circle")
+                        }
+                    case .toggleHiddenApps:
+                        Button {
+                            showHiddenApps.toggle()
+                        } label: {
+                            Label(
+                                showHiddenApps ? "Hide Hidden Apps" : "Show Hidden Apps",
+                                systemImage: showHiddenApps ? "eye.fill" : "eye.slash"
+                            )
+                        }
+                    case .refresh:
+                        Button {
+                            Task { await model.refreshHost(host.id) }
+                        } label: {
+                            Label("Refresh", systemImage: "arrow.clockwise")
+                        }
+                    case .renameHost:
+                        Button {
+                            model.beginRenameHost(host)
+                        } label: {
+                            Label("Rename Host", systemImage: "pencil")
+                        }
                     }
-                }
-
-                if host.state == .offline && host.macAddress != nil {
-                    Button {
-                        Task { await model.wakeHost(host) }
-                    } label: {
-                        Label("Wake PC", systemImage: "power")
-                    }
-                }
-
-                Button {
-                    Task { await model.refreshHost(host.id) }
-                } label: {
-                    Label("Refresh", systemImage: "arrow.clockwise")
-                }
-
-                Button {
-                    model.beginRenameHost(host)
-                } label: {
-                    Label("Rename Host", systemImage: "pencil")
-                }
-
-                if !host.isPaired {
-                    Button {
-                        model.pairingTargetHost = host
-                    } label: {
-                        Label("Pair Host", systemImage: "lock.shield")
-                    }
-                }
-
-                Button {
-                    model.isShowingSettings = true
-                } label: {
-                    Label("Stream Settings", systemImage: "slider.horizontal.3")
                 }
             }
         }

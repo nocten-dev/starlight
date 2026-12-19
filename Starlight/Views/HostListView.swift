@@ -163,24 +163,28 @@ struct HostListView: View {
             }
 
             ToolbarItemGroup(placement: .topBarTrailing) {
-                Button {
-                    Task { await model.runNetworkTest() }
-                } label: {
-                    Label("Test Network", systemImage: "network")
-                }
-                .disabled(model.isRunningNetworkTest)
-
-                Button {
-                    Task { await model.refreshAllHosts() }
-                } label: {
-                    Label("Refresh Hosts", systemImage: "arrow.clockwise")
-                }
-                .disabled(model.refreshingHosts || model.hosts.isEmpty)
-
-                Button {
-                    model.isShowingAddHost = true
-                } label: {
-                    Label("Add Host", systemImage: "plus")
+                ForEach(
+                    HostRailPolicy.hostListTrailingItems(
+                        hostCount: model.hosts.count,
+                        isRefreshing: model.refreshingHosts
+                    )
+                ) { item in
+                    switch item {
+                    case .refresh:
+                        Button {
+                            Task { await model.refreshAllHosts() }
+                        } label: {
+                            Label("Refresh Hosts", systemImage: "arrow.clockwise")
+                        }
+                    case .addHost:
+                        Button {
+                            model.isShowingAddHost = true
+                        } label: {
+                            Label("Add Host", systemImage: "plus")
+                        }
+                    case .settings:
+                        EmptyView()
+                    }
                 }
             }
         }
