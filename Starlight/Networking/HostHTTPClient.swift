@@ -663,7 +663,7 @@ final class HostHTTPClient: Sendable {
         } catch let error as StreamError {
             throw error
         } catch let urlError as URLError {
-            throw StreamError.from(urlError: urlError, hostName: host.name)
+            throw StreamError.fromPairing(urlError: urlError, hostName: host.name, overHTTPS: useHTTPS)
         } catch {
             throw StreamError.hostOffline(hostName: host.name)
         }
@@ -704,7 +704,7 @@ final class HostHTTPClient: Sendable {
         } catch let error as StreamError {
             throw error
         } catch let urlError as URLError {
-            throw StreamError.from(urlError: urlError, hostName: host.name)
+            throw StreamError.from(urlError: urlError, hostName: host.name, overHTTPS: useHTTPS)
         } catch {
             throw StreamError.hostOffline(hostName: host.name)
         }

@@ -232,8 +232,13 @@ final class PairingService: @unchecked Sendable {
             if error is CancellationError {
                 throw StreamError.cancelled
             }
-            throw error
+            throw Self.pairingError(from: error, hostName: host.name)
         }
+    }
+
+    static func pairingError(from error: Error, hostName: String) -> Error {
+        guard let streamError = error as? StreamError, case .notPaired = streamError else { return error }
+        return StreamError.pairingFailed(reason: "\(hostName) rejected the pairing request over a secure connection. Start pairing again.")
     }
 
     private func basePairQuery(uniqueId: String) -> [URLQueryItem] {
