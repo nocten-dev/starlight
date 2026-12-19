@@ -487,7 +487,15 @@ final class MoonlightSession {
 
         do {
             var resolvedHost = host
-            if resolvedHost.appVersion?.isEmpty != false {
+            if resolvedHost.endpoints.count > 1 {
+                let resolved = try await httpClient.fetchServerInfoResolved(host: resolvedHost, useHTTPS: true)
+                resolvedHost = resolvedHost.using(resolved.endpoint)
+                if resolvedHost.appVersion?.isEmpty != false {
+                    resolvedHost.appVersion = resolved.info.appVersion
+                    resolvedHost.gfeVersion = resolved.info.gfeVersion
+                    resolvedHost.serverCodecModeSupport = resolved.info.serverCodecModeSupport
+                }
+            } else if resolvedHost.appVersion?.isEmpty != false {
                 let info = try await httpClient.fetchServerInfo(host: resolvedHost, useHTTPS: true)
                 resolvedHost.appVersion = info.appVersion
                 resolvedHost.gfeVersion = info.gfeVersion

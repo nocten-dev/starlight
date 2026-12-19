@@ -108,7 +108,7 @@ final class AppModel {
     }
 
     func undiscoveredNearbyHosts() -> [DiscoveredHost] {
-        let savedAddresses = Set(hosts.map { $0.address.lowercased() })
+        let savedAddresses = Set(hosts.flatMap(\.endpoints).map { $0.address.lowercased() })
         return discovery.discoveredHosts.filter { !savedAddresses.contains($0.address.lowercased()) }
     }
 
@@ -134,7 +134,7 @@ final class AppModel {
         }
 
         saveOrUpdateHost(host)
-        return host
+        return hosts.first { $0.id == selectedHostID } ?? host
     }
 
     func beginRenameHost(_ host: Host) {
@@ -366,11 +366,9 @@ final class AppModel {
     }
 
     func saveOrUpdateHost(_ host: Host) {
-        if let existingIndex = hosts.firstIndex(where: {
-            $0.address.caseInsensitiveCompare(host.address) == .orderedSame && $0.httpPort == host.httpPort
-        }) {
+        if let existingIndex = hosts.firstIndex(where: { Self.isSameHost($0, host) }) {
             let existing = hosts[existingIndex]
-            let merged = Self.mergeReaddedHost(existing: existing, incoming: host)
+            let merged = Self.mergeSameHost(existing: existing, incoming: host)
             hosts[existingIndex] = merged
             selectedHostID = merged.id
         } else {
@@ -378,6 +376,25 @@ final class AppModel {
             selectedHostID = host.id
         }
         settingsStore.saveHosts(hosts)
+    }
+
+    nonisolated static func isSameHost(_ lhs: Host, _ rhs: Host) -> Bool {
+        if let left = lhs.uniqueId, let right = rhs.uniqueId, !left.isEmpty, !right.isEmpty {
+            return left.caseInsensitiveCompare(right) == .orderedSame
+        }
+        return lhs.hasEndpoint(address: rhs.address, port: rhs.httpPort)
+            || rhs.hasEndpoint(address: lhs.address, port: lhs.httpPort)
+    }
+
+    nonisolated static func mergeSameHost(existing: Host, incoming: Host) -> Host {
+        var merged = mergeReaddedHost(existing: existing, incoming: incoming)
+        merged.address = existing.address
+        merged.httpPort = existing.httpPort
+        merged.alternateAddresses = existing.alternateAddresses
+        for endpoint in [incoming.primaryEndpoint] + incoming.alternateAddresses {
+            merged.addAlternate(endpoint)
+        }
+        return merged
     }
 
     nonisolated static func mergeReaddedHost(existing: Host, incoming: Host) -> Host {
@@ -508,6 +525,9 @@ private extension Host {
             self.macAddress = mac
         }
         self.httpsPort = serverInfo.httpsPort
+        if let external = serverInfo.externalAddress {
+            addAlternate(HostAddress(address: external, port: serverInfo.externalPort ?? httpPort))
+        }
         self.currentGameId = serverInfo.currentGameId
         self.serverCodecModeSupport = serverInfo.serverCodecModeSupport
         if authenticatedOverHTTPS {

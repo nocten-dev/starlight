@@ -410,9 +410,28 @@ private final class HostTLSDelegate: NSObject, URLSessionDelegate, @unchecked Se
     }
 }
 
+struct ResolvedServerInfo: Equatable, Sendable {
+    let info: ServerInfo
+    let endpoint: HostAddress
+}
+
+private final class EndpointMemory: @unchecked Sendable {
+    private let lock = NSLock()
+    private var answered: [UUID: HostAddress] = [:]
+
+    func endpoint(for hostID: UUID) -> HostAddress? {
+        lock.withLock { answered[hostID] }
+    }
+
+    func remember(_ endpoint: HostAddress, for hostID: UUID) {
+        lock.withLock { answered[hostID] = endpoint }
+    }
+}
+
 final class HostHTTPClient: Sendable {
     private let transport: any HostTransport
     private let identityStore: ClientIdentityStore
+    private let memory = EndpointMemory()
 
     init(
         transport: any HostTransport = URLSessionHostTransport(),
@@ -422,7 +441,58 @@ final class HostHTTPClient: Sendable {
         self.identityStore = identityStore
     }
 
+    static func shouldTryNextEndpoint(after error: Error) -> Bool {
+        guard let streamError = error as? StreamError else { return false }
+        switch streamError {
+        case .hostOffline, .connectionFailed, .invalidAddress: return true
+        default: return false
+        }
+    }
+
+    func rememberedEndpoint(for host: Host) -> HostAddress? {
+        memory.endpoint(for: host.id)
+    }
+
+    private func withEndpoints<T: Sendable>(
+        _ host: Host,
+        preferRemembered: Bool,
+        _ body: @Sendable (Host) async throws -> T
+    ) async throws -> (value: T, endpoint: HostAddress) {
+        var order = host.endpoints
+        if preferRemembered,
+           let remembered = memory.endpoint(for: host.id),
+           let index = order.firstIndex(where: { $0.key == remembered.key }),
+           index > 0 {
+            order.remove(at: index)
+            order.insert(remembered, at: 0)
+        }
+
+        var lastError: Error = StreamError.invalidAddress(host.address)
+        for (position, endpoint) in order.enumerated() {
+            do {
+                let value = try await body(host.using(endpoint))
+                memory.remember(endpoint, for: host.id)
+                return (value, endpoint)
+            } catch {
+                lastError = error
+                guard Self.shouldTryNextEndpoint(after: error), position < order.count - 1 else { throw error }
+            }
+        }
+        throw lastError
+    }
+
     func fetchServerInfo(host: Host, useHTTPS: Bool = false) async throws -> ServerInfo {
+        try await fetchServerInfoResolved(host: host, useHTTPS: useHTTPS).info
+    }
+
+    func fetchServerInfoResolved(host: Host, useHTTPS: Bool = false) async throws -> ResolvedServerInfo {
+        let result = try await withEndpoints(host, preferRemembered: false) { candidate in
+            try await self.fetchServerInfoOnce(host: candidate, useHTTPS: useHTTPS)
+        }
+        return ResolvedServerInfo(info: result.value, endpoint: result.endpoint)
+    }
+
+    private func fetchServerInfoOnce(host: Host, useHTTPS: Bool) async throws -> ServerInfo {
         let identity = try identityStore.loadOrCreate()
         let url = try buildURL(
             host: host,
@@ -444,6 +514,10 @@ final class HostHTTPClient: Sendable {
     }
 
     func fetchAppList(host: Host) async throws -> [StreamApp] {
+        try await withEndpoints(host, preferRemembered: true) { try await self.fetchAppListOnce(host: $0) }.value
+    }
+
+    private func fetchAppListOnce(host: Host) async throws -> [StreamApp] {
         let identity = try identityStore.loadOrCreate()
         let url = try buildURL(
             host: host,
@@ -465,6 +539,10 @@ final class HostHTTPClient: Sendable {
     }
 
     func fetchAppAsset(host: Host, appId: Int) async throws -> Data {
+        try await withEndpoints(host, preferRemembered: true) { try await self.fetchAppAssetOnce(host: $0, appId: appId) }.value
+    }
+
+    private func fetchAppAssetOnce(host: Host, appId: Int) async throws -> Data {
         let identity = try identityStore.loadOrCreate()
         let url = try buildURL(
             host: host,
@@ -522,6 +600,34 @@ final class HostHTTPClient: Sendable {
         safeAreaSize: CGSize? = nil,
         hdrRequested: Bool = false,
         connectedControllerCount: Int? = nil,
+        riKeyHex: String,
+        riKeyId: UInt32,
+        isResume: Bool
+    ) async throws -> LaunchSessionResult {
+        try await withEndpoints(host, preferRemembered: true) { candidate in
+            try await self.launchOrResumeAppOnce(
+                host: candidate,
+                appId: appId,
+                settings: settings,
+                nativeSize: nativeSize,
+                safeAreaSize: safeAreaSize,
+                hdrRequested: hdrRequested,
+                connectedControllerCount: connectedControllerCount,
+                riKeyHex: riKeyHex,
+                riKeyId: riKeyId,
+                isResume: isResume
+            )
+        }.value
+    }
+
+    private func launchOrResumeAppOnce(
+        host: Host,
+        appId: Int,
+        settings: StreamSettings,
+        nativeSize: CGSize,
+        safeAreaSize: CGSize?,
+        hdrRequested: Bool,
+        connectedControllerCount: Int?,
         riKeyHex: String,
         riKeyId: UInt32,
         isResume: Bool
@@ -592,6 +698,10 @@ final class HostHTTPClient: Sendable {
     }
 
     func cancelApp(host: Host) async throws -> Bool {
+        try await withEndpoints(host, preferRemembered: true) { try await self.cancelAppOnce(host: $0) }.value
+    }
+
+    private func cancelAppOnce(host: Host) async throws -> Bool {
         let identity = try identityStore.loadOrCreate()
         let url = try buildURL(
             host: host,

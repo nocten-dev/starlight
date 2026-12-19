@@ -16,6 +16,7 @@ struct Host: Identifiable, Codable, Hashable, Sendable {
     var isPaired: Bool
     var currentGameId: Int
     var state: HostReachability
+    var alternateAddresses: [HostAddress]
 
     enum HostReachability: String, Codable, Hashable, Sendable {
         case unknown
@@ -38,7 +39,8 @@ struct Host: Identifiable, Codable, Hashable, Sendable {
         serverCodecModeSupport: Int = Int(SCM_H264),
         isPaired: Bool = false,
         currentGameId: Int = 0,
-        state: HostReachability = .unknown
+        state: HostReachability = .unknown,
+        alternateAddresses: [HostAddress] = []
     ) {
         self.id = id
         self.name = name
@@ -55,6 +57,7 @@ struct Host: Identifiable, Codable, Hashable, Sendable {
         self.isPaired = isPaired
         self.currentGameId = currentGameId
         self.state = state
+        self.alternateAddresses = alternateAddresses
     }
 
     init(from decoder: Decoder) throws {
@@ -74,6 +77,7 @@ struct Host: Identifiable, Codable, Hashable, Sendable {
         isPaired = try c.decode(Bool.self, forKey: .isPaired)
         currentGameId = try c.decode(Int.self, forKey: .currentGameId)
         state = try c.decode(HostReachability.self, forKey: .state)
+        alternateAddresses = try c.decodeIfPresent([HostAddress].self, forKey: .alternateAddresses) ?? []
     }
 
     var displayAddress: String {
@@ -89,4 +93,64 @@ struct DiscoveredHost: Identifiable, Hashable, Sendable {
     let name: String
     let address: String
     let port: Int
+}
+
+struct HostAddress: Codable, Hashable, Sendable {
+    var address: String
+    var port: Int
+
+    var key: String {
+        "\(address.lowercased()):\(port)"
+    }
+
+    var isLocal: Bool {
+        let value = address.lowercased()
+        if value.hasSuffix(".local") || value.hasSuffix(".lan") || value.hasSuffix(".home.arpa") {
+            return true
+        }
+        if value.contains(":") {
+            return value == "::1" || value.hasPrefix("fe80:") || value.hasPrefix("fc") || value.hasPrefix("fd")
+        }
+        let parts = value.split(separator: ".").compactMap { Int($0) }
+        if parts.count == 4, !value.contains(where: { $0.isLetter }) {
+            switch (parts[0], parts[1]) {
+            case (10, _), (127, _), (192, 168), (169, 254): return true
+            case (172, 16...31): return true
+            default: return false
+            }
+        }
+        return !value.contains(".")
+    }
+}
+
+extension Host {
+    var primaryEndpoint: HostAddress {
+        HostAddress(address: address, port: httpPort)
+    }
+
+    var endpoints: [HostAddress] {
+        var seen = Set<String>()
+        var unique: [HostAddress] = []
+        for endpoint in [primaryEndpoint] + alternateAddresses where seen.insert(endpoint.key).inserted {
+            unique.append(endpoint)
+        }
+        return unique.filter(\.isLocal) + unique.filter { !$0.isLocal }
+    }
+
+    func using(_ endpoint: HostAddress) -> Host {
+        var copy = self
+        copy.address = endpoint.address
+        copy.httpPort = endpoint.port
+        copy.alternateAddresses = []
+        return copy
+    }
+
+    mutating func addAlternate(_ endpoint: HostAddress) {
+        guard !endpoints.contains(where: { $0.key == endpoint.key }) else { return }
+        alternateAddresses.append(endpoint)
+    }
+
+    func hasEndpoint(address candidate: String, port: Int) -> Bool {
+        endpoints.contains { $0.key == HostAddress(address: candidate, port: port).key }
+    }
 }

@@ -22,6 +22,7 @@ struct ServerInfo: Equatable, Sendable {
     let currentGameId: Int
     let httpsPort: Int
     let externalPort: Int?
+    var externalAddress: String? = nil
     let state: String?
     let serverCodecModeSupport: Int
     let maxLumaPixelsHEVC: Int

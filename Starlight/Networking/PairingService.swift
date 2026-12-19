@@ -37,14 +37,15 @@ final class PairingService: @unchecked Sendable {
         }
 
         let identity = try identityStore.loadOrCreate()
-        let serverInfo = try await client.fetchServerInfo(host: host, useHTTPS: false)
+        let resolved = try await client.fetchServerInfoResolved(host: host, useHTTPS: false)
+        let serverInfo = resolved.info
 
         let majorVersion = Int(serverInfo.appVersion.split(separator: ".").first ?? "0") ?? 0
         guard majorVersion >= 7 else {
             throw StreamError.pairingFailed(reason: "Host protocol version \(serverInfo.appVersion) is too old.")
         }
 
-        var workingHost = host
+        var workingHost = host.using(resolved.endpoint)
         workingHost.httpsPort = serverInfo.httpsPort
         workingHost.name = serverInfo.hostname
         workingHost.appVersion = serverInfo.appVersion
