@@ -33,7 +33,7 @@ final class ClientIdentityStore: @unchecked Sendable {
             return cached
         }
 
-        let uniqueId = loadUniqueId() ?? createAndStoreUniqueId()
+        let uniqueId = try loadUniqueId() ?? createAndStoreUniqueId()
 
         if let privateKey = loadPrivateKey(),
            let cert = loadCertificate(),
@@ -123,17 +123,20 @@ final class ClientIdentityStore: @unchecked Sendable {
         return String(data: data, encoding: .utf8)
     }
 
-    private func createAndStoreUniqueId() -> String {
-        let raw = (try? PairingCrypto.generateRandomBytes(count: 8)) ?? Data([0x01, 0x23, 0x45, 0x67, 0x89, 0xAB, 0xCD, 0xEF])
+    private func createAndStoreUniqueId() throws -> String {
+        let raw = try PairingCrypto.generateRandomBytes(count: 8)
         let uid = PairingCrypto.hexEncode(raw).uppercased()
         let attrs: [CFString: Any] = [
             kSecClass: kSecClassGenericPassword,
             kSecAttrService: service,
             kSecAttrAccount: service + Self.uniqueIdAccountSuffix,
             kSecValueData: Data(uid.utf8),
-            kSecAttrAccessible: kSecAttrAccessibleAfterFirstUnlock
+            kSecAttrAccessible: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
         ]
-        SecItemAdd(attrs as CFDictionary, nil)
+        let status = SecItemAdd(attrs as CFDictionary, nil)
+        guard status == errSecSuccess || status == errSecDuplicateItem else {
+            throw StreamError.pairingFailed(reason: "Could not save client identifier to the Keychain (status \(status)).")
+        }
         return uid
     }
 
@@ -205,7 +208,7 @@ final class ClientIdentityStore: @unchecked Sendable {
         let privateKeyAttrs: [CFString: Any] = [
             kSecAttrIsPermanent: true,
             kSecAttrApplicationTag: keyTag,
-            kSecAttrAccessible: kSecAttrAccessibleAfterFirstUnlock
+            kSecAttrAccessible: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
         ]
         let keyParams: [CFString: Any] = [
             kSecAttrKeyType: kSecAttrKeyTypeRSA,
@@ -214,35 +217,38 @@ final class ClientIdentityStore: @unchecked Sendable {
         ]
 
         var error: Unmanaged<CFError>?
-        let privateKey: SecKey
-        if let storedKey = SecKeyCreateRandomKey(keyParams as CFDictionary, &error) {
-            privateKey = storedKey
-        } else {
-            // Fall back to an in-memory key if Keychain write is unavailable in an unsigned sandbox.
-            let ephemeralParams: [CFString: Any] = [
-                kSecAttrKeyType: kSecAttrKeyTypeRSA,
-                kSecAttrKeySizeInBits: 2048
-            ]
-            guard let fallbackKey = SecKeyCreateRandomKey(ephemeralParams as CFDictionary, &error) else {
-                throw StreamError.pairingFailed(reason: "Could not generate client keypair.")
-            }
-            privateKey = fallbackKey
+        guard let privateKey = SecKeyCreateRandomKey(keyParams as CFDictionary, &error) else {
+            let detail = (error?.takeRetainedValue() as Error?)?.localizedDescription ?? "Keychain error"
+            throw StreamError.pairingFailed(reason: "Could not save client private key to the Keychain (\(detail)).")
         }
 
-        let certDER = try SelfSignedX509Builder.buildDER(
-            privateKey: privateKey,
-            commonName: Self.commonName,
-            validityDays: 365 * 20
-        )
+        let certDER: Data
+        do {
+            certDER = try SelfSignedX509Builder.buildDER(
+                privateKey: privateKey,
+                commonName: Self.commonName,
+                validityDays: 365 * 20
+            )
+        } catch {
+            deleteStoredKeyAndCert()
+            throw error
+        }
 
-        if let secCert = SecCertificateCreateWithData(nil, certDER as CFData) {
-            let certAttrs: [CFString: Any] = [
-                kSecClass: kSecClassCertificate,
-                kSecValueRef: secCert,
-                kSecAttrLabel: certLabel,
-                kSecAttrAccessible: kSecAttrAccessibleAfterFirstUnlock
-            ]
-            SecItemAdd(certAttrs as CFDictionary, nil)
+        guard let secCert = SecCertificateCreateWithData(nil, certDER as CFData) else {
+            deleteStoredKeyAndCert()
+            throw StreamError.pairingFailed(reason: "Could not build client certificate.")
+        }
+
+        let certAttrs: [CFString: Any] = [
+            kSecClass: kSecClassCertificate,
+            kSecValueRef: secCert,
+            kSecAttrLabel: certLabel,
+            kSecAttrAccessible: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        ]
+        let certStatus = SecItemAdd(certAttrs as CFDictionary, nil)
+        guard certStatus == errSecSuccess || certStatus == errSecDuplicateItem else {
+            deleteStoredKeyAndCert()
+            throw StreamError.pairingFailed(reason: "Could not save client certificate to the Keychain (status \(certStatus)).")
         }
 
         let certPEM = PairingCrypto.derToPEM(certDER)
