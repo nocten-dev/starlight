@@ -104,6 +104,7 @@ targets:
           - _nvstream._tcp
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
+        ITSAppUsesNonExemptEncryption: false
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.patrickhere.starlight
