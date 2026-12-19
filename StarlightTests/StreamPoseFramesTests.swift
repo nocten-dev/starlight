@@ -54,11 +54,11 @@ final class StreamPoseFramesTests: XCTestCase {
         XCTAssertFalse(frames.controls.intersects(fold.frame))
     }
 
-    func testTentFillsWindowAndLeavesRailToOverlayIt() {
+    func testTentFillsWindowAndKeepsItsRailOffTheControlsFrame() {
         let size = CGSize(width: 678, height: 466)
         let frames = StreamPoseResolver.frames(for: .tent, inputs: inputs(size: size, fold: nil), hasRail: true)
         XCTAssertEqual(frames.video, CGRect(origin: .zero, size: size))
-        XCTAssertEqual(frames.controls, frames.video)
+        XCTAssertEqual(frames.controls, CGRect(x: 0, y: 0, width: 678 - rail, height: 466))
         XCTAssertEqual(frames.rail, CGRect(x: 678 - rail, y: 0, width: rail, height: 466))
     }
 
@@ -95,6 +95,7 @@ final class StreamPoseFramesTests: XCTestCase {
                         XCTAssertTrue(bounds.contains(frames.controls), "controls \(frames.controls) outside \(context)")
                         if let railFrame = frames.rail {
                             XCTAssertTrue(bounds.contains(railFrame), "rail \(railFrame) outside \(context)")
+                            XCTAssertFalse(railFrame.intersects(frames.controls), "rail covers controls in \(context)")
                         }
                     }
                 }

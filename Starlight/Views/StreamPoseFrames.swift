@@ -27,10 +27,8 @@ extension StreamPoseResolver {
             return StreamPoseFrames(video: leading, controls: controls, rail: railFrame(x: controls.maxX, height: bounds.height, width: railWidth))
 
         case .tent:
-            let rail = hasRail
-                ? CGRect(x: bounds.width - StreamRailMetrics.width, y: 0, width: StreamRailMetrics.width, height: bounds.height)
-                : nil
-            return StreamPoseFrames(video: bounds, controls: bounds, rail: rail)
+            let controls = CGRect(x: 0, y: 0, width: bounds.width - railWidth, height: bounds.height)
+            return StreamPoseFrames(video: bounds, controls: controls, rail: railFrame(x: controls.maxX, height: bounds.height, width: railWidth))
         }
     }
 

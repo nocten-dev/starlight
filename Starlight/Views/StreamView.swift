@@ -68,8 +68,7 @@ struct StreamView: View {
             pose: pose,
             setting: model.settings.onScreenControls,
             streaming: session.state == .streaming,
-            controllerCount: session.connectedControllerCount,
-            overlayRevealed: railRevealedByTouch
+            controllerCount: session.connectedControllerCount
         ) {
             OnScreenControlsView(
                 level: level,

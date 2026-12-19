@@ -95,14 +95,16 @@ final class StreamPoseUITests: XCTestCase {
         XCTAssertTrue(app.buttons["A"].exists)
     }
 
-    func testTentFillsOuterDisplayAndHidesControlsUntilTouched() throws {
+    func testTentFillsOuterDisplayAndShowsOnlyTheRailWhenTouched() throws {
         try enter(angle: 0.5, portrait: false)
         snapshot("tent")
         XCTAssertGreaterThan(window.width, window.height)
-        XCTAssertEqual(video.width, window.width, accuracy: 1)
+        XCTAssertGreaterThanOrEqual(video.width, window.width - 1)
         XCTAssertFalse(app.buttons["A"].exists)
+        XCTAssertFalse(app.buttons["Show Keyboard"].exists)
         videoCard.tap()
-        XCTAssertTrue(app.buttons["A"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.buttons["Show Keyboard"].waitForExistence(timeout: 3))
+        XCTAssertFalse(app.buttons["A"].exists)
         snapshot("tent-revealed")
     }
 }

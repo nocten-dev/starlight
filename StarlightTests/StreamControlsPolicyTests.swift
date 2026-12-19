@@ -6,15 +6,13 @@ final class StreamControlsPolicyTests: XCTestCase {
         _ pose: StreamPose,
         _ setting: OnScreenControlsLevel,
         streaming: Bool = true,
-        controllers: Int = 0,
-        revealed: Bool = false
+        controllers: Int = 0
     ) -> OnScreenControlsLevel? {
         StreamControlsPolicy.gamepadLevel(
             pose: pose,
             setting: setting,
             streaming: streaming,
-            controllerCount: controllers,
-            overlayRevealed: revealed
+            controllerCount: controllers
         )
     }
 
@@ -49,13 +47,11 @@ final class StreamControlsPolicyTests: XCTestCase {
         }
     }
 
-    func testTentHidesTheGamepadUntilTouched() {
-        XCTAssertNil(level(.tent, .full))
-        XCTAssertNil(level(.tent, .auto, controllers: 1, revealed: true))
-        XCTAssertEqual(level(.tent, .full, revealed: true), .full)
-        XCTAssertEqual(level(.tent, .auto, revealed: true), .auto)
-        XCTAssertNil(level(.tent, .off, revealed: true))
-        XCTAssertNil(level(.tent, .full, streaming: false, revealed: true))
+    func testTentNeverShowsAGamepad() {
+        for setting in OnScreenControlsLevel.allCases {
+            XCTAssertNil(level(.tent, setting))
+            XCTAssertNil(level(.tent, setting, controllers: 1))
+        }
     }
 
     func testTentRailOverlaysOnlyWhileRevealed() {

@@ -3,16 +3,14 @@ enum StreamControlsPolicy {
         pose: StreamPose,
         setting: OnScreenControlsLevel,
         streaming: Bool,
-        controllerCount: Int,
-        overlayRevealed: Bool = false
+        controllerCount: Int
     ) -> OnScreenControlsLevel? {
         guard streaming else { return nil }
         switch pose {
         case .overlay:
             return overlayLevel(setting: setting, controllerCount: controllerCount)
         case .tent:
-            guard overlayRevealed else { return nil }
-            return overlayLevel(setting: setting, controllerCount: controllerCount)
+            return nil
         case .upright, .laptop, .book:
             guard controllerCount == 0 else { return nil }
             return setting == .simple ? .simple : .full
