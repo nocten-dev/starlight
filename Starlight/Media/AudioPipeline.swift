@@ -304,6 +304,7 @@ final class AVAudioEngineOpusBackend: AudioOutputBackend, @unchecked Sendable {
     private var converter: AudioConverterRef?
     private var parameters = AudioStreamParameters()
     private var pendingBuffers = 0
+    private var sessionActivated = false
     private let maxPendingBuffers = 8
 
     func start(parameters: AudioStreamParameters) throws {
@@ -320,6 +321,7 @@ final class AVAudioEngineOpusBackend: AudioOutputBackend, @unchecked Sendable {
             try session.setPreferredIOBufferDuration(0.005)
             try? session.setPreferredOutputNumberOfChannels(min(parameters.channelCount, session.maximumOutputNumberOfChannels))
             try session.setActive(true)
+            sessionActivated = true
         } catch {
             throw AudioBackendError.sessionActivationFailed("Audio device unavailable — streaming muted.")
         }
@@ -428,7 +430,13 @@ final class AVAudioEngineOpusBackend: AudioOutputBackend, @unchecked Sendable {
     func stop() {
         lock.lock()
         stopLocked()
+        let shouldDeactivate = sessionActivated
+        sessionActivated = false
         lock.unlock()
+
+        if shouldDeactivate {
+            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        }
     }
 
     private func stopLocked() {
