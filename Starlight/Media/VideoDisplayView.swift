@@ -14,7 +14,7 @@ final class SampleBufferHostView: UIView {
     override init(frame: CGRect) {
         super.init(frame: frame)
         backgroundColor = .black
-        displayLayer.videoGravity = .resizeAspect
+        displayLayer.videoGravity = .resizeAspectFill
         displayLayer.backgroundColor = UIColor.black.cgColor
     }
 
@@ -24,15 +24,26 @@ final class SampleBufferHostView: UIView {
 }
 
 struct VideoDisplayView: UIViewRepresentable {
+    var scalingMode: VideoScalingMode = .fill
     let onLayerReady: (AVSampleBufferDisplayLayer) -> Void
 
     func makeUIView(context: Context) -> SampleBufferHostView {
         let view = SampleBufferHostView(frame: .zero)
+        view.displayLayer.videoGravity = gravity(for: scalingMode)
         onLayerReady(view.displayLayer)
         return view
     }
 
     func updateUIView(_ uiView: SampleBufferHostView, context: Context) {
+        uiView.displayLayer.videoGravity = gravity(for: scalingMode)
         onLayerReady(uiView.displayLayer)
+    }
+
+    private func gravity(for mode: VideoScalingMode) -> AVLayerVideoGravity {
+        switch mode {
+        case .fill: return .resizeAspectFill
+        case .fit: return .resizeAspect
+        case .stretch: return .resize
+        }
     }
 }

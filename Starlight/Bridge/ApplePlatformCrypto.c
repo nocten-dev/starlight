@@ -388,3 +388,73 @@ void starlight_set_log_bridge(void (*callback)(const char* message)) {
     gLogBridge = callback;
     LiSetLoggingCallback(callback != NULL ? moonlightLogAdapter : NULL);
 }
+
+static void writeBE16(uint8_t* dst, uint16_t v) {
+    dst[0] = (uint8_t)((v >> 8) & 0xFF);
+    dst[1] = (uint8_t)(v & 0xFF);
+}
+
+static void writeBE32(uint8_t* dst, uint32_t v) {
+    dst[0] = (uint8_t)((v >> 24) & 0xFF);
+    dst[1] = (uint8_t)((v >> 16) & 0xFF);
+    dst[2] = (uint8_t)((v >> 8) & 0xFF);
+    dst[3] = (uint8_t)(v & 0xFF);
+}
+
+void starlight_pack_hdr_metadata(const SS_HDR_METADATA* meta,
+                                 uint8_t mdcvOut[24],
+                                 bool* hasMdcv,
+                                 uint8_t cllOut[4],
+                                 bool* hasCll) {
+    *hasMdcv = false;
+    *hasCll = false;
+    if (meta == NULL) {
+        return;
+    }
+
+    if (meta->displayPrimaries[0].x != 0 && meta->maxDisplayLuminance != 0) {
+        // SMPTE ST 2086 uses G, B, R primary ordering while SS_HDR_METADATA is R, G, B.
+        writeBE16(mdcvOut + 0,  meta->displayPrimaries[1].x);
+        writeBE16(mdcvOut + 2,  meta->displayPrimaries[1].y);
+        writeBE16(mdcvOut + 4,  meta->displayPrimaries[2].x);
+        writeBE16(mdcvOut + 6,  meta->displayPrimaries[2].y);
+        writeBE16(mdcvOut + 8,  meta->displayPrimaries[0].x);
+        writeBE16(mdcvOut + 10, meta->displayPrimaries[0].y);
+        writeBE16(mdcvOut + 12, meta->whitePoint.x);
+        writeBE16(mdcvOut + 14, meta->whitePoint.y);
+        writeBE32(mdcvOut + 16, (uint32_t)meta->maxDisplayLuminance * 10000U);
+        writeBE32(mdcvOut + 20, (uint32_t)meta->minDisplayLuminance);
+        *hasMdcv = true;
+    }
+
+    if (meta->maxContentLightLevel != 0 && meta->maxFrameAverageLightLevel != 0) {
+        writeBE16(cllOut + 0, meta->maxContentLightLevel);
+        writeBE16(cllOut + 2, meta->maxFrameAverageLightLevel);
+        *hasCll = true;
+    }
+}
+
+void starlight_make_hdr_metadata(uint16_t rx, uint16_t ry,
+                                 uint16_t gx, uint16_t gy,
+                                 uint16_t bx, uint16_t by,
+                                 uint16_t wx, uint16_t wy,
+                                 uint16_t maxDisplayLum, uint16_t minDisplayLum,
+                                 uint16_t maxCll, uint16_t maxFall,
+                                 SS_HDR_METADATA* outMeta) {
+    if (outMeta == NULL) {
+        return;
+    }
+    memset(outMeta, 0, sizeof(*outMeta));
+    outMeta->displayPrimaries[0].x = rx;
+    outMeta->displayPrimaries[0].y = ry;
+    outMeta->displayPrimaries[1].x = gx;
+    outMeta->displayPrimaries[1].y = gy;
+    outMeta->displayPrimaries[2].x = bx;
+    outMeta->displayPrimaries[2].y = by;
+    outMeta->whitePoint.x = wx;
+    outMeta->whitePoint.y = wy;
+    outMeta->maxDisplayLuminance = maxDisplayLum;
+    outMeta->minDisplayLuminance = minDisplayLum;
+    outMeta->maxContentLightLevel = maxCll;
+    outMeta->maxFrameAverageLightLevel = maxFall;
+}

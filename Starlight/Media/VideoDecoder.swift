@@ -11,22 +11,60 @@ struct VideoMetricsSnapshot: Sendable {
     let receivedFPS: Double
     let renderedFPS: Double
     let decodeLatencyMs: Double
+    let droppedFrames: Int
+    let totalFrames: Int
+    let isHDRActive: Bool
+    let isSlowConnection: Bool
+}
+
+enum HDRMetadataPacker {
+    /// Packs SS_HDR_METADATA into big-endian SMPTE ST 2086 MasteringDisplayColorVolume (24 bytes, GBR order).
+    static func masteringDisplayColorVolume(from meta: SS_HDR_METADATA) -> Data? {
+        var m = meta
+        var mdcv = [UInt8](repeating: 0, count: 24)
+        var cll = [UInt8](repeating: 0, count: 4)
+        var hasMdcv = false
+        var hasCll = false
+        starlight_pack_hdr_metadata(&m, &mdcv, &hasMdcv, &cll, &hasCll)
+        return hasMdcv ? Data(mdcv) : nil
+    }
+
+    /// Packs SS_HDR_METADATA into big-endian ContentLightLevelInfo (4 bytes).
+    static func contentLightLevelInfo(from meta: SS_HDR_METADATA) -> Data? {
+        var m = meta
+        var mdcv = [UInt8](repeating: 0, count: 24)
+        var cll = [UInt8](repeating: 0, count: 4)
+        var hasMdcv = false
+        var hasCll = false
+        starlight_pack_hdr_metadata(&m, &mdcv, &hasMdcv, &cll, &hasCll)
+        return hasCll ? Data(cll) : nil
+    }
 }
 
 final class VideoDecoder: @unchecked Sendable {
     private let lock = NSLock()
-    private var renderer: AVSampleBufferVideoRenderer?
+    private var synchronizer: AVSampleBufferRenderSynchronizer?
+    private var videoReceiver: AVSampleBufferVideoRenderer.Receiver?
+    private weak var attachedLayer: AVSampleBufferDisplayLayer?
 
     private var videoFormat: Int32 = 0
     private var width: Int = 0
     private var height: Int = 0
+    private var framePacing: FramePacingMode = .lowestLatency
     private var formatDescription: CMVideoFormatDescription?
     private var decompressionSession: VTDecompressionSession?
     private var parameterSets: [Int32: Data] = [:]
     private var needsIDR = true
 
+    private var hdrEnabled = false
+    private var masteringDisplayColorVolume: Data?
+    private var contentLightLevelInfo: Data?
+
     private var receivedFrameCount = 0
     private var renderedFrameCount = 0
+    private var droppedFrameCount = 0
+    private var totalFrameCount = 0
+    private var windowDroppedCount = 0
     private var lastMetricsWindowTime = CFAbsoluteTimeGetCurrent()
     private var lastReceivedFPS: Double = 0
     private var lastRenderedFPS: Double = 0
@@ -36,10 +74,63 @@ final class VideoDecoder: @unchecked Sendable {
 
     @MainActor
     func attach(displayLayer: AVSampleBufferDisplayLayer?) {
-        let videoRenderer = displayLayer?.sampleBufferRenderer
         lock.lock()
-        self.renderer = videoRenderer
+        if attachedLayer === displayLayer {
+            let currentHDR = hdrEnabled
+            lock.unlock()
+            displayLayer?.preferredDynamicRange = currentHDR ? .high : .standard
+            return
+        }
+        attachedLayer = displayLayer
+        let currentHDR = hdrEnabled
+        if let displayLayer {
+            let sync = AVSampleBufferRenderSynchronizer()
+            let receiver = sync.sampleBufferReceiver(adding: displayLayer.sampleBufferRenderer)
+            sync.rate = 1.0
+            self.synchronizer = sync
+            self.videoReceiver = receiver
+            displayLayer.preferredDynamicRange = currentHDR ? .high : .standard
+        } else {
+            self.videoReceiver = nil
+            self.synchronizer = nil
+        }
         lock.unlock()
+    }
+
+    func setFramePacing(_ mode: FramePacingMode) {
+        lock.lock()
+        framePacing = mode
+        lock.unlock()
+    }
+
+    func setHDRMode(enabled: Bool) {
+        var meta = SS_HDR_METADATA()
+        let hasMetadata = enabled && LiGetHdrMetadata(&meta)
+        let newMDCV = hasMetadata ? HDRMetadataPacker.masteringDisplayColorVolume(from: meta) : nil
+        let newCLL = hasMetadata ? HDRMetadataPacker.contentLightLevelInfo(from: meta) : nil
+
+        lock.lock()
+        let changed = (hdrEnabled != enabled) ||
+            (masteringDisplayColorVolume != newMDCV) ||
+            (contentLightLevelInfo != newCLL)
+        hdrEnabled = enabled
+        masteringDisplayColorVolume = newMDCV
+        contentLightLevelInfo = newCLL
+        if changed {
+            needsIDR = true
+            formatDescription = nil
+        }
+        let layer = attachedLayer
+        lock.unlock()
+
+        if let layer {
+            DispatchQueue.main.async {
+                layer.preferredDynamicRange = enabled ? .high : .standard
+            }
+        }
+        if changed {
+            LiRequestIdrFrame()
+        }
     }
 
     func setup(videoFormat: Int32, width: Int32, height: Int32) -> Int32 {
@@ -53,6 +144,9 @@ final class VideoDecoder: @unchecked Sendable {
         self.needsIDR = true
         self.receivedFrameCount = 0
         self.renderedFrameCount = 0
+        self.droppedFrameCount = 0
+        self.totalFrameCount = 0
+        self.windowDroppedCount = 0
         self.lastMetricsWindowTime = CFAbsoluteTimeGetCurrent()
         self.lastReceivedFPS = 0
         self.lastRenderedFPS = 0
@@ -72,7 +166,13 @@ final class VideoDecoder: @unchecked Sendable {
 
         let du = decodeUnit.pointee
         receivedFrameCount += 1
+        totalFrameCount += 1
         updateMetricsWindowLocked()
+
+        let isAV1 = (videoFormat & VIDEO_FORMAT_MASK_AV1) != 0
+        if isAV1 {
+            return submitAV1DecodeUnitLocked(du)
+        }
 
         var pictureNALUs: [Data] = []
         var sawParameterSet = false
@@ -97,7 +197,7 @@ final class VideoDecoder: @unchecked Sendable {
         }
 
         if du.frameType == FRAME_TYPE_IDR && sawParameterSet {
-            if !configureDecoderLocked() {
+            if !configureH264OrHEVCDecoderLocked() {
                 needsIDR = true
                 return DR_NEED_IDR
             }
@@ -105,6 +205,8 @@ final class VideoDecoder: @unchecked Sendable {
         }
 
         if needsIDR || decompressionSession == nil || formatDescription == nil {
+            droppedFrameCount += 1
+            windowDroppedCount += 1
             return DR_NEED_IDR
         }
 
@@ -115,10 +217,63 @@ final class VideoDecoder: @unchecked Sendable {
         }
 
         let avccPayload = Self.packLengthPrefixedNALUs(pictureNALUs)
-        guard let sampleBuffer = Self.makeEncodedSampleBuffer(
+        return decodeEncodedPayloadLocked(
             payload: avccPayload,
             formatDescription: formatDesc,
+            session: session,
             rtpTimestamp: du.rtpTimestamp
+        )
+    }
+
+    private func submitAV1DecodeUnitLocked(_ du: DECODE_UNIT) -> Int32 {
+        var frameData = Data(capacity: max(0, Int(du.fullLength)))
+        var current = du.bufferList
+        while let entryPtr = current {
+            let entry = entryPtr.pointee
+            if entry.length > 0, let rawData = entry.data {
+                frameData.append(Data(bytes: rawData, count: Int(entry.length)))
+            }
+            current = entry.next
+        }
+
+        guard !frameData.isEmpty else { return DR_OK }
+
+        if du.frameType == FRAME_TYPE_IDR {
+            if !configureAV1DecoderLocked(idrFrameData: frameData) {
+                needsIDR = true
+                return DR_NEED_IDR
+            }
+            needsIDR = false
+        }
+
+        if needsIDR || decompressionSession == nil || formatDescription == nil {
+            droppedFrameCount += 1
+            windowDroppedCount += 1
+            return DR_NEED_IDR
+        }
+
+        guard let formatDesc = formatDescription, let session = decompressionSession else {
+            return DR_OK
+        }
+
+        return decodeEncodedPayloadLocked(
+            payload: frameData,
+            formatDescription: formatDesc,
+            session: session,
+            rtpTimestamp: du.rtpTimestamp
+        )
+    }
+
+    private func decodeEncodedPayloadLocked(
+        payload: Data,
+        formatDescription: CMVideoFormatDescription,
+        session: VTDecompressionSession,
+        rtpTimestamp: UInt32
+    ) -> Int32 {
+        guard let sampleBuffer = Self.makeEncodedSampleBuffer(
+            payload: payload,
+            formatDescription: formatDescription,
+            rtpTimestamp: rtpTimestamp
         ) else {
             return DR_OK
         }
@@ -138,6 +293,8 @@ final class VideoDecoder: @unchecked Sendable {
 
         if status != noErr {
             Unmanaged<DecodeFrameContext>.fromOpaque(refCon).release()
+            droppedFrameCount += 1
+            windowDroppedCount += 1
             needsIDR = true
             return DR_NEED_IDR
         }
@@ -145,7 +302,54 @@ final class VideoDecoder: @unchecked Sendable {
         return DR_OK
     }
 
-    private func configureDecoderLocked() -> Bool {
+    private func configureAV1DecoderLocked(idrFrameData: Data) -> Bool {
+        guard let seqHeader = AV1BitstreamParser.parseSequenceHeader(from: idrFrameData) else {
+            return false
+        }
+
+        var extensions: [CFString: Any] = [
+            kCMFormatDescriptionExtension_FormatName: "av01",
+            kCMFormatDescriptionExtension_Depth: 24,
+            kCMFormatDescriptionExtension_SampleDescriptionExtensionAtoms: [
+                "av1C": seqHeader.makeAV1CBox()
+            ],
+            "BitsPerComponent" as CFString: seqHeader.bitDepth
+        ]
+
+        if hdrEnabled || seqHeader.transferCharacteristics == 16 {
+            extensions[kCMFormatDescriptionExtension_ColorPrimaries] = kCMFormatDescriptionColorPrimaries_ITU_R_2020
+            extensions[kCMFormatDescriptionExtension_TransferFunction] = kCMFormatDescriptionTransferFunction_SMPTE_ST_2084_PQ
+            extensions[kCMFormatDescriptionExtension_YCbCrMatrix] = kCMFormatDescriptionYCbCrMatrix_ITU_R_2020
+        } else {
+            extensions[kCMFormatDescriptionExtension_ColorPrimaries] = kCMFormatDescriptionColorPrimaries_ITU_R_709_2
+            extensions[kCMFormatDescriptionExtension_TransferFunction] = kCMFormatDescriptionTransferFunction_ITU_R_709_2
+            extensions[kCMFormatDescriptionExtension_YCbCrMatrix] = kCMFormatDescriptionYCbCrMatrix_ITU_R_709_2
+        }
+
+        if let mdcv = masteringDisplayColorVolume {
+            extensions[kCMFormatDescriptionExtension_MasteringDisplayColorVolume] = mdcv
+        }
+        if let cll = contentLightLevelInfo {
+            extensions[kCMFormatDescriptionExtension_ContentLightLevelInfo] = cll
+        }
+
+        var newFormatDesc: CMVideoFormatDescription?
+        let status = CMVideoFormatDescriptionCreate(
+            allocator: kCFAllocatorDefault,
+            codecType: kCMVideoCodecType_AV1,
+            width: Int32(max(width, 16)),
+            height: Int32(max(height, 16)),
+            extensions: extensions as CFDictionary,
+            formatDescriptionOut: &newFormatDesc
+        )
+        guard status == noErr, let formatDesc = newFormatDesc else {
+            return false
+        }
+
+        return installFormatDescriptionAndSessionLocked(formatDesc)
+    }
+
+    private func configureH264OrHEVCDecoderLocked() -> Bool {
         let isHEVC = (videoFormat & VIDEO_FORMAT_MASK_H265) != 0
         var newFormatDesc: CMVideoFormatDescription?
 
@@ -155,6 +359,20 @@ final class VideoDecoder: @unchecked Sendable {
                   let pps = parameterSets[BUFFER_TYPE_PPS] else {
                 return false
             }
+
+            var extensions: [CFString: Any] = [:]
+            if hdrEnabled {
+                extensions[kCMFormatDescriptionExtension_ColorPrimaries] = kCMFormatDescriptionColorPrimaries_ITU_R_2020
+                extensions[kCMFormatDescriptionExtension_TransferFunction] = kCMFormatDescriptionTransferFunction_SMPTE_ST_2084_PQ
+                extensions[kCMFormatDescriptionExtension_YCbCrMatrix] = kCMFormatDescriptionYCbCrMatrix_ITU_R_2020
+            }
+            if let mdcv = masteringDisplayColorVolume {
+                extensions[kCMFormatDescriptionExtension_MasteringDisplayColorVolume] = mdcv
+            }
+            if let cll = contentLightLevelInfo {
+                extensions[kCMFormatDescriptionExtension_ContentLightLevelInfo] = cll
+            }
+
             let status: OSStatus = vps.withUnsafeBytes { (vpsBuf: UnsafeRawBufferPointer) -> OSStatus in
                 sps.withUnsafeBytes { (spsBuf: UnsafeRawBufferPointer) -> OSStatus in
                     pps.withUnsafeBytes { (ppsBuf: UnsafeRawBufferPointer) -> OSStatus in
@@ -171,7 +389,7 @@ final class VideoDecoder: @unchecked Sendable {
                             parameterSetPointers: ptrs,
                             parameterSetSizes: sizes,
                             nalUnitHeaderLength: 4,
-                            extensions: nil,
+                            extensions: extensions.isEmpty ? nil : (extensions as CFDictionary),
                             formatDescriptionOut: &newFormatDesc
                         )
                     }
@@ -205,6 +423,10 @@ final class VideoDecoder: @unchecked Sendable {
         }
 
         guard let formatDesc = newFormatDesc else { return false }
+        return installFormatDescriptionAndSessionLocked(formatDesc)
+    }
+
+    private func installFormatDescriptionAndSessionLocked(_ formatDesc: CMVideoFormatDescription) -> Bool {
         formatDescription = formatDesc
 
         if let existing = decompressionSession,
@@ -217,7 +439,7 @@ final class VideoDecoder: @unchecked Sendable {
             decompressionSession = nil
         }
 
-        let is10Bit = (videoFormat & VIDEO_FORMAT_MASK_10BIT) != 0
+        let is10Bit = (videoFormat & VIDEO_FORMAT_MASK_10BIT) != 0 || hdrEnabled
         let pixelFormat: OSType = is10Bit
             ? kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange
             : kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
@@ -262,13 +484,109 @@ final class VideoDecoder: @unchecked Sendable {
     ) {
         let decodeMs = max(0, (CFAbsoluteTimeGetCurrent() - submitTime) * 1000.0)
 
+        lock.lock()
+        let isHDR = hdrEnabled
+        let mdcv = masteringDisplayColorVolume
+        let cll = contentLightLevelInfo
+        let pacing = framePacing
+        let activeReceiver = videoReceiver
+        renderedFrameCount += 1
+        smoothedDecodeMs = smoothedDecodeMs == 0 ? decodeMs : (smoothedDecodeMs * 0.8 + decodeMs * 0.2)
+        lock.unlock()
+
+        if isHDR {
+            CVBufferSetAttachment(
+                imageBuffer,
+                kCVImageBufferColorPrimariesKey,
+                kCVImageBufferColorPrimaries_ITU_R_2020,
+                .shouldPropagate
+            )
+            CVBufferSetAttachment(
+                imageBuffer,
+                kCVImageBufferTransferFunctionKey,
+                kCVImageBufferTransferFunction_SMPTE_ST_2084_PQ,
+                .shouldPropagate
+            )
+            CVBufferSetAttachment(
+                imageBuffer,
+                kCVImageBufferYCbCrMatrixKey,
+                kCVImageBufferYCbCrMatrix_ITU_R_2020,
+                .shouldPropagate
+            )
+            if let mdcv {
+                CVBufferSetAttachment(
+                    imageBuffer,
+                    kCVImageBufferMasteringDisplayColorVolumeKey,
+                    mdcv as CFData,
+                    .shouldPropagate
+                )
+            }
+            if let cll {
+                CVBufferSetAttachment(
+                    imageBuffer,
+                    kCVImageBufferContentLightLevelInfoKey,
+                    cll as CFData,
+                    .shouldPropagate
+                )
+            }
+        } else {
+            CVBufferSetAttachment(
+                imageBuffer,
+                kCVImageBufferColorPrimariesKey,
+                kCVImageBufferColorPrimaries_ITU_R_709_2,
+                .shouldPropagate
+            )
+            CVBufferSetAttachment(
+                imageBuffer,
+                kCVImageBufferTransferFunctionKey,
+                kCVImageBufferTransferFunction_ITU_R_709_2,
+                .shouldPropagate
+            )
+            CVBufferSetAttachment(
+                imageBuffer,
+                kCVImageBufferYCbCrMatrixKey,
+                kCVImageBufferYCbCrMatrix_ITU_R_709_2,
+                .shouldPropagate
+            )
+        }
+
+        guard let activeReceiver,
+              let readyBuffer = Self.makeDecodedReadySampleBuffer(
+                imageBuffer: imageBuffer,
+                presentationTimeStamp: presentationTimeStamp,
+                displayImmediately: pacing == .lowestLatency
+              ) else {
+            return
+        }
+
+        let result = activeReceiver.enqueueImmediately(readyBuffer)
+        switch result {
+        case .enqueued, .enqueuedWithDecodeFailures:
+            break
+        case .cancelledDueToFlush, .cancelledDueToFlushRequiredToResume, .cancelledDueToError:
+            activeReceiver.flush()
+            lock.lock()
+            droppedFrameCount += 1
+            windowDroppedCount += 1
+            needsIDR = true
+            lock.unlock()
+        @unknown default:
+            break
+        }
+    }
+
+    private static func makeDecodedReadySampleBuffer(
+        imageBuffer: CVImageBuffer,
+        presentationTimeStamp: CMTime,
+        displayImmediately: Bool
+    ) -> CMReadySampleBuffer<CMSampleBuffer.DynamicContent>? {
         var formatDesc: CMVideoFormatDescription?
         guard CMVideoFormatDescriptionCreateForImageBuffer(
             allocator: kCFAllocatorDefault,
             imageBuffer: imageBuffer,
             formatDescriptionOut: &formatDesc
         ) == noErr, let formatDesc else {
-            return
+            return nil
         }
 
         var timing = CMSampleTimingInfo(
@@ -277,38 +595,37 @@ final class VideoDecoder: @unchecked Sendable {
             decodeTimeStamp: .invalid
         )
 
-        var sampleBuffer: CMSampleBuffer?
+        var rawSampleBuffer: CMSampleBuffer?
         guard CMSampleBufferCreateReadyWithImageBuffer(
             allocator: kCFAllocatorDefault,
             imageBuffer: imageBuffer,
             formatDescription: formatDesc,
             sampleTiming: &timing,
-            sampleBufferOut: &sampleBuffer
-        ) == noErr, let sampleBuffer else {
+            sampleBufferOut: &rawSampleBuffer
+        ) == noErr, let sampleBuffer = rawSampleBuffer else {
+            return nil
+        }
+
+        if displayImmediately {
+            setDisplayImmediatelyAttachment(on: sampleBuffer)
+        }
+        nonisolated(unsafe) let transferBuffer = sampleBuffer
+        return CMReadySampleBuffer<CMSampleBuffer.DynamicContent>(unsafeBuffer: transferBuffer)
+    }
+
+    private static func setDisplayImmediatelyAttachment(on sampleBuffer: CMSampleBuffer) {
+        guard let attachments = CMSampleBufferGetSampleAttachmentsArray(sampleBuffer, createIfNecessary: true) as? [NSMutableDictionary],
+              let first = attachments.first else {
             return
         }
+        first[kCMSampleAttachmentKey_DisplayImmediately] = true
+    }
 
-        if let attachments = CMSampleBufferGetSampleAttachmentsArray(sampleBuffer, createIfNecessary: true) as? [NSMutableDictionary],
-           let first = attachments.first {
-            first[kCMSampleAttachmentKey_DisplayImmediately] = true
-        }
-
+    fileprivate func recordDroppedFrame() {
         lock.lock()
-        let activeRenderer = renderer
-        renderedFrameCount += 1
-        smoothedDecodeMs = smoothedDecodeMs == 0 ? decodeMs : (smoothedDecodeMs * 0.8 + decodeMs * 0.2)
+        droppedFrameCount += 1
+        windowDroppedCount += 1
         lock.unlock()
-
-        guard let activeRenderer else { return }
-        if activeRenderer.status == .failed {
-            activeRenderer.flush()
-            lock.lock()
-            needsIDR = true
-            lock.unlock()
-        }
-        if activeRenderer.isReadyForMoreMediaData {
-            activeRenderer.enqueue(sampleBuffer)
-        }
     }
 
     private func updateMetricsWindowLocked() {
@@ -318,24 +635,27 @@ final class VideoDecoder: @unchecked Sendable {
 
         lastReceivedFPS = Double(receivedFrameCount) / elapsed
         lastRenderedFPS = Double(renderedFrameCount) / elapsed
+        let slowConnection = receivedFrameCount > 10 &&
+            (Double(windowDroppedCount) / Double(receivedFrameCount) > 0.08 ||
+             (lastReceivedFPS > 0 && lastRenderedFPS < lastReceivedFPS * 0.8))
+
         receivedFrameCount = 0
         renderedFrameCount = 0
+        windowDroppedCount = 0
         lastMetricsWindowTime = now
 
-        let codecName: String
-        if (videoFormat & VIDEO_FORMAT_MASK_H265) != 0 {
-            codecName = (videoFormat & VIDEO_FORMAT_MASK_10BIT) != 0 ? "HEVC 10-bit" : "HEVC"
-        } else {
-            codecName = "H.264"
-        }
-
+        let codecName = Self.codecDisplayName(videoFormat: videoFormat, hdrActive: hdrEnabled)
         let snapshot = VideoMetricsSnapshot(
             width: width,
             height: height,
             codecName: codecName,
             receivedFPS: lastReceivedFPS,
             renderedFPS: lastRenderedFPS,
-            decodeLatencyMs: smoothedDecodeMs
+            decodeLatencyMs: smoothedDecodeMs,
+            droppedFrames: droppedFrameCount,
+            totalFrames: totalFrameCount,
+            isHDRActive: hdrEnabled,
+            isSlowConnection: slowConnection
         )
         let callback = onMetrics
         if let callback {
@@ -343,6 +663,22 @@ final class VideoDecoder: @unchecked Sendable {
                 callback(snapshot)
             }
         }
+    }
+
+    private static func codecDisplayName(videoFormat: Int32, hdrActive: Bool) -> String {
+        if (videoFormat & VIDEO_FORMAT_MASK_AV1) != 0 {
+            if (videoFormat & VIDEO_FORMAT_MASK_10BIT) != 0 {
+                return hdrActive ? "AV1 10-bit HDR" : "AV1 10-bit SDR"
+            }
+            return "AV1"
+        }
+        if (videoFormat & VIDEO_FORMAT_MASK_H265) != 0 {
+            if (videoFormat & VIDEO_FORMAT_MASK_10BIT) != 0 {
+                return hdrActive ? "HEVC 10-bit HDR" : "HEVC 10-bit SDR"
+            }
+            return "HEVC"
+        }
+        return "H.264"
     }
 
     private func teardownLocked() {
@@ -353,8 +689,16 @@ final class VideoDecoder: @unchecked Sendable {
         formatDescription = nil
         parameterSets.removeAll()
         needsIDR = true
-        if let activeRenderer = renderer {
-            activeRenderer.flush(removingDisplayedImage: true)
+        hdrEnabled = false
+        masteringDisplayColorVolume = nil
+        contentLightLevelInfo = nil
+        if let activeReceiver = videoReceiver {
+            activeReceiver.flush()
+        }
+        if let layer = attachedLayer {
+            DispatchQueue.main.async {
+                layer.preferredDynamicRange = .standard
+            }
         }
     }
 
@@ -478,10 +822,11 @@ private func videoToolboxOutputCallback(
 ) {
     guard let sourceFrameRefCon else { return }
     let ctx = Unmanaged<DecodeFrameContext>.fromOpaque(sourceFrameRefCon).takeRetainedValue()
+    guard let decoder = ctx.decoder else { return }
     guard status == noErr,
           !infoFlags.contains(.frameDropped),
-          let imageBuffer,
-          let decoder = ctx.decoder else {
+          let imageBuffer else {
+        decoder.recordDroppedFrame()
         return
     }
     decoder.handleDecodedFrame(
