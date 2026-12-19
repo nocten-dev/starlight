@@ -1,3 +1,4 @@
+import GameController
 import SwiftUI
 import UIKit
 
@@ -56,6 +57,7 @@ final class KeyInputBridgeView: UIView, UIKeyInput {
     var spellCheckingType: UITextSpellCheckingType = .no
 
     func insertText(_ text: String) {
+        guard GCKeyboard.coalesced == nil else { return }
         if text == "\n" {
             sendVK(0x0D)
             return
@@ -68,6 +70,7 @@ final class KeyInputBridgeView: UIView, UIKeyInput {
     }
 
     func deleteBackward() {
+        guard GCKeyboard.coalesced == nil else { return }
         sendVK(0x08)
     }
 

@@ -148,7 +148,7 @@ final class HardwareKeyboardMouseInput: @unchecked Sendable {
         }
     }
 
-    private static func win32VirtualKey(for code: GCKeyCode) -> (UInt16, Bool)? {
+    static func win32VirtualKey(for code: GCKeyCode) -> (UInt16, Bool)? {
         switch code {
         case .keyA: return (0x41, false)
         case .keyB: return (0x42, false)
@@ -215,6 +215,34 @@ final class HardwareKeyboardMouseInput: @unchecked Sendable {
         case .F10: return (0x79, false)
         case .F11: return (0x7A, false)
         case .F12: return (0x7B, false)
+        case .F13: return (0x7C, false)
+        case .F14: return (0x7D, false)
+        case .F15: return (0x7E, false)
+        case .F16: return (0x7F, false)
+        case .F17: return (0x80, false)
+        case .F18: return (0x81, false)
+        case .F19: return (0x82, false)
+        case .F20: return (0x83, false)
+        case .printScreen: return (0x2C, true)
+        case .scrollLock: return (0x91, false)
+        case .pause: return (0x13, false)
+        case .keypadNumLock: return (0x90, true)
+        case .keypadSlash: return (0x6F, true)
+        case .keypadAsterisk: return (0x6A, false)
+        case .keypadHyphen: return (0x6D, false)
+        case .keypadPlus: return (0x6B, false)
+        case .keypadEnter: return (0x0D, true)
+        case .keypad0: return (0x60, false)
+        case .keypad1: return (0x61, false)
+        case .keypad2: return (0x62, false)
+        case .keypad3: return (0x63, false)
+        case .keypad4: return (0x64, false)
+        case .keypad5: return (0x65, false)
+        case .keypad6: return (0x66, false)
+        case .keypad7: return (0x67, false)
+        case .keypad8: return (0x68, false)
+        case .keypad9: return (0x69, false)
+        case .keypadPeriod: return (0x6E, false)
         case .insert: return (0x2D, true)
         case .home: return (0x24, true)
         case .pageUp: return (0x21, true)

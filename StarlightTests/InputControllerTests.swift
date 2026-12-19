@@ -1,3 +1,4 @@
+import GameController
 import XCTest
 @testable import Starlight
 
@@ -45,5 +46,16 @@ final class InputControllerTests: XCTestCase {
         XCTAssertNil(detachSecond?.newPrimary)
         XCTAssertEqual(table.activeMask, 0)
         XCTAssertEqual(table.connectedCount, 0)
+    }
+
+    func testHardwareKeyboardMapsNumpadFunctionAndSystemKeys() {
+        XCTAssertEqual(HardwareKeyboardMouseInput.win32VirtualKey(for: .keypad0)?.0, 0x60)
+        XCTAssertEqual(HardwareKeyboardMouseInput.win32VirtualKey(for: .keypadEnter)?.0, 0x0D)
+        XCTAssertEqual(HardwareKeyboardMouseInput.win32VirtualKey(for: .keypadEnter)?.1, true)
+        XCTAssertEqual(HardwareKeyboardMouseInput.win32VirtualKey(for: .F13)?.0, 0x7C)
+        XCTAssertEqual(HardwareKeyboardMouseInput.win32VirtualKey(for: .F20)?.0, 0x83)
+        XCTAssertEqual(HardwareKeyboardMouseInput.win32VirtualKey(for: .printScreen)?.0, 0x2C)
+        XCTAssertEqual(HardwareKeyboardMouseInput.win32VirtualKey(for: .scrollLock)?.0, 0x91)
+        XCTAssertEqual(HardwareKeyboardMouseInput.win32VirtualKey(for: .pause)?.0, 0x13)
     }
 }
