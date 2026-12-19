@@ -74,9 +74,10 @@ final class PairingService: @unchecked Sendable {
                     URLQueryItem(name: "salt", value: saltHex),
                     URLQueryItem(name: "clientcert", value: clientCertHex)
                 ],
-                timeout: 120,
+                timeout: 0,
                 pinnedCertDER: nil,
-                clientIdentity: nil
+                clientIdentity: nil,
+                allowRetry: false
             )
 
             let stage1 = try HostXMLParser.parsePairingResponse(stage1Data)

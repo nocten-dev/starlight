@@ -1,6 +1,7 @@
 import CoreGraphics
 import Foundation
 import GameController
+import Network
 import Security
 
 struct HostHTTPRequest: @unchecked Sendable {
@@ -8,6 +9,21 @@ struct HostHTTPRequest: @unchecked Sendable {
     let timeout: TimeInterval
     let pinnedServerCertDER: Data?
     let clientIdentity: SecIdentity?
+    let allowRetry: Bool
+
+    init(
+        url: URL,
+        timeout: TimeInterval,
+        pinnedServerCertDER: Data?,
+        clientIdentity: SecIdentity?,
+        allowRetry: Bool = true
+    ) {
+        self.url = url
+        self.timeout = timeout
+        self.pinnedServerCertDER = pinnedServerCertDER
+        self.clientIdentity = clientIdentity
+        self.allowRetry = allowRetry
+    }
 }
 
 protocol HostTransport: Sendable {
@@ -16,6 +32,10 @@ protocol HostTransport: Sendable {
 
 final class URLSessionHostTransport: HostTransport, @unchecked Sendable {
     func send(_ request: HostHTTPRequest) async throws -> Data {
+        if !request.allowRetry, request.url.scheme?.lowercased() == "http" {
+            return try await SingleShotNWHTTPClient.send(request)
+        }
+
         let delegate = HostTLSDelegate(
             pinnedServerCertDER: request.pinnedServerCertDER,
             clientIdentity: request.clientIdentity
@@ -45,6 +65,291 @@ final class URLSessionHostTransport: HostTransport, @unchecked Sendable {
             )
         }
         return data
+    }
+}
+
+private enum SingleShotNWHTTPClient {
+    private static let connectTimeoutSeconds: Double = 15
+
+    static func send(_ request: HostHTTPRequest) async throws -> Data {
+        guard let hostString = request.url.host, !hostString.isEmpty else {
+            throw StreamError.invalidAddress(request.url.absoluteString)
+        }
+        let portValue = UInt16(request.url.port ?? 80)
+        guard let nwPort = NWEndpoint.Port(rawValue: portValue) else {
+            throw StreamError.invalidAddress(request.url.absoluteString)
+        }
+
+        let components = URLComponents(url: request.url, resolvingAgainstBaseURL: false)
+        let path = request.url.path.isEmpty ? "/" : request.url.path
+        let target: String
+        if let query = components?.percentEncodedQuery, !query.isEmpty {
+            target = "\(path)?\(query)"
+        } else {
+            target = path
+        }
+        let hostHeader = hostString.contains(":") ? "[\(hostString)]:\(portValue)" : "\(hostString):\(portValue)"
+        let rawRequest = "GET \(target) HTTP/1.1\r\nHost: \(hostHeader)\r\nUser-Agent: Starlight\r\nConnection: close\r\n\r\n"
+        let requestData = Data(rawRequest.utf8)
+
+        let queue = DispatchQueue(label: "com.patrickhere.starlight.singleshot.http")
+        let connection = NWConnection(host: NWEndpoint.Host(hostString), port: nwPort, using: .tcp)
+
+        final class State: @unchecked Sendable {
+            private let lock = NSLock()
+            private var finished = false
+            private var buffer = Data()
+            private var headerEndIndex: Int?
+            private var statusCode: Int = 0
+            private var contentLength: Int?
+            private var isChunked = false
+            private var connectTimer: DispatchWorkItem?
+            private var readTimer: DispatchWorkItem?
+            private var continuation: CheckedContinuation<Data, Error>?
+
+            let hostName: String
+            let connection: NWConnection
+
+            init(hostName: String, connection: NWConnection) {
+                self.hostName = hostName
+                self.connection = connection
+            }
+
+            func install(
+                continuation: CheckedContinuation<Data, Error>,
+                connectTimer: DispatchWorkItem
+            ) {
+                lock.withLock {
+                    self.continuation = continuation
+                    self.connectTimer = connectTimer
+                }
+            }
+
+            func clearConnectTimerAndInstallReadTimer(_ timer: DispatchWorkItem?) {
+                lock.withLock {
+                    connectTimer?.cancel()
+                    connectTimer = nil
+                    readTimer = timer
+                }
+            }
+
+            func cancelFromCaller() {
+                finish(with: .failure(CancellationError()))
+            }
+
+            func finish(with result: Result<Data, Error>) {
+                let cont: CheckedContinuation<Data, Error>? = lock.withLock {
+                    guard !finished else { return nil }
+                    finished = true
+                    connectTimer?.cancel()
+                    connectTimer = nil
+                    readTimer?.cancel()
+                    readTimer = nil
+                    let current = continuation
+                    continuation = nil
+                    return current
+                }
+                guard let cont else { return }
+                connection.stateUpdateHandler = nil
+                connection.cancel()
+                cont.resume(with: result)
+            }
+
+            func appendReceived(_ chunk: Data?, isComplete: Bool) -> Bool {
+                enum Action {
+                    case keepReading
+                    case complete(Result<(Int, Data), Error>)
+                }
+
+                let action: Action = lock.withLock {
+                    if finished {
+                        return .complete(.failure(CancellationError()))
+                    }
+                    if let chunk, !chunk.isEmpty {
+                        buffer.append(chunk)
+                    }
+
+                    if headerEndIndex == nil, let sepRange = buffer.range(of: Data("\r\n\r\n".utf8)) {
+                        let headerData = buffer[..<sepRange.lowerBound]
+                        guard let parsed = SingleShotNWHTTPClient.parseHeaders(headerData) else {
+                            return .complete(.failure(StreamError.invalidResponse("malformed http response")))
+                        }
+                        headerEndIndex = sepRange.upperBound
+                        statusCode = parsed.statusCode
+                        contentLength = parsed.contentLength
+                        isChunked = parsed.isChunked
+                    }
+
+                    if let bodyStart = headerEndIndex {
+                        let bodySlice = Data(buffer[bodyStart...])
+                        if isChunked {
+                            if let decoded = SingleShotNWHTTPClient.decodeChunked(bodySlice) {
+                                return .complete(.success((statusCode, decoded)))
+                            }
+                        } else if let expected = contentLength, bodySlice.count >= expected {
+                            return .complete(.success((statusCode, Data(bodySlice.prefix(expected)))))
+                        }
+
+                        if isComplete {
+                            if isChunked {
+                                return .complete(.failure(StreamError.invalidResponse("incomplete chunked response")))
+                            }
+                            return .complete(.success((statusCode, bodySlice)))
+                        }
+                    } else if isComplete {
+                        return .complete(.failure(StreamError.hostOffline(hostName: hostName)))
+                    }
+
+                    return .keepReading
+                }
+
+                switch action {
+                case .keepReading:
+                    return false
+                case .complete(.failure(let error)):
+                    finish(with: .failure(error))
+                    return true
+                case .complete(.success(let (code, body))):
+                    finishWithStatusCheck(statusCode: code, body: body)
+                    return true
+                }
+            }
+
+            private func finishWithStatusCheck(statusCode: Int, body: Data) {
+                if !(200...299).contains(statusCode) {
+                    if statusCode == 401 || statusCode == 403 {
+                        finish(with: .failure(StreamError.notPaired(hostName: hostName)))
+                    } else {
+                        finish(with: .failure(StreamError.serverError(
+                            code: statusCode,
+                            message: "Host returned HTTP \(statusCode)."
+                        )))
+                    }
+                } else {
+                    finish(with: .success(body))
+                }
+            }
+
+            func startReading() {
+                connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { [weak self] data, _, isComplete, error in
+                    guard let self else { return }
+                    if error != nil {
+                        self.finish(with: .failure(StreamError.hostOffline(hostName: self.hostName)))
+                        return
+                    }
+                    let done = self.appendReceived(data, isComplete: isComplete)
+                    if !done {
+                        self.startReading()
+                    }
+                }
+            }
+        }
+
+        let state = State(hostName: hostString, connection: connection)
+
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                let connectTimer = DispatchWorkItem {
+                    state.finish(with: .failure(StreamError.hostOffline(hostName: hostString)))
+                }
+                state.install(continuation: continuation, connectTimer: connectTimer)
+                queue.asyncAfter(deadline: .now() + connectTimeoutSeconds, execute: connectTimer)
+
+                connection.stateUpdateHandler = { nwState in
+                    switch nwState {
+                    case .ready:
+                        var readTimer: DispatchWorkItem?
+                        if request.timeout > 0 {
+                            let item = DispatchWorkItem {
+                                state.finish(with: .failure(StreamError.hostOffline(hostName: hostString)))
+                            }
+                            queue.asyncAfter(deadline: .now() + request.timeout, execute: item)
+                            readTimer = item
+                        }
+                        state.clearConnectTimerAndInstallReadTimer(readTimer)
+                        connection.send(content: requestData, completion: .contentProcessed { sendErr in
+                            if sendErr != nil {
+                                state.finish(with: .failure(StreamError.hostOffline(hostName: hostString)))
+                                return
+                            }
+                            state.startReading()
+                        })
+                    case .failed:
+                        state.finish(with: .failure(StreamError.hostOffline(hostName: hostString)))
+                    case .cancelled:
+                        state.finish(with: .failure(CancellationError()))
+                    default:
+                        break
+                    }
+                }
+
+                connection.start(queue: queue)
+            }
+        } onCancel: {
+            state.cancelFromCaller()
+        }
+    }
+
+    private struct ParsedHeaders {
+        let statusCode: Int
+        let contentLength: Int?
+        let isChunked: Bool
+    }
+
+    private static func parseHeaders(_ data: Data) -> ParsedHeaders? {
+        guard let text = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .isoLatin1) else {
+            return nil
+        }
+        let lines = text.components(separatedBy: "\r\n")
+        guard let statusLine = lines.first else { return nil }
+        let parts = statusLine.split(separator: " ", maxSplits: 2)
+        guard parts.count >= 2, let code = Int(parts[1]) else { return nil }
+
+        var contentLength: Int?
+        var isChunked = false
+        for line in lines.dropFirst() {
+            guard let colon = line.firstIndex(of: ":") else { continue }
+            let name = line[..<colon].trimmingCharacters(in: .whitespaces).lowercased()
+            let value = line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
+            if name == "content-length", let len = Int(value), len >= 0 {
+                contentLength = len
+            } else if name == "transfer-encoding", value.lowercased().contains("chunked") {
+                isChunked = true
+            }
+        }
+        return ParsedHeaders(statusCode: code, contentLength: contentLength, isChunked: isChunked)
+    }
+
+    private static func decodeChunked(_ data: Data) -> Data? {
+        let crlf = Data("\r\n".utf8)
+        var cursor = data.startIndex
+        var out = Data()
+
+        while cursor < data.endIndex {
+            guard let lineEnd = data.range(of: crlf, in: cursor..<data.endIndex) else {
+                return nil
+            }
+            let sizeText = String(decoding: data[cursor..<lineEnd.lowerBound], as: UTF8.self)
+                .split(separator: ";", maxSplits: 1).first?
+                .trimmingCharacters(in: .whitespaces) ?? ""
+            guard let chunkSize = Int(sizeText, radix: 16) else {
+                return nil
+            }
+            cursor = lineEnd.upperBound
+            if chunkSize == 0 {
+                guard data.range(of: crlf, in: cursor..<data.endIndex) != nil || cursor == data.endIndex else {
+                    return nil
+                }
+                return out
+            }
+            guard data.distance(from: cursor, to: data.endIndex) >= chunkSize + 2 else {
+                return nil
+            }
+            let chunkEnd = data.index(cursor, offsetBy: chunkSize)
+            out.append(data[cursor..<chunkEnd])
+            cursor = data.index(chunkEnd, offsetBy: 2)
+        }
+        return nil
     }
 }
 
@@ -325,7 +630,8 @@ final class HostHTTPClient: Sendable {
         queryItems: [URLQueryItem],
         timeout: TimeInterval,
         pinnedCertDER: Data?,
-        clientIdentity: SecIdentity?
+        clientIdentity: SecIdentity?,
+        allowRetry: Bool = true
     ) async throws -> Data {
         if useHTTPS {
             guard let pinnedCertDER, !pinnedCertDER.isEmpty else {
@@ -337,7 +643,8 @@ final class HostHTTPClient: Sendable {
             url: url,
             timeout: timeout,
             pinnedServerCertDER: pinnedCertDER,
-            clientIdentity: clientIdentity
+            clientIdentity: clientIdentity,
+            allowRetry: allowRetry
         )
         do {
             return try await transport.send(req)

@@ -425,6 +425,124 @@ final class LocalMockHostTests: XCTestCase {
         _ = await first.value
         XCTAssertEqual(transport.getServerCertCount, 1)
     }
+
+    func testSingleShotHTTPTransportNeverRetriesWhenServerDropsConnection() async throws {
+        let server = try LocalLoopbackTCPServer { connection in
+            connection.receive(minimumIncompleteLength: 1, maximumLength: 4096) { _, _, _, _ in
+                // Close with 0 bytes sent; URLSession retries GET here, single-shot NWConnection must not.
+                connection.cancel()
+            }
+        }
+        let port = try await server.start()
+        defer { server.stop() }
+
+        let url = URL(string: "http://127.0.0.1:\(port)/pair?phrase=getservercert")!
+        let transport = URLSessionHostTransport()
+        let req = HostHTTPRequest(
+            url: url,
+            timeout: 0,
+            pinnedServerCertDER: nil,
+            clientIdentity: nil,
+            allowRetry: false
+        )
+
+        do {
+            _ = try await transport.send(req)
+            XCTFail("Expected single-shot transport to fail when server drops connection")
+        } catch {
+            // Expected failure.
+        }
+
+        try? await Task.sleep(for: .milliseconds(150))
+        XCTAssertEqual(server.acceptedConnections, 1)
+    }
+
+    func testSingleShotHTTPTransportWaitsForDelayedChunkedResponse() async throws {
+        let xml = "<root status_code=\"200\"><paired>1</paired></root>"
+        let hexLen = String(xml.utf8.count, radix: 16)
+        let rawResponse = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n\(hexLen)\r\n\(xml)\r\n0\r\n\r\n"
+
+        let server = try LocalLoopbackTCPServer { connection in
+            connection.receive(minimumIncompleteLength: 1, maximumLength: 4096) { _, _, _, _ in
+                DispatchQueue.global().asyncAfter(deadline: .now() + 0.4) {
+                    connection.send(content: Data(rawResponse.utf8), completion: .contentProcessed { _ in
+                        connection.cancel()
+                    })
+                }
+            }
+        }
+        let port = try await server.start()
+        defer { server.stop() }
+
+        let url = URL(string: "http://127.0.0.1:\(port)/pair?phrase=getservercert")!
+        let transport = URLSessionHostTransport()
+        let data = try await transport.send(
+            HostHTTPRequest(
+                url: url,
+                timeout: 0,
+                pinnedServerCertDER: nil,
+                clientIdentity: nil,
+                allowRetry: false
+            )
+        )
+        let parsed = try HostXMLParser.parsePairingResponse(data)
+        XCTAssertEqual(parsed.paired, 1)
+        XCTAssertEqual(server.acceptedConnections, 1)
+    }
+}
+
+private final class LocalLoopbackTCPServer: @unchecked Sendable {
+    private let queue = DispatchQueue(label: "com.patrickhere.starlight.test.tcploopback")
+    private let onConnection: @Sendable (NWConnection) -> Void
+    private var listener: NWListener?
+    private let lock = NSLock()
+    private var _acceptedConnections = 0
+
+    var acceptedConnections: Int { lock.withLock { _acceptedConnections } }
+
+    init(onConnection: @escaping @Sendable (NWConnection) -> Void) throws {
+        self.onConnection = onConnection
+        let params = NWParameters.tcp
+        self.listener = try NWListener(using: params, on: .any)
+    }
+
+    func start() async throws -> Int {
+        guard let listener else { throw StreamError.invalidResponse("no listener") }
+        listener.newConnectionHandler = { [weak self] connection in
+            guard let self else { return }
+            self.lock.withLock { self._acceptedConnections += 1 }
+            connection.start(queue: self.queue)
+            self.onConnection(connection)
+        }
+
+        return try await withCheckedThrowingContinuation { continuation in
+            final class Gate: @unchecked Sendable { var done = false }
+            let gate = Gate()
+            listener.stateUpdateHandler = { state in
+                guard !gate.done else { return }
+                switch state {
+                case .ready:
+                    gate.done = true
+                    if let port = listener.port?.rawValue {
+                        continuation.resume(returning: Int(port))
+                    } else {
+                        continuation.resume(throwing: StreamError.invalidResponse("no port"))
+                    }
+                case .failed(let err):
+                    gate.done = true
+                    continuation.resume(throwing: err)
+                default:
+                    break
+                }
+            }
+            listener.start(queue: queue)
+        }
+    }
+
+    func stop() {
+        listener?.cancel()
+        listener = nil
+    }
 }
 
 private final class LocalLoopbackHTTPServer: @unchecked Sendable {
