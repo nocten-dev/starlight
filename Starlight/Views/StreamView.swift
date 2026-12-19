@@ -228,6 +228,7 @@ struct StreamView: View {
                                     showSoftwareKeyboard: $showSoftwareKeyboard,
                                     touchMode: $touchMode,
                                     deckMode: usesDeck ? $deckMode : nil,
+                                    floating: activePose != .overlay,
                                     showStatsOverlay: $showStatsOverlay,
                                     onTouchReveal: {
                                         revealRailTemporarily()

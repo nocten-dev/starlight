@@ -120,6 +120,7 @@ struct StreamSideRailView: View {
     @Binding var showSoftwareKeyboard: Bool
     @Binding var touchMode: TouchInputMode
     var deckMode: Binding<StreamDeckMode>?
+    var floating = false
     @Binding var showStatsOverlay: Bool
     let onTouchReveal: () -> Void
     let onSendSpecialKey: (SpecialKeyShortcut) -> Void
@@ -196,7 +197,7 @@ struct StreamSideRailView: View {
         }
         .frame(width: Self.railWidth)
         .frame(maxHeight: .infinity)
-        .background(Color.black)
+        .background(floating ? Color.clear : Color.black)
         .opacity(displayState == .dimmed ? 0.18 : 1.0)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: displayState)
         .contentShape(Rectangle())

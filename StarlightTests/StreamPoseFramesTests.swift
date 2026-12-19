@@ -27,9 +27,8 @@ final class StreamPoseFramesTests: XCTestCase {
         let size = CGSize(width: 669, height: 951)
         let fold = StreamFold(frame: CGRect(x: 0, y: 455, width: 669, height: 41), isActive: false)
         let frames = StreamPoseResolver.frames(for: .upright, inputs: inputs(size: size, fold: fold), hasRail: true)
-        let width = 669 - rail
-        XCTAssertEqual(frames.video, CGRect(x: 0, y: 0, width: width, height: width * 9.0 / 16.0))
-        XCTAssertEqual(frames.rail?.minX, width)
+        XCTAssertEqual(frames.video, CGRect(x: 0, y: 0, width: 669, height: 669.0 * 9.0 / 16.0))
+        XCTAssertEqual(frames.rail?.maxX, frames.video.maxX)
         XCTAssertEqual(frames.rail?.minY, 0)
         XCTAssertGreaterThanOrEqual(frames.rail?.height ?? 0, StreamPoseResolver.minimumRailHeight)
         XCTAssertEqual(frames.controls.minY, max(frames.video.maxY, frames.rail?.maxY ?? 0))
@@ -52,7 +51,8 @@ final class StreamPoseFramesTests: XCTestCase {
         XCTAssertLessThanOrEqual(frames.video.maxY, 455)
         XCTAssertEqual(frames.controls, CGRect(x: 0, y: 496, width: 669, height: 455))
         XCTAssertFalse(frames.video.intersects(frames.controls))
-        XCTAssertEqual(frames.rail?.height, 455)
+        XCTAssertEqual(frames.rail?.maxX, frames.video.maxX)
+        XCTAssertLessThanOrEqual(frames.rail?.maxY ?? 0, 455)
     }
 
     func testVideoAspectDecidesTheFittedSize() {
@@ -82,13 +82,23 @@ final class StreamPoseFramesTests: XCTestCase {
         XCTAssertEqual(frames.controls, CGRect(origin: .zero, size: size))
     }
 
-    func testBookKeepsTheRailBesideTheRightColumnAndTheVideoClearOfBoth() {
+    func testRailFloatingOverTheVideoNeverChangesTheVideoSize() {
+        for pose in [StreamPose.upright, .laptop, .book] {
+            let size = pose == .book ? CGSize(width: 951, height: 669) : CGSize(width: 669, height: 951)
+            let with = StreamPoseResolver.frames(for: pose, inputs: inputs(size: size, fold: nil), hasRail: true)
+            let without = StreamPoseResolver.frames(for: pose, inputs: inputs(size: size, fold: nil), hasRail: false)
+            XCTAssertEqual(with.video, without.video, "\(pose)")
+        }
+    }
+
+    func testBookFloatsTheRailOverTheVideoSoItNeverTouchesEitherColumn() throws {
         let size = CGSize(width: 951, height: 669)
         let frames = StreamPoseResolver.frames(for: .book, inputs: inputs(size: size, fold: nil), hasRail: true)
         let column = StreamBookMetrics.columnWidth(forWidth: 951)
-        XCTAssertEqual(frames.rail, CGRect(x: 951 - rail, y: 0, width: rail, height: 669))
-        XCTAssertEqual(frames.controls.maxX, 951 - rail)
-        XCTAssertLessThanOrEqual(frames.video.maxX, frames.controls.maxX - column)
+        let railFrame = try XCTUnwrap(frames.rail)
+        XCTAssertEqual(railFrame.maxX, frames.video.maxX)
+        XCTAssertGreaterThanOrEqual(railFrame.minX, frames.video.minX)
+        XCTAssertLessThanOrEqual(frames.video.maxX, 951 - column)
         XCTAssertGreaterThanOrEqual(frames.video.minX, column)
     }
 
@@ -140,7 +150,11 @@ final class StreamPoseFramesTests: XCTestCase {
                         XCTAssertTrue(bounds.contains(frames.controls), "controls \(frames.controls) outside \(context)")
                         if let railFrame = frames.rail {
                             XCTAssertTrue(bounds.contains(railFrame), "rail \(railFrame) outside \(context)")
-                            XCTAssertFalse(railFrame.intersects(frames.controls), "rail covers controls in \(context)")
+                            if pose == .book {
+                                XCTAssertTrue(frames.video.insetBy(dx: -0.001, dy: -0.001).contains(CGPoint(x: railFrame.midX, y: railFrame.midY)), "rail off the video in \(context)")
+                            } else {
+                                XCTAssertFalse(railFrame.intersects(frames.controls), "rail covers controls in \(context)")
+                            }
                         }
                     }
                 }

@@ -31,10 +31,8 @@ extension StreamPoseResolver {
 
         case .upright, .laptop:
             let (top, bottom) = horizontalHalves(bounds: bounds, fold: inputs.fold)
-            let available = CGSize(width: top.width - railWidth, height: top.height)
-            let video = fitted(aspect: videoAspect, in: CGRect(origin: .zero, size: available), anchoredToTop: true)
-            let railHeight = pose == .upright ? min(top.height, max(video.height, minimumRailHeight)) : top.height
-            let rail = railFrame(x: available.width, height: railHeight, width: railWidth)
+            let video = fitted(aspect: videoAspect, in: top, anchoredToTop: true)
+            let rail = floatingRail(over: video, hasRail: hasRail, limit: top)
             if pose == .laptop {
                 return StreamPoseFrames(video: video, controls: bottom, rail: rail)
             }
@@ -44,12 +42,12 @@ extension StreamPoseResolver {
 
         case .book:
             let column = StreamBookMetrics.columnWidth(forWidth: bounds.width)
-            let area = CGRect(x: column, y: 0, width: bounds.width - 2 * column - railWidth, height: bounds.height)
-            let controls = CGRect(x: 0, y: 0, width: bounds.width - railWidth, height: bounds.height)
+            let area = CGRect(x: column, y: 0, width: bounds.width - 2 * column, height: bounds.height)
+            let video = fitted(aspect: videoAspect, in: area, anchoredToTop: false)
             return StreamPoseFrames(
-                video: fitted(aspect: videoAspect, in: area, anchoredToTop: false),
-                controls: controls,
-                rail: railFrame(x: controls.maxX, height: bounds.height, width: railWidth)
+                video: video,
+                controls: bounds,
+                rail: floatingRail(over: video, hasRail: hasRail, limit: bounds)
             )
 
         case .tent:
@@ -68,6 +66,13 @@ extension StreamPoseResolver {
             width: width,
             height: height
         )
+    }
+
+    private static func floatingRail(over video: CGRect, hasRail: Bool, limit: CGRect) -> CGRect? {
+        guard hasRail else { return nil }
+        let height = min(limit.height, max(video.height, minimumRailHeight))
+        let y = min(max(video.midY - height / 2, limit.minY), limit.maxY - height)
+        return CGRect(x: video.maxX - StreamRailMetrics.width, y: y, width: StreamRailMetrics.width, height: height)
     }
 
     private static func railFrame(x: CGFloat, height: CGFloat, width: CGFloat) -> CGRect? {
