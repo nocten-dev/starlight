@@ -4,19 +4,30 @@ struct PairingSheet: View {
     let host: Host
     @Bindable var model: AppModel
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scenePhase
 
-    @State private var pin: String = PairingCrypto.generatePIN()
-    @State private var phase: PairingPhase = .waitingForHost
-    @State private var pairingTask: Task<Void, Never>?
+    @State private var controller: PairingAttemptController
     @State private var hasStartedInitialAttempt = false
-    @State private var successFeedbackTrigger = 0
-    @State private var errorFeedbackTrigger = 0
 
-    enum PairingPhase: Equatable {
-        case waitingForHost
-        case paired
-        case failed(String)
+    init(host: Host, model: AppModel) {
+        self.host = host
+        self.model = model
+        let service = model.pairingService
+        _controller = State(initialValue: PairingAttemptController(
+            host: host,
+            pair: { host, pin in
+                try await BackgroundExecution.run("pairing") {
+                    try await service.pair(host: host, pin: pin)
+                }
+            },
+            onPaired: { [weak model] outcome in
+                model?.completePairing(for: host.id, outcome: outcome)
+            }
+        ))
     }
+
+    private var phase: PairingAttemptController.Phase { controller.phase }
+    private var pin: String { controller.pin }
 
     var body: some View {
         NavigationStack {
@@ -48,13 +59,23 @@ struct PairingSheet: View {
                     statusSection
 
                     if case .failed = phase {
-                        Button {
-                            restartPairing()
-                        } label: {
-                            Label("Generate New PIN", systemImage: "arrow.clockwise")
-                                .frame(maxWidth: .infinity, minHeight: 44)
+                        VStack(spacing: 10) {
+                            Button {
+                                controller.retry()
+                            } label: {
+                                Label("Try Again", systemImage: "arrow.clockwise")
+                                    .frame(maxWidth: .infinity, minHeight: 44)
+                            }
+                            .buttonStyle(.borderedProminent)
+
+                            Button {
+                                controller.newPIN()
+                            } label: {
+                                Label("New PIN", systemImage: "number")
+                                    .frame(maxWidth: .infinity, minHeight: 44)
+                            }
+                            .buttonStyle(.bordered)
                         }
-                        .buttonStyle(.borderedProminent)
                     }
                 }
                 .padding(.horizontal, 24)
@@ -66,7 +87,8 @@ struct PairingSheet: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button(role: .cancel) {
-                        cancelAndDismiss()
+                        controller.cancel()
+                        dismiss()
                     } label: {
                         Label(
                             phase == .paired ? "Done" : "Cancel",
@@ -75,18 +97,27 @@ struct PairingSheet: View {
                     }
                 }
             }
-            .sensoryFeedback(.success, trigger: successFeedbackTrigger)
-            .sensoryFeedback(.error, trigger: errorFeedbackTrigger)
+            .sensoryFeedback(.success, trigger: controller.successCount)
+            .sensoryFeedback(.error, trigger: controller.errorCount)
             .onAppear {
                 guard !hasStartedInitialAttempt else { return }
                 hasStartedInitialAttempt = true
                 if !ProcessInfo.processInfo.arguments.contains("-ui-screenshot") {
-                    startPairing()
+                    controller.start()
+                }
+            }
+            .onChange(of: scenePhase) { _, newPhase in
+                controller.setSceneActive(newPhase == .active)
+            }
+            .onChange(of: controller.phase) { _, newPhase in
+                guard newPhase == .paired else { return }
+                Task {
+                    try? await Task.sleep(for: .milliseconds(900))
+                    dismiss()
                 }
             }
             .onDisappear {
-                pairingTask?.cancel()
-                pairingTask = nil
+                controller.cancel()
             }
         }
     }
@@ -148,48 +179,5 @@ struct PairingSheet: View {
         case .paired: return .green
         case .failed: return .red
         }
-    }
-
-    private func startPairing() {
-        guard pairingTask == nil else { return }
-        phase = .waitingForHost
-        let currentPin = pin
-        let currentHost = host
-
-        pairingTask = Task {
-            defer { pairingTask = nil }
-            do {
-                let outcome = try await model.pairingService.pair(host: currentHost, pin: currentPin)
-                guard !Task.isCancelled else { return }
-                model.completePairing(for: currentHost.id, outcome: outcome)
-                phase = .paired
-                successFeedbackTrigger += 1
-                try? await Task.sleep(for: .milliseconds(900))
-                if !Task.isCancelled {
-                    dismiss()
-                }
-            } catch let error as StreamError {
-                guard !Task.isCancelled else { return }
-                if error == .cancelled { return }
-                phase = .failed(error.localizedDescription)
-                errorFeedbackTrigger += 1
-            } catch {
-                guard !Task.isCancelled else { return }
-                phase = .failed("Pairing failed. Check that the host is reachable and try again.")
-                errorFeedbackTrigger += 1
-            }
-        }
-    }
-
-    private func restartPairing() {
-        guard pairingTask == nil else { return }
-        pin = PairingCrypto.generatePIN()
-        startPairing()
-    }
-
-    private func cancelAndDismiss() {
-        pairingTask?.cancel()
-        pairingTask = nil
-        dismiss()
     }
 }
