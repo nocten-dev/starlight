@@ -2,15 +2,15 @@ name: Starlight
 options:
   bundleIdPrefix: com.patrickhere
   deploymentTarget:
-    iOS: "27.0"
-  xcodeVersion: "27.0"
+    iOS: "27.3"
+  xcodeVersion: "27.3"
   createIntermediateGroups: true
   generateEmptyDirectories: true
 
 settings:
   base:
     SWIFT_VERSION: "6.0"
-    IPHONEOS_DEPLOYMENT_TARGET: "27.0"
+    IPHONEOS_DEPLOYMENT_TARGET: "27.3"
     TARGETED_DEVICE_FAMILY: "1,2"
     CODE_SIGN_STYLE: Manual
     CODE_SIGNING_REQUIRED: NO
