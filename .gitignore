@@ -1,0 +1,34 @@
+# goal brief
+.agy-goal.md
+
+# xcode & xcodegen
+*.xcodeproj
+*.xcworkspace
+DerivedData/
+build/
+*.xcarchive
+*.ipa
+*.dSYM
+*.dSYM.zip
+xcuserdata/
+*.xcuserstate
+*.moved-aside
+*.pbxuser
+*.mode1v3
+*.mode2v3
+*.perspectivev3
+
+# swift / spm
+.swiftpm/
+.build/
+
+# secrets & certificates
+*.p12
+*.pem
+*.key
+*.crt
+*.cer
+*.mobileprovision
+
+# macos
+.DS_Store
