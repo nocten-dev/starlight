@@ -20,6 +20,12 @@ struct SettingsView: View {
         let safePixels = model.sceneSafeAreaPixelSize
         let nativeDims = ResolutionPreset.fullNative.dimensions(nativeSize: nativePixels, safeAreaSize: safePixels)
         let safeDims = ResolutionPreset.safeArea.dimensions(nativeSize: nativePixels, safeAreaSize: safePixels)
+        let currentDims = draft.resolution.dimensions(
+            nativeSize: nativePixels,
+            safeAreaSize: safePixels,
+            customWidth: draft.customWidth,
+            customHeight: draft.customHeight
+        )
 
         NavigationStack {
             Form {
@@ -51,29 +57,39 @@ struct SettingsView: View {
                         }
                     }
 
+                    let shownKbps = draft.resolvedBitrateKbps(width: currentDims.width, height: currentDims.height)
+                    let shownText = StreamSettings.formatBitrate(kbps: shownKbps)
+                    let rowText = draft.hasManualBitrateOverride ? shownText : "Auto, \(shownText)"
+
                     VStack(alignment: .leading, spacing: 8) {
                         HStack {
                             Text("Video Bitrate")
                             Spacer()
-                            Text(draft.formattedBitrate)
+                            Text(rowText)
                                 .foregroundStyle(.secondary)
                                 .monospacedDigit()
+                                .accessibilityIdentifier("bitrate-value")
                         }
 
                         Slider(
                             value: Binding(
-                                get: { Double(StreamSettings.bitrateStepIndex(for: draft.bitrateKbps)) },
+                                get: { Double(StreamSettings.bitrateStepIndex(for: shownKbps)) },
                                 set: { idx in
-                                    let clampedIdx = max(0, min(StreamSettings.bitrateStepsKbps.count - 1, Int(idx.rounded())))
-                                    draft.bitrateKbps = StreamSettings.bitrateStepsKbps[clampedIdx]
-                                    draft.hasManualBitrateOverride = true
+                                    draft.applyBitrateSlider(stepIndex: Int(idx.rounded()), shownKbps: shownKbps)
                                 }
                             ),
                             in: 0...Double(StreamSettings.bitrateStepsKbps.count - 1),
                             step: 1
                         )
                         .accessibilityLabel("Video bitrate")
-                        .accessibilityValue(draft.formattedBitrate)
+                        .accessibilityValue(rowText)
+
+                        if draft.hasManualBitrateOverride {
+                            Button("Reset to Automatic") {
+                                draft.resetBitrateToAutomatic()
+                            }
+                            .font(.footnote)
+                        }
                     }
                     .padding(.vertical, 4)
 
@@ -199,40 +215,25 @@ struct SettingsView: View {
                 }
             }
             .onChange(of: draft.resolution) { _, _ in
-                applyAutomaticBitrate(nativePixels: nativePixels, safePixels: safePixels)
+                draft.resetBitrateToAutomatic()
             }
             .onChange(of: draft.fps) { _, _ in
-                applyAutomaticBitrate(nativePixels: nativePixels, safePixels: safePixels)
+                draft.resetBitrateToAutomatic()
             }
             .onChange(of: draft.customWidth) { _, _ in
                 if draft.resolution == .custom {
-                    applyAutomaticBitrate(nativePixels: nativePixels, safePixels: safePixels)
+                    draft.resetBitrateToAutomatic()
                 }
             }
             .onChange(of: draft.customHeight) { _, _ in
                 if draft.resolution == .custom {
-                    applyAutomaticBitrate(nativePixels: nativePixels, safePixels: safePixels)
+                    draft.resetBitrateToAutomatic()
                 }
             }
             .onChange(of: draft) { _, updated in
                 model.updateSettings(updated)
             }
         }
-    }
-
-    private func applyAutomaticBitrate(nativePixels: CGSize, safePixels: CGSize) {
-        let dims = draft.resolution.dimensions(
-            nativeSize: nativePixels,
-            safeAreaSize: safePixels,
-            customWidth: draft.customWidth,
-            customHeight: draft.customHeight
-        )
-        draft.bitrateKbps = StreamSettings.defaultBitrateKbps(
-            width: dims.width,
-            height: dims.height,
-            fps: draft.fps.rawValue
-        )
-        draft.hasManualBitrateOverride = false
     }
 
     private var appVersionString: String {

@@ -305,14 +305,18 @@ struct StreamView: View {
                 #endif
                 if !hasStarted {
                     hasStarted = true
-                    let pixelSize = CGSize(
-                        width: max(proxy.size.width, 320) * displayScale,
-                        height: max(proxy.size.height, 240) * displayScale
+                    let metrics = StreamSceneMetrics(
+                        sizeInsideSafeArea: proxy.size,
+                        safeAreaInsets: proxy.safeAreaInsets,
+                        scale: displayScale
                     )
-                    let safeInsets = proxy.safeAreaInsets
+                    let pixelSize = CGSize(
+                        width: max(metrics.nativePixels.width, 320 * displayScale),
+                        height: max(metrics.nativePixels.height, 240 * displayScale)
+                    )
                     let safePixelSize = CGSize(
-                        width: max(320, proxy.size.width - safeInsets.leading - safeInsets.trailing) * displayScale,
-                        height: max(240, proxy.size.height - safeInsets.top - safeInsets.bottom) * displayScale
+                        width: max(metrics.safeAreaPixels.width, 320 * displayScale),
+                        height: max(metrics.safeAreaPixels.height, 240 * displayScale)
                     )
                     activeSession.start(
                         host: context.host,

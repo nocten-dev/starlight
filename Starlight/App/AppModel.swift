@@ -80,23 +80,19 @@ final class AppModel {
         settingsStore.saveSettings(clamped)
     }
 
-    func syncAutomaticBitrateIfNeeded() {
-        guard !settings.hasManualBitrateOverride else { return }
-        let dims = settings.resolution.dimensions(
+    func updateScene(_ metrics: StreamSceneMetrics) {
+        guard metrics.nativePixels.width > 0, metrics.nativePixels.height > 0 else { return }
+        if scenePixelSize != metrics.nativePixels { scenePixelSize = metrics.nativePixels }
+        if sceneSafeAreaPixelSize != metrics.safeAreaPixels { sceneSafeAreaPixelSize = metrics.safeAreaPixels }
+    }
+
+    var currentResolutionDimensions: (width: Int, height: Int) {
+        settings.resolution.dimensions(
             nativeSize: scenePixelSize,
             safeAreaSize: sceneSafeAreaPixelSize,
             customWidth: settings.customWidth,
             customHeight: settings.customHeight
         )
-        let recommended = StreamSettings.defaultBitrateKbps(
-            width: dims.width,
-            height: dims.height,
-            fps: settings.fps.rawValue
-        )
-        if settings.bitrateKbps != recommended {
-            settings.bitrateKbps = recommended
-            settingsStore.saveSettings(settings)
-        }
     }
 
     func startDiscovery() {

@@ -340,10 +340,33 @@ struct StreamSettings: Codable, Equatable, Sendable {
     }
 
     var formattedBitrate: String {
-        if bitrateKbps < 1000 || bitrateKbps % 1000 != 0 {
-            return String(format: "%.1f Mbps", bitrateMbps)
+        Self.formatBitrate(kbps: bitrateKbps)
+    }
+
+    static func formatBitrate(kbps: Int) -> String {
+        if kbps < 1000 || kbps % 1000 != 0 {
+            return String(format: "%.1f Mbps", Double(kbps) / 1000.0)
         }
-        return "\(bitrateKbps / 1000) Mbps"
+        return "\(kbps / 1000) Mbps"
+    }
+
+    func resolvedBitrateKbps(width: Int, height: Int) -> Int {
+        let kbps = hasManualBitrateOverride
+            ? bitrateKbps
+            : Self.defaultBitrateKbps(width: width, height: height, fps: fps.rawValue)
+        return min(max(kbps, Self.minBitrateKbps), Self.maxBitrateKbps)
+    }
+
+    mutating func applyBitrateSlider(stepIndex: Int, shownKbps: Int) {
+        let index = max(0, min(Self.bitrateStepsKbps.count - 1, stepIndex))
+        guard index != Self.bitrateStepIndex(for: shownKbps) else { return }
+        bitrateKbps = Self.bitrateStepsKbps[index]
+        hasManualBitrateOverride = true
+    }
+
+    mutating func resetBitrateToAutomatic() {
+        hasManualBitrateOverride = false
+        bitrateKbps = Self.default.bitrateKbps
     }
 
     static func defaultBitrateKbps(width: Int, height: Int, fps: Int) -> Int {

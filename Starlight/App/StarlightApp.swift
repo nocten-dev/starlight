@@ -51,28 +51,10 @@ private struct RootContentView: View {
             .frame(width: 0, height: 0)
             .allowsHitTesting(false)
         )
-        .onGeometryChange(for: CGSize.self) { proxy in
-            CGSize(
-                width: proxy.size.width * scale,
-                height: proxy.size.height * scale
-            )
-        } action: { newPixelSize in
-            if newPixelSize.width > 0 && newPixelSize.height > 0 && model.scenePixelSize != newPixelSize {
-                model.scenePixelSize = newPixelSize
-                model.syncAutomaticBitrateIfNeeded()
-            }
-        }
-        .onGeometryChange(for: CGSize.self) { proxy in
-            let insets = proxy.safeAreaInsets
-            return CGSize(
-                width: max(0, proxy.size.width - insets.leading - insets.trailing) * scale,
-                height: max(0, proxy.size.height - insets.top - insets.bottom) * scale
-            )
-        } action: { newSafePixels in
-            if newSafePixels.width > 0 && newSafePixels.height > 0 && model.sceneSafeAreaPixelSize != newSafePixels {
-                model.sceneSafeAreaPixelSize = newSafePixels
-                model.syncAutomaticBitrateIfNeeded()
-            }
+        .onGeometryChange(for: StreamSceneMetrics.self) { proxy in
+            StreamSceneMetrics(sizeInsideSafeArea: proxy.size, safeAreaInsets: proxy.safeAreaInsets, scale: scale)
+        } action: { metrics in
+            model.updateScene(metrics)
         }
         .overlay {
             #if DEBUG

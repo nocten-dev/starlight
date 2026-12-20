@@ -1,3 +1,4 @@
+import SwiftUI
 import XCTest
 @testable import Starlight
 
@@ -97,24 +98,85 @@ final class SettingsStoreTests: XCTestCase {
     }
 
     @MainActor
-    func testSyncAutomaticBitrateUpdatesNativeDefaultAndRespectsManualOverride() {
+    private func makeModel() -> (AppModel, ClientIdentityStore) {
         let store = SettingsStore(defaults: defaults)
         let identityStore = ClientIdentityStore(service: "com.patrickhere.starlight.bitrate.\(UUID().uuidString)")
-        defer { identityStore.deleteAll() }
-        let model = AppModel(settingsStore: store, identityStore: identityStore)
+        return (AppModel(settingsStore: store, identityStore: identityStore), identityStore)
+    }
 
-        model.scenePixelSize = CGSize(width: 2600, height: 1904)
-        model.syncAutomaticBitrateIfNeeded()
-        XCTAssertEqual(model.settings.bitrateKbps, 50_000)
+    @MainActor
+    private func resolvedBitrate(_ model: AppModel) -> Int {
+        let dims = model.currentResolutionDimensions
+        return model.settings.resolvedBitrateKbps(width: dims.width, height: dims.height)
+    }
+
+    @MainActor
+    func testAutomaticBitrateFollowsTheWindowAtStreamStartAndManualDoesNot() {
+        let (model, identityStore) = makeModel()
+        defer { identityStore.deleteAll() }
+
+        model.updateScene(StreamSceneMetrics(windowSize: CGSize(width: 2600, height: 1904), safeAreaInsets: EdgeInsets(), scale: 1))
+        XCTAssertEqual(resolvedBitrate(model), 50_000)
+
+        model.updateScene(StreamSceneMetrics(windowSize: CGSize(width: 1932, height: 1146), safeAreaInsets: EdgeInsets(), scale: 1))
+        XCTAssertEqual(resolvedBitrate(model), 20_000)
 
         var manual = model.settings
-        manual.bitrateKbps = 15_000
-        manual.hasManualBitrateOverride = true
+        manual.applyBitrateSlider(stepIndex: StreamSettings.bitrateStepIndex(for: 15_000), shownKbps: resolvedBitrate(model))
         model.updateSettings(manual)
+        model.updateScene(StreamSceneMetrics(windowSize: CGSize(width: 3840, height: 2160), safeAreaInsets: EdgeInsets(), scale: 1))
+        XCTAssertEqual(resolvedBitrate(model), 15_000)
+    }
 
-        model.scenePixelSize = CGSize(width: 3840, height: 2160)
-        model.syncAutomaticBitrateIfNeeded()
-        XCTAssertEqual(model.settings.bitrateKbps, 15_000)
+    @MainActor
+    func testADraftOpenedBeforeAWindowChangeDoesNotWriteAStaleBitrateBack() {
+        let (model, identityStore) = makeModel()
+        defer { identityStore.deleteAll() }
+
+        model.updateScene(StreamSceneMetrics(windowSize: CGSize(width: 2600, height: 1904), safeAreaInsets: EdgeInsets(), scale: 1))
+        let draft = model.settings
+        XCTAssertEqual(draft.resolvedBitrateKbps(width: 2600, height: 1904), 50_000)
+
+        model.updateScene(StreamSceneMetrics(windowSize: CGSize(width: 1932, height: 1146), safeAreaInsets: EdgeInsets(), scale: 1))
+        model.updateSettings(draft)
+
+        XCTAssertFalse(model.settings.hasManualBitrateOverride)
+        XCTAssertEqual(resolvedBitrate(model), 20_000)
+    }
+
+    func testOnlyARealChangeOfTheSliderMarksAManualBitrate() {
+        var settings = StreamSettings.default
+        let shown = 50_000
+        settings.applyBitrateSlider(stepIndex: StreamSettings.bitrateStepIndex(for: shown), shownKbps: shown)
+        XCTAssertFalse(settings.hasManualBitrateOverride)
+
+        settings.applyBitrateSlider(stepIndex: StreamSettings.bitrateStepIndex(for: shown) - 1, shownKbps: shown)
+        XCTAssertTrue(settings.hasManualBitrateOverride)
+        XCTAssertEqual(settings.bitrateKbps, 40_000)
+        XCTAssertEqual(settings.resolvedBitrateKbps(width: 1920, height: 1080), 40_000)
+
+        settings.resetBitrateToAutomatic()
+        XCTAssertFalse(settings.hasManualBitrateOverride)
+        XCTAssertEqual(settings.resolvedBitrateKbps(width: 2600, height: 1904), 50_000)
+    }
+
+    func testSceneMetricsTreatNativeAsTheWholeWindowAndSubtractInsetsOnce() {
+        let insets = EdgeInsets(top: 50, leading: 17, bottom: 34, trailing: 17)
+        let whole = StreamSceneMetrics(windowSize: CGSize(width: 678, height: 466), safeAreaInsets: insets, scale: 3)
+        XCTAssertEqual(whole.nativePixels, CGSize(width: 2034, height: 1398))
+        XCTAssertEqual(whole.safeAreaPixels, CGSize(width: 1932, height: 1146))
+
+        let inside = StreamSceneMetrics(sizeInsideSafeArea: CGSize(width: 644, height: 382), safeAreaInsets: insets, scale: 3)
+        XCTAssertEqual(inside, whole)
+
+        let native = ResolutionPreset.fullNative.dimensions(nativeSize: whole.nativePixels, safeAreaSize: whole.safeAreaPixels)
+        let safe = ResolutionPreset.safeArea.dimensions(nativeSize: whole.nativePixels, safeAreaSize: whole.safeAreaPixels)
+        XCTAssertEqual(native.width, 2034)
+        XCTAssertEqual(native.height, 1398)
+        XCTAssertEqual(safe.width, 1932)
+        XCTAssertEqual(safe.height, 1146)
+        XCTAssertEqual(StreamSettings.defaultBitrateKbps(width: 2034, height: 1398, fps: 60), 30_000)
+        XCTAssertEqual(StreamSettings.defaultBitrateKbps(width: 2852, height: 2006, fps: 60), 60_000)
     }
 
     func testHostsAndHiddenAppsPersistence() {

@@ -591,7 +591,7 @@ final class MoonlightSession {
                 width: Int32(dims.width),
                 height: Int32(dims.height),
                 fps: Int32(settings.fps.rawValue),
-                bitrateKbps: Int32(settings.bitrateKbps),
+                bitrateKbps: Int32(settings.resolvedBitrateKbps(width: dims.width, height: dims.height)),
                 audioConfiguration: settings.audioChannels.moonlightAudioConfiguration,
                 supportedVideoFormats: negotiated.supportedVideoFormats,
                 colorSpace: negotiated.colorSpace,
