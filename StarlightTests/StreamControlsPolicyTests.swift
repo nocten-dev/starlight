@@ -63,4 +63,13 @@ final class StreamControlsPolicyTests: XCTestCase {
         XCTAssertTrue(Policy.showsRail(pose: .overlay, railState: .visible, overlayRevealed: false))
         XCTAssertFalse(Policy.showsRail(pose: .overlay, railState: .hidden, overlayRevealed: false))
     }
+
+    func testRailModeAlwaysAndOffOverridePoseVisibility() {
+        typealias Policy = StreamControlsPolicy
+        for pose in [StreamPose.overlay, .upright, .laptop, .book, .tent] {
+            XCTAssertTrue(Policy.showsRail(pose: pose, mode: .always, railState: .visible, overlayRevealed: false))
+            XCTAssertFalse(Policy.showsRail(pose: pose, mode: .off, railState: .visible, overlayRevealed: true))
+            XCTAssertFalse(Policy.showsRail(pose: pose, mode: .off, railState: .hidden, overlayRevealed: true))
+        }
+    }
 }

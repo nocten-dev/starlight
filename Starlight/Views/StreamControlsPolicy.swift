@@ -17,9 +17,21 @@ enum StreamControlsPolicy {
         }
     }
 
-    static func showsRail(pose: StreamPose, railState: StreamRailDisplayState, overlayRevealed: Bool) -> Bool {
-        guard railState != .hidden else { return false }
-        return pose != .tent || overlayRevealed
+    static func showsRail(
+        pose: StreamPose,
+        mode: StreamRailMode = .autoHide,
+        railState: StreamRailDisplayState,
+        overlayRevealed: Bool
+    ) -> Bool {
+        guard railState != .hidden, mode != .off else { return false }
+        switch mode {
+        case .off:
+            return false
+        case .always:
+            return true
+        case .autoHide:
+            return pose != .tent || overlayRevealed
+        }
     }
 
     private static func overlayLevel(setting: OnScreenControlsLevel, controllerCount: Int) -> OnScreenControlsLevel? {

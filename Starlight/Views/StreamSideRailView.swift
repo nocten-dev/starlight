@@ -29,15 +29,23 @@ enum StreamRailPolicy {
 
     static func displayState(
         streamState: StreamLifecycleState,
+        mode: StreamRailMode = .autoHide,
         controllerConnected: Bool,
         controllerDriving: Bool,
         revealedByTouch: Bool
     ) -> StreamRailDisplayState {
         guard streamState == .streaming else { return .hidden }
-        if (controllerConnected || controllerDriving) && !revealedByTouch {
-            return .dimmed
+        switch mode {
+        case .off:
+            return .hidden
+        case .always:
+            return .visible
+        case .autoHide:
+            if (controllerConnected || controllerDriving) && !revealedByTouch {
+                return .dimmed
+            }
+            return .visible
         }
-        return .visible
     }
 }
 

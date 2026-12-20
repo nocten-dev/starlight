@@ -111,6 +111,13 @@ struct SettingsView: View {
                         }
                     }
 
+                    Picker("Rail", selection: $draft.railMode) {
+                        ForEach(StreamRailMode.allCases) { mode in
+                            Text(mode.title).tag(mode)
+                        }
+                    }
+                    .accessibilityIdentifier("rail-mode")
+
                     Toggle("Multi-Controller Mode", isOn: $draft.multiController)
                     Toggle("Swap A/B and X/Y Buttons", isOn: $draft.swapABXYButtons)
                 } header: {

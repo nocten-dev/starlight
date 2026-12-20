@@ -180,6 +180,22 @@ enum OnScreenControlsLevel: String, Codable, CaseIterable, Identifiable, Sendabl
     }
 }
 
+enum StreamRailMode: String, Codable, CaseIterable, Identifiable, Sendable {
+    case autoHide
+    case always
+    case off
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .autoHide: return "Auto-hide"
+        case .always: return "Always"
+        case .off: return "Off"
+        }
+    }
+}
+
 enum AudioChannelConfiguration: String, Codable, CaseIterable, Identifiable, Sendable {
     case stereo
     case surround51
@@ -269,6 +285,7 @@ struct StreamSettings: Codable, Equatable, Sendable {
     var videoScaling: VideoScalingMode
     var touchMode: TouchInputMode
     var onScreenControls: OnScreenControlsLevel
+    var railMode: StreamRailMode
     var multiController: Bool
     var swapABXYButtons: Bool
     var optimizeGameSettings: Bool
@@ -300,6 +317,7 @@ struct StreamSettings: Codable, Equatable, Sendable {
         videoScaling: .fill,
         touchMode: .trackpad,
         onScreenControls: .auto,
+        railMode: .autoHide,
         multiController: true,
         swapABXYButtons: false,
         optimizeGameSettings: true,
@@ -322,6 +340,7 @@ struct StreamSettings: Codable, Equatable, Sendable {
         videoScaling: VideoScalingMode,
         touchMode: TouchInputMode,
         onScreenControls: OnScreenControlsLevel,
+        railMode: StreamRailMode = .autoHide,
         multiController: Bool,
         swapABXYButtons: Bool,
         optimizeGameSettings: Bool,
@@ -351,6 +370,7 @@ struct StreamSettings: Codable, Equatable, Sendable {
         self.videoScaling = videoScaling
         self.touchMode = touchMode
         self.onScreenControls = onScreenControls
+        self.railMode = railMode
         self.multiController = multiController
         self.swapABXYButtons = swapABXYButtons
         self.optimizeGameSettings = optimizeGameSettings
@@ -382,6 +402,7 @@ struct StreamSettings: Codable, Equatable, Sendable {
         videoScaling = try c.decode(VideoScalingMode.self, forKey: .videoScaling)
         touchMode = try c.decode(TouchInputMode.self, forKey: .touchMode)
         onScreenControls = try c.decode(OnScreenControlsLevel.self, forKey: .onScreenControls)
+        railMode = try c.decodeIfPresent(StreamRailMode.self, forKey: .railMode) ?? .autoHide
         multiController = try c.decode(Bool.self, forKey: .multiController)
         swapABXYButtons = try c.decode(Bool.self, forKey: .swapABXYButtons)
         optimizeGameSettings = try c.decode(Bool.self, forKey: .optimizeGameSettings)

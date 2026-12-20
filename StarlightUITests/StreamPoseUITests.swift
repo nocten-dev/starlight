@@ -120,4 +120,30 @@ final class StreamPoseUITests: PoseUITestCase {
         XCTAssertFalse(app.buttons["A"].exists)
         snapshot("tent-revealed")
     }
+
+    func testRailOffShowsNoRailAndGivesSpaceBackToVideo() throws {
+        app.launchArguments += ["-demo-rail", "off"]
+        try enter(angle: 0, portrait: false)
+        XCTAssertFalse(app.buttons["Show Keyboard"].exists)
+        XCTAssertFalse(app.buttons["Disconnect"].exists)
+        XCTAssertGreaterThanOrEqual(video.width, window.width - 1)
+
+        let hinge = try XCTUnwrap(XCUIDevice.shared.hinge)
+        hinge.angle = 0.5
+        settle(2)
+        videoCard.tap()
+        settle(1)
+        XCTAssertFalse(app.buttons["Show Keyboard"].exists)
+        XCTAssertFalse(app.buttons["Disconnect"].exists)
+    }
+
+    func testRailAlwaysStaysVisibleAfterAutoHideDelay() throws {
+        app.launchArguments += ["-demo-rail", "always"]
+        try enter(angle: 0.5, portrait: false)
+        XCTAssertTrue(app.buttons["Show Keyboard"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.buttons["Disconnect"].exists)
+        settle(5)
+        XCTAssertTrue(app.buttons["Show Keyboard"].exists)
+        XCTAssertTrue(app.buttons["Disconnect"].exists)
+    }
 }

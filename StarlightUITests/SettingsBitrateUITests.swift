@@ -140,6 +140,43 @@ final class SettingsBitrateUITests: XCTestCase {
         XCTAssertFalse(app.staticTexts["Outer Screen"].exists || app.staticTexts["OUTER SCREEN"].exists)
     }
 
+    func testRailSettingPersistsAcrossSettingsReopen() {
+        openSettings()
+        let picker = app.buttons["rail-mode"]
+        reveal(picker)
+        XCTAssertTrue(picker.label.contains("Auto-hide"), picker.label)
+
+        picker.tap()
+        let always = app.buttons["Always"].firstMatch
+        XCTAssertTrue(always.waitForExistence(timeout: 3))
+        always.tap()
+        closeSettings()
+
+        openSettings()
+        reveal(picker)
+        XCTAssertTrue(picker.label.contains("Always"), picker.label)
+
+        picker.tap()
+        let off = app.buttons["Off"].firstMatch
+        XCTAssertTrue(off.waitForExistence(timeout: 3))
+        off.tap()
+        closeSettings()
+
+        openSettings()
+        reveal(picker)
+        XCTAssertTrue(picker.label.contains("Off"), picker.label)
+
+        picker.tap()
+        let autoHide = app.buttons["Auto-hide"].firstMatch
+        XCTAssertTrue(autoHide.waitForExistence(timeout: 3))
+        autoHide.tap()
+        closeSettings()
+
+        openSettings()
+        reveal(picker)
+        XCTAssertTrue(picker.label.contains("Auto-hide"), picker.label)
+    }
+
     private func windowPixels() -> [Int] {
         let scale = UIScreen.main.scale
         let window = app.windows.firstMatch.frame

@@ -53,6 +53,28 @@ final class StreamRailTests: XCTestCase {
             ),
             .visible
         )
+
+        XCTAssertEqual(
+            StreamRailPolicy.displayState(
+                streamState: .streaming,
+                mode: .always,
+                controllerConnected: true,
+                controllerDriving: true,
+                revealedByTouch: false
+            ),
+            .visible
+        )
+
+        XCTAssertEqual(
+            StreamRailPolicy.displayState(
+                streamState: .streaming,
+                mode: .off,
+                controllerConnected: false,
+                controllerDriving: false,
+                revealedByTouch: true
+            ),
+            .hidden
+        )
     }
 
     func testSpecialKeyShortcutsEmitExpectedKeySequences() {

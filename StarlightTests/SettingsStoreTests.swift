@@ -507,4 +507,26 @@ final class SettingsStoreTests: XCTestCase {
         let hidden = store.loadHiddenApps()
         XCTAssertEqual(hidden[host.id], [101, 202])
     }
+
+    func testRailModePersistsAndDefaultsToAutoHideForLegacyData() throws {
+        let store = SettingsStore(defaults: defaults)
+        XCTAssertEqual(store.loadSettings().railMode, .autoHide)
+
+        var settings = StreamSettings.default
+        settings.railMode = .always
+        store.saveSettings(settings)
+        XCTAssertEqual(store.loadSettings().railMode, .always)
+
+        settings.railMode = .off
+        store.saveSettings(settings)
+        XCTAssertEqual(store.loadSettings().railMode, .off)
+
+        let raw = try XCTUnwrap(defaults.data(forKey: SettingsStore.settingsKey))
+        var json = try XCTUnwrap(JSONSerialization.jsonObject(with: raw) as? [String: Any])
+        json.removeValue(forKey: "railMode")
+        let legacyData = try JSONSerialization.data(withJSONObject: json)
+        defaults.set(legacyData, forKey: SettingsStore.settingsKey)
+
+        XCTAssertEqual(store.loadSettings().railMode, .autoHide)
+    }
 }

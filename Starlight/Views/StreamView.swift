@@ -37,6 +37,7 @@ struct StreamView: View {
     }
 
     private func revealRailTemporarily() {
+        guard model.settings.railMode == .autoHide else { return }
         railRevealedByTouch = true
         railDimTask?.cancel()
         railDimTask = Task {
@@ -171,8 +172,10 @@ struct StreamView: View {
                 #endif
 
                 if let session {
+                    let railMode = model.settings.railMode
                     let railState = StreamRailPolicy.displayState(
                         streamState: session.state,
+                        mode: railMode,
                         controllerConnected: session.connectedControllerCount > 0,
                         controllerDriving: session.lastControllerInputDate != nil,
                         revealedByTouch: railRevealedByTouch
@@ -183,6 +186,7 @@ struct StreamView: View {
                         let activePose = StreamPoseResolver.resolve(inputs, previous: pose)
                         let railVisible = StreamControlsPolicy.showsRail(
                             pose: activePose,
+                            mode: railMode,
                             railState: railState,
                             overlayRevealed: railRevealedByTouch
                         )

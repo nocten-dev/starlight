@@ -474,6 +474,10 @@ final class AppModel {
            let level = OnScreenControlsLevel(rawValue: args[at + 1]) {
             settings.onScreenControls = level
         }
+        if let at = args.firstIndex(of: "-demo-rail"), at + 1 < args.count,
+           let mode = StreamRailMode(rawValue: args[at + 1]) {
+            settings.railMode = mode
+        }
 
         let workstation = Host(
             name: "Desk PC",
