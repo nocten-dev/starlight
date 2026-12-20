@@ -20,7 +20,8 @@ extension StreamPoseResolver {
         for pose: StreamPose,
         inputs: StreamPoseInputs,
         hasRail: Bool,
-        videoAspect: CGFloat = 16.0 / 9.0
+        videoAspect: CGFloat = 16.0 / 9.0,
+        hasShoulders: Bool = true
     ) -> StreamPoseFrames {
         let bounds = CGRect(origin: .zero, size: inputs.size)
         let railWidth = hasRail ? StreamRailMetrics.width : 0
@@ -33,32 +34,57 @@ extension StreamPoseResolver {
         case .upright, .laptop:
             let (top, bottom) = horizontalHalves(bounds: bounds, fold: inputs.fold)
             let video = fitted(aspect: videoAspect, in: top, anchoredToTop: true)
-            if hasRail, let below = railBelow(video: video, region: top, avoiding: inputs.fold) {
+            let baseControls = pose == .laptop
+                ? bottom
+                : CGRect(x: 0, y: video.maxY, width: bounds.width, height: bounds.height - video.maxY)
+
+            guard hasRail else {
+                return StreamPoseFrames(video: video, controls: baseControls, rail: nil)
+            }
+
+            if let below = railBelow(video: video, region: top, avoiding: inputs.fold) {
                 let controls = pose == .laptop
                     ? bottom
                     : CGRect(x: 0, y: top.maxY, width: bounds.width, height: bounds.height - top.maxY)
                 return StreamPoseFrames(video: video, controls: controls, rail: below, railIsHorizontal: true)
             }
-            let rail = floatingRail(over: video, hasRail: hasRail, limit: top)
-            if pose == .laptop {
-                return StreamPoseFrames(video: video, controls: bottom, rail: rail)
+
+            if let inGap = railInControlsTop(controls: baseControls, hasShoulders: hasShoulders) {
+                return StreamPoseFrames(video: video, controls: baseControls, rail: inGap, railIsHorizontal: true)
             }
-            let controlsTop = max(video.maxY, rail?.maxY ?? 0)
-            let controls = CGRect(x: 0, y: controlsTop, width: bounds.width, height: bounds.height - controlsTop)
-            return StreamPoseFrames(video: video, controls: controls, rail: rail)
+
+            let stripTop = pose == .laptop ? bottom.minY : video.maxY
+            let railSize = StreamRailMetrics.horizontalSize
+            let stripHeight = railSize.height + 2 * railStripMargin
+            let railY = min(stripTop + railStripMargin, max(stripTop, bounds.maxY - railSize.height))
+            let railX = bounds.midX - railSize.width / 2
+            let carvedRail = CGRect(x: railX, y: railY, width: railSize.width, height: railSize.height)
+            let controlsTop = min(bounds.maxY, stripTop + stripHeight)
+            let controls = CGRect(x: 0, y: controlsTop, width: bounds.width, height: bounds.maxY - controlsTop)
+            return StreamPoseFrames(video: video, controls: controls, rail: carvedRail, railIsHorizontal: true)
 
         case .book:
             let column = StreamBookMetrics.columnWidth(forWidth: bounds.width)
             let area = CGRect(x: column, y: 0, width: bounds.width - 2 * column, height: bounds.height)
             let video = fitted(aspect: videoAspect, in: area, anchoredToTop: false)
-            if hasRail, let below = railBelow(video: video, region: area, avoiding: inputs.fold) {
+            guard hasRail else {
+                return StreamPoseFrames(video: video, controls: bounds, rail: nil)
+            }
+            if let below = railBelow(video: video, region: area, avoiding: inputs.fold) {
                 return StreamPoseFrames(video: video, controls: bounds, rail: below, railIsHorizontal: true)
             }
-            return StreamPoseFrames(
-                video: video,
-                controls: bounds,
-                rail: floatingRail(over: video, hasRail: hasRail, limit: bounds)
+            let stripHeight = StreamRailMetrics.horizontalSize.height + 2 * railStripMargin
+            let videoRegion = CGRect(
+                x: area.minX,
+                y: area.minY,
+                width: area.width,
+                height: max(0, area.height - stripHeight)
             )
+            let shrunkVideo = fitted(aspect: videoAspect, in: videoRegion, anchoredToTop: false)
+            let rail = railBelow(video: shrunkVideo, region: area, avoiding: inputs.fold)
+                ?? railBelow(video: shrunkVideo, region: bounds, avoiding: inputs.fold)
+                ?? railBelow(video: shrunkVideo, region: bounds, avoiding: nil)
+            return StreamPoseFrames(video: shrunkVideo, controls: bounds, rail: rail, railIsHorizontal: true)
 
         case .tent:
             let controls = CGRect(x: 0, y: 0, width: bounds.width - railWidth, height: bounds.height)
@@ -69,7 +95,7 @@ extension StreamPoseResolver {
     private static func fitted(aspect: CGFloat, in area: CGRect, anchoredToTop: Bool) -> CGRect {
         guard aspect > 0, area.width > 0, area.height > 0 else { return area }
         let width = min(area.width, area.height * aspect)
-        let height = width / aspect
+        let height = min(area.height, width / aspect)
         return CGRect(
             x: area.minX + (area.width - width) / 2,
             y: anchoredToTop ? area.minY : area.minY + (area.height - height) / 2,
@@ -96,11 +122,19 @@ extension StreamPoseResolver {
         return CGRect(x: rightPage.midX - size.width / 2, y: y, width: size.width, height: size.height)
     }
 
-    private static func floatingRail(over video: CGRect, hasRail: Bool, limit: CGRect) -> CGRect? {
-        guard hasRail else { return nil }
-        let height = min(limit.height, max(video.height, minimumRailHeight))
-        let y = min(max(video.midY - height / 2, limit.minY), limit.maxY - height)
-        return CGRect(x: video.maxX - StreamRailMetrics.width, y: y, width: StreamRailMetrics.width, height: height)
+    static func railInControlsTop(controls: CGRect, hasShoulders: Bool) -> CGRect? {
+        let size = StreamRailMetrics.horizontalSize
+        guard controls.height >= size.height + 2 * railStripMargin else { return nil }
+        if !hasShoulders {
+            guard controls.width - 2 * railStripMargin >= size.width else { return nil }
+            let y = controls.minY + railStripMargin
+            return CGRect(x: controls.midX - size.width / 2, y: y, width: size.width, height: size.height)
+        }
+        let gap = OnScreenControlsMetrics.portraitShoulderGap(in: controls)
+        guard gap.width - 2 * railStripMargin >= size.width else { return nil }
+        let centeredY = gap.midY - size.height / 2
+        let y = min(max(centeredY, controls.minY + railStripMargin), controls.maxY - size.height)
+        return CGRect(x: gap.midX - size.width / 2, y: y, width: size.width, height: size.height)
     }
 
     private static func railFrame(x: CGFloat, height: CGFloat, width: CGFloat) -> CGRect? {

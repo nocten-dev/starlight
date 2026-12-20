@@ -187,17 +187,26 @@ struct StreamView: View {
                             overlayRevealed: railRevealedByTouch
                         )
                         let usesDeck = activePose == .upright || activePose == .laptop
+                        let gamepadLevel = StreamControlsPolicy.gamepadLevel(
+                            pose: activePose,
+                            setting: model.settings.onScreenControls,
+                            streaming: session.state == .streaming,
+                            controllerCount: session.connectedControllerCount
+                        )
+                        let hasShoulders = deckMode == .gamepad && (gamepadLevel == .full || gamepadLevel == .auto)
                         let railHorizontal = StreamPoseResolver.frames(
                             for: activePose,
                             inputs: inputs,
                             hasRail: railVisible,
-                            videoAspect: videoAspect(session)
+                            videoAspect: videoAspect(session),
+                            hasShoulders: hasShoulders
                         ).railIsHorizontal
                         let layout = StreamPoseLayouts.make(
                             for: activePose,
                             fold: inputs.fold,
                             hasRail: railVisible,
-                            videoAspect: videoAspect(session)
+                            videoAspect: videoAspect(session),
+                            hasShoulders: hasShoulders
                         )
 
                         layout {

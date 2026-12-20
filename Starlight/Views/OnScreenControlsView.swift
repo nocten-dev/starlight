@@ -18,6 +18,9 @@ enum OnScreenControlsStyle: Equatable, Sendable {
 
 enum OnScreenControlsMetrics {
     static let deckReferenceSize = CGSize(width: 320, height: 330)
+    static let deckPadding: CGFloat = 16
+    static let buttonSize: CGFloat = 44
+    static let shoulderButtonSpacing: CGFloat = 10
 
     static func overlayScale(for size: CGSize) -> CGFloat {
         size.height < 520 ? 0.8 : 1
@@ -26,6 +29,24 @@ enum OnScreenControlsMetrics {
     static func deckScale(for size: CGSize) -> CGFloat {
         let fit = min(size.width / deckReferenceSize.width, size.height / deckReferenceSize.height)
         return min(max(fit, 0.75), 1.5)
+    }
+
+    static func portraitShoulderPairFrames(in controls: CGRect) -> (left: CGRect, right: CGRect) {
+        let scale = deckScale(for: controls.size)
+        let pad = deckPadding * scale
+        let button = buttonSize * scale
+        let spacing = shoulderButtonSpacing * scale
+        let pairWidth = 2 * button + spacing
+        let y = controls.minY + pad
+        let left = CGRect(x: controls.minX + pad, y: y, width: pairWidth, height: button)
+        let right = CGRect(x: controls.maxX - pad - pairWidth, y: y, width: pairWidth, height: button)
+        return (left, right)
+    }
+
+    static func portraitShoulderGap(in controls: CGRect) -> CGRect {
+        let (left, right) = portraitShoulderPairFrames(in: controls)
+        let width = max(0, right.minX - left.maxX)
+        return CGRect(x: left.maxX, y: left.minY, width: width, height: left.height)
     }
 }
 
@@ -153,7 +174,7 @@ struct OnScreenControlsView: View {
                 }
             }
         }
-        .padding(16)
+        .padding(OnScreenControlsMetrics.deckPadding)
         .frame(width: size.width / scale, height: size.height / scale)
         .scaleEffect(scale, anchor: .topLeading)
         .frame(width: size.width, height: size.height, alignment: .topLeading)
@@ -202,12 +223,12 @@ struct OnScreenControlsView: View {
 
     private var shouldersRow: some View {
         HStack {
-            HStack(spacing: 10) {
+            HStack(spacing: OnScreenControlsMetrics.shoulderButtonSpacing) {
                 padButton("L2", triggerSide: .left)
                 padButton("L1", flag: Int32(LB_FLAG))
             }
             Spacer(minLength: 24)
-            HStack(spacing: 10) {
+            HStack(spacing: OnScreenControlsMetrics.shoulderButtonSpacing) {
                 padButton("R1", flag: Int32(RB_FLAG))
                 padButton("R2", triggerSide: .right)
             }
@@ -345,7 +366,7 @@ private struct OSCButtonSurface: View {
             }
         }
         .foregroundStyle(.white)
-        .frame(minWidth: 44, minHeight: 44)
+        .frame(minWidth: OnScreenControlsMetrics.buttonSize, minHeight: OnScreenControlsMetrics.buttonSize)
         .background(
             Circle()
                 .fill(isPressed ? Color.accentColor.opacity(0.85) : Color.black.opacity(reduceTransparency ? 0.78 : 0.42))

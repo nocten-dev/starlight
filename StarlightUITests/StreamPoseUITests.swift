@@ -25,6 +25,25 @@ final class StreamPoseUITests: PoseUITestCase {
         XCTAssertEqual((keyboard.minX + disconnect.maxX) / 2, window.midX, accuracy: 2)
     }
 
+    func testUprightInnerPortraitWith2752x1904KeepsRailOffVideo() throws {
+        app.launchArguments += ["-demo-aspect", "2752:1904"]
+        try enter(angle: .pi, portrait: true)
+        snapshot("upright-2752x1904")
+        XCTAssertLessThan(window.width, window.height)
+
+        let keyboard = app.buttons["Show Keyboard"].frame
+        let disconnect = app.buttons["Disconnect"].frame
+        let rail = keyboard.union(disconnect)
+        XCTAssertFalse(rail.intersects(video), "rail \(rail) covered video \(video)")
+        XCTAssertGreaterThanOrEqual(rail.minY, video.maxY - 1)
+        XCTAssertEqual(keyboard.midY, disconnect.midY, accuracy: 1)
+
+        let l1 = app.buttons["L1"].frame
+        let r1 = app.buttons["R1"].frame
+        XCTAssertFalse(rail.intersects(l1), "rail \(rail) covered L1 \(l1)")
+        XCTAssertFalse(rail.intersects(r1), "rail \(rail) covered R1 \(r1)")
+    }
+
     func testLaptopPutsVideoOnRaisedHalfAndDeckBelow() throws {
         try enter(angle: 1.8, portrait: true)
         snapshot("laptop")

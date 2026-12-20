@@ -22,7 +22,8 @@ protocol StreamPoseLayout: Layout {
     var fold: StreamFold? { get }
     var hasRail: Bool { get }
     var videoAspect: CGFloat { get }
-    init(fold: StreamFold?, hasRail: Bool, videoAspect: CGFloat)
+    var hasShoulders: Bool { get }
+    init(fold: StreamFold?, hasRail: Bool, videoAspect: CGFloat, hasShoulders: Bool)
 }
 
 extension StreamPoseLayout {
@@ -32,7 +33,13 @@ extension StreamPoseLayout {
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         let inputs = StreamPoseInputs(size: bounds.size, fold: fold)
-        let frames = StreamPoseResolver.frames(for: Self.pose, inputs: inputs, hasRail: hasRail, videoAspect: videoAspect)
+        let frames = StreamPoseResolver.frames(
+            for: Self.pose,
+            inputs: inputs,
+            hasRail: hasRail,
+            videoAspect: videoAspect,
+            hasShoulders: hasShoulders
+        )
         for subview in subviews {
             let rect: CGRect
             switch subview[StreamLayoutRoleKey.self] {
@@ -54,6 +61,7 @@ struct OverlayPoseLayout: StreamPoseLayout {
     var fold: StreamFold?
     var hasRail: Bool
     var videoAspect: CGFloat
+    var hasShoulders: Bool
 }
 
 struct UprightPoseLayout: StreamPoseLayout {
@@ -61,6 +69,7 @@ struct UprightPoseLayout: StreamPoseLayout {
     var fold: StreamFold?
     var hasRail: Bool
     var videoAspect: CGFloat
+    var hasShoulders: Bool
 }
 
 struct LaptopPoseLayout: StreamPoseLayout {
@@ -68,6 +77,7 @@ struct LaptopPoseLayout: StreamPoseLayout {
     var fold: StreamFold?
     var hasRail: Bool
     var videoAspect: CGFloat
+    var hasShoulders: Bool
 }
 
 struct BookPoseLayout: StreamPoseLayout {
@@ -75,6 +85,7 @@ struct BookPoseLayout: StreamPoseLayout {
     var fold: StreamFold?
     var hasRail: Bool
     var videoAspect: CGFloat
+    var hasShoulders: Bool
 }
 
 struct TentPoseLayout: StreamPoseLayout {
@@ -82,16 +93,23 @@ struct TentPoseLayout: StreamPoseLayout {
     var fold: StreamFold?
     var hasRail: Bool
     var videoAspect: CGFloat
+    var hasShoulders: Bool
 }
 
 enum StreamPoseLayouts {
-    static func make(for pose: StreamPose, fold: StreamFold?, hasRail: Bool, videoAspect: CGFloat) -> AnyLayout {
+    static func make(
+        for pose: StreamPose,
+        fold: StreamFold?,
+        hasRail: Bool,
+        videoAspect: CGFloat,
+        hasShoulders: Bool = true
+    ) -> AnyLayout {
         switch pose {
-        case .overlay: AnyLayout(OverlayPoseLayout(fold: fold, hasRail: hasRail, videoAspect: videoAspect))
-        case .upright: AnyLayout(UprightPoseLayout(fold: fold, hasRail: hasRail, videoAspect: videoAspect))
-        case .laptop: AnyLayout(LaptopPoseLayout(fold: fold, hasRail: hasRail, videoAspect: videoAspect))
-        case .book: AnyLayout(BookPoseLayout(fold: fold, hasRail: hasRail, videoAspect: videoAspect))
-        case .tent: AnyLayout(TentPoseLayout(fold: fold, hasRail: hasRail, videoAspect: videoAspect))
+        case .overlay: AnyLayout(OverlayPoseLayout(fold: fold, hasRail: hasRail, videoAspect: videoAspect, hasShoulders: hasShoulders))
+        case .upright: AnyLayout(UprightPoseLayout(fold: fold, hasRail: hasRail, videoAspect: videoAspect, hasShoulders: hasShoulders))
+        case .laptop: AnyLayout(LaptopPoseLayout(fold: fold, hasRail: hasRail, videoAspect: videoAspect, hasShoulders: hasShoulders))
+        case .book: AnyLayout(BookPoseLayout(fold: fold, hasRail: hasRail, videoAspect: videoAspect, hasShoulders: hasShoulders))
+        case .tent: AnyLayout(TentPoseLayout(fold: fold, hasRail: hasRail, videoAspect: videoAspect, hasShoulders: hasShoulders))
         }
     }
 }
