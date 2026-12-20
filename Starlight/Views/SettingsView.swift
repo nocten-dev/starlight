@@ -197,6 +197,11 @@ private struct VideoProfileRows: View {
     var body: some View {
         let nativeDims = ResolutionPreset.fullNative.dimensions(nativeSize: sizes.native, safeAreaSize: sizes.safeArea)
         let safeDims = ResolutionPreset.safeArea.dimensions(nativeSize: sizes.native, safeAreaSize: sizes.safeArea)
+        let customDims = ResolutionPreset.custom.dimensions(
+            nativeSize: sizes.native,
+            customWidth: profile.customWidth,
+            customHeight: profile.customHeight
+        )
         let currentDims = profile.resolution.dimensions(
             nativeSize: sizes.native,
             safeAreaSize: sizes.safeArea,
@@ -216,7 +221,7 @@ private struct VideoProfileRows: View {
                         Text("Safe Area (\(safeDims.width)×\(safeDims.height))").tag(preset)
                     }
                 case .custom:
-                    Text("Custom (\(profile.customWidth)×\(profile.customHeight))").tag(preset)
+                    Text("Custom (\(customDims.width)×\(customDims.height))").tag(preset)
                 default:
                     let d = preset.dimensions(nativeSize: sizes.native)
                     Text("\(preset.title) (\(d.width)×\(d.height))").tag(preset)
@@ -229,8 +234,8 @@ private struct VideoProfileRows: View {
         }
 
         if profile.resolution == .custom {
-            Stepper("Width: \(profile.customWidth) px", value: $profile.customWidth, in: 640...7680, step: 16)
-            Stepper("Height: \(profile.customHeight) px", value: $profile.customHeight, in: 360...4320, step: 16)
+            Stepper("Width: \(customDims.width) px", value: $profile.customWidth, in: 640...7680, step: 8)
+            Stepper("Height: \(customDims.height) px", value: $profile.customHeight, in: 360...4320, step: 8)
         }
 
         Picker("Frame Rate", selection: $profile.fps) {

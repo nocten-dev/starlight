@@ -67,19 +67,63 @@ final class SettingsStoreTests: XCTestCase {
         XCTAssertTrue(loaded.showStatsOverlay)
     }
 
-    func testNativeAndSafeAreaResolutionsRoundToEvenLandscapeDimensions() {
+    func testNativeAndSafeAreaResolutionsAlignDownToEightInLandscape() {
         let full = ResolutionPreset.fullNative.dimensions(nativeSize: CGSize(width: 1179, height: 2556))
-        XCTAssertEqual(full.width, 2556)
-        XCTAssertEqual(full.height, 1178)
-        XCTAssertEqual(full.width % 2, 0)
-        XCTAssertEqual(full.height % 2, 0)
+        XCTAssertEqual(full.width, 2552)
+        XCTAssertEqual(full.height, 1176)
 
         let safe = ResolutionPreset.safeArea.dimensions(
             nativeSize: CGSize(width: 1179, height: 2556),
             safeAreaSize: CGSize(width: 1179, height: 2301)
         )
-        XCTAssertEqual(safe.width, 2300)
-        XCTAssertEqual(safe.height, 1178)
+        XCTAssertEqual(safe.width, 2296)
+        XCTAssertEqual(safe.height, 1176)
+    }
+
+    func testEverySizeSentToTheHostAlignsDownToEightAndTheStandardSizesAreUntouched() {
+        let panel = StreamScreen.outer.panelPixels
+        let outer = ResolutionPreset.fullNative.dimensions(nativeSize: panel)
+        let inner = ResolutionPreset.fullNative.dimensions(nativeSize: StreamScreen.inner.panelPixels)
+        XCTAssertEqual([outer.width, outer.height], [2032, 1392])
+        XCTAssertEqual([inner.width, inner.height], [2848, 2000])
+
+        let custom = ResolutionPreset.custom.dimensions(nativeSize: panel, customWidth: 1923, customHeight: 1081)
+        XCTAssertEqual([custom.width, custom.height], [1920, 1080])
+        let smallest = ResolutionPreset.custom.dimensions(nativeSize: panel, customWidth: 100, customHeight: 100)
+        XCTAssertEqual([smallest.width, smallest.height], [640, 360])
+        let standard = ResolutionPreset.custom.dimensions(nativeSize: panel, customWidth: 1920, customHeight: 1080)
+        XCTAssertEqual([standard.width, standard.height], [1920, 1080])
+
+        for size in [CGSize(width: 2556, height: 1179), CGSize(width: 2853, height: 2007), CGSize(width: 2034, height: 1398), CGSize(width: 2622, height: 1206)] {
+            for preset in [ResolutionPreset.fullNative, .safeArea] {
+                let d = preset.dimensions(nativeSize: size, safeAreaSize: size)
+                XCTAssertEqual(d.width % 8, 0, "\(preset) \(size)")
+                XCTAssertEqual(d.height % 8, 0, "\(preset) \(size)")
+                XCTAssertLessThanOrEqual(CGFloat(d.width), max(size.width, size.height))
+                XCTAssertLessThanOrEqual(CGFloat(d.height), min(size.width, size.height))
+            }
+        }
+
+        let fixed = [ResolutionPreset.p720, .p1080, .p1440, .p4k].map { $0.dimensions(nativeSize: panel) }
+        XCTAssertEqual(fixed.map { [$0.width, $0.height] }, [[1280, 720], [1920, 1080], [2560, 1440], [3840, 2160]])
+        let small = ResolutionPreset.p360.dimensions(nativeSize: panel)
+        XCTAssertEqual([small.width, small.height], [640, 360])
+    }
+
+    func testSavedCustomSizesAreStoredAlignedAndTheDefaultStaysOneThousandEighty() {
+        XCTAssertEqual([StreamSettings.default.customWidth, StreamSettings.default.customHeight], [1920, 1080])
+        var untouched = StreamSettings.default
+        untouched.clamp()
+        XCTAssertEqual(untouched, .default)
+
+        var settings = StreamSettings.default
+        settings.customWidth = 1923
+        settings.customHeight = 1081
+        settings.innerVideo.customWidth = 2561
+        settings.innerVideo.customHeight = 1441
+        settings.clamp()
+        XCTAssertEqual([settings.customWidth, settings.customHeight], [1920, 1080])
+        XCTAssertEqual([settings.innerVideo.customWidth, settings.innerVideo.customHeight], [2560, 1440])
     }
 
     func testAutomaticDefaultBitrateScalesWithResolutionAndFPS() {
@@ -171,12 +215,12 @@ final class SettingsStoreTests: XCTestCase {
 
         let native = ResolutionPreset.fullNative.dimensions(nativeSize: whole.nativePixels, safeAreaSize: whole.safeAreaPixels)
         let safe = ResolutionPreset.safeArea.dimensions(nativeSize: whole.nativePixels, safeAreaSize: whole.safeAreaPixels)
-        XCTAssertEqual(native.width, 2034)
-        XCTAssertEqual(native.height, 1398)
-        XCTAssertEqual(safe.width, 1932)
-        XCTAssertEqual(safe.height, 1146)
-        XCTAssertEqual(StreamSettings.defaultBitrateKbps(width: 2034, height: 1398, fps: 60), 30_000)
-        XCTAssertEqual(StreamSettings.defaultBitrateKbps(width: 2852, height: 2006, fps: 60), 60_000)
+        XCTAssertEqual(native.width, 2032)
+        XCTAssertEqual(native.height, 1392)
+        XCTAssertEqual(safe.width, 1928)
+        XCTAssertEqual(safe.height, 1144)
+        XCTAssertEqual(StreamSettings.defaultBitrateKbps(width: 2032, height: 1392, fps: 60), 30_000)
+        XCTAssertEqual(StreamSettings.defaultBitrateKbps(width: 2848, height: 2000, fps: 60), 60_000)
     }
 
     private func settingsWithDistinctScreens() -> StreamSettings {
@@ -275,8 +319,8 @@ final class SettingsStoreTests: XCTestCase {
         XCTAssertEqual(inner.native, CGSize(width: 2007, height: 2853))
         let outerNative = ResolutionPreset.fullNative.dimensions(nativeSize: outer.native, safeAreaSize: outer.safeArea)
         let innerNative = ResolutionPreset.fullNative.dimensions(nativeSize: inner.native, safeAreaSize: inner.safeArea)
-        XCTAssertEqual([outerNative.width, outerNative.height], [2034, 1398])
-        XCTAssertEqual([innerNative.width, innerNative.height], [2852, 2006])
+        XCTAssertEqual([outerNative.width, outerNative.height], [2032, 1392])
+        XCTAssertEqual([innerNative.width, innerNative.height], [2848, 2000])
         XCTAssertNil(outer.safeArea)
         XCTAssertNil(inner.safeArea)
     }

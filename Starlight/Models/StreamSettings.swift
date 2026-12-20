@@ -44,23 +44,26 @@ enum ResolutionPreset: String, Codable, CaseIterable, Identifiable, Sendable {
         case .p4k:
             return (3840, 2160)
         case .safeArea:
-            return Self.evenLandscapeDimensions(for: safeAreaSize ?? nativeSize)
+            return Self.alignedLandscapeDimensions(for: safeAreaSize ?? nativeSize)
         case .fullNative:
-            return Self.evenLandscapeDimensions(for: nativeSize)
+            return Self.alignedLandscapeDimensions(for: nativeSize)
         case .custom:
-            let w = max(640, min(7680, customWidth)) & ~1
-            let h = max(360, min(4320, customHeight)) & ~1
-            return (w, h)
+            return Self.alignedDimensions(width: customWidth, height: customHeight)
         }
     }
 
-    private static func evenLandscapeDimensions(for size: CGSize) -> (width: Int, height: Int) {
+    static let encoderBlock = 8
+
+    static func alignedDimensions(width: Int, height: Int) -> (width: Int, height: Int) {
+        let alignedWidth = max(640, min(7680, width)) & ~(encoderBlock - 1)
+        let alignedHeight = max(360, min(4320, height)) & ~(encoderBlock - 1)
+        return (alignedWidth, alignedHeight)
+    }
+
+    private static func alignedLandscapeDimensions(for size: CGSize) -> (width: Int, height: Int) {
         let longSide = max(Int(size.width.rounded()), Int(size.height.rounded()))
         let shortSide = min(Int(size.width.rounded()), Int(size.height.rounded()))
-        // Encoders require even pixel dimensions.
-        let evenWidth = max(640, longSide & ~1)
-        let evenHeight = max(360, shortSide & ~1)
-        return (evenWidth, evenHeight)
+        return alignedDimensions(width: longSide, height: shortSide)
     }
 }
 
@@ -246,8 +249,9 @@ struct VideoProfile: Codable, Equatable, Sendable {
 
     mutating func clamp() {
         bitrateKbps = min(max(bitrateKbps, StreamSettings.minBitrateKbps), StreamSettings.maxBitrateKbps)
-        customWidth = max(640, min(7680, customWidth)) & ~1
-        customHeight = max(360, min(4320, customHeight)) & ~1
+        let aligned = ResolutionPreset.alignedDimensions(width: customWidth, height: customHeight)
+        customWidth = aligned.width
+        customHeight = aligned.height
     }
 }
 

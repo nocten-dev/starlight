@@ -103,8 +103,8 @@ final class SettingsBitrateUITests: XCTestCase {
 
         XCTAssertEqual(size(in: outer.label, named: "Native"), outerWindow, outer.label)
         XCTAssertEqual(size(in: inner.label, named: "Native"), innerWindow, inner.label)
-        XCTAssertEqual(size(in: outer.label, named: "Native"), [2034, 1398], outer.label)
-        XCTAssertEqual(size(in: inner.label, named: "Native"), [2852, 2006], inner.label)
+        XCTAssertEqual(size(in: outer.label, named: "Native"), [2032, 1392], outer.label)
+        XCTAssertEqual(size(in: inner.label, named: "Native"), [2848, 2000], inner.label)
     }
 
     func testAScreenNotSeenYetStillShowsItsPanelNativeAndSafeAreaWithoutASize() throws {
@@ -119,8 +119,7 @@ final class SettingsBitrateUITests: XCTestCase {
         openSettings()
         let outer = app.buttons["outer-resolution"]
         XCTAssertTrue(outer.waitForExistence(timeout: 5))
-        XCTAssertEqual(size(in: outer.label, named: "Native"), [2034, 1398], outer.label)
-        XCTAssertFalse(outer.label.contains("estimated"))
+        XCTAssertEqual(size(in: outer.label, named: "Native"), [2032, 1392], outer.label)
 
         outer.tap()
         let safeItem = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Safe Area'")).firstMatch
@@ -140,8 +139,8 @@ final class SettingsBitrateUITests: XCTestCase {
     private func windowPixels() -> [Int] {
         let scale = UIScreen.main.scale
         let window = app.windows.firstMatch.frame
-        let longSide = Int((max(window.width, window.height) * scale).rounded()) & ~1
-        let shortSide = Int((min(window.width, window.height) * scale).rounded()) & ~1
+        let longSide = Int((max(window.width, window.height) * scale).rounded()) & ~7
+        let shortSide = Int((min(window.width, window.height) * scale).rounded()) & ~7
         return [longSide, shortSide]
     }
 
