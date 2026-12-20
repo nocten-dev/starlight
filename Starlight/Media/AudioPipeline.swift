@@ -96,13 +96,13 @@ enum AudioBackendError: LocalizedError, Equatable, Sendable {
     var errorDescription: String? {
         switch self {
         case .sessionActivationFailed(let detail):
-            return detail.isEmpty ? "Audio device is busy — streaming muted." : detail
+            return detail.isEmpty ? "Audio device is busy. Streaming muted." : detail
         case .decoderInitializationFailed:
-            return "Audio decoder unavailable — streaming muted."
+            return "Audio decoder unavailable. Streaming muted."
         case .engineStartFailed:
-            return "Audio output could not start — streaming muted."
+            return "Audio output could not start. Streaming muted."
         case .interrupted:
-            return "Audio interrupted by another app — streaming muted."
+            return "Audio interrupted by another app. Streaming muted."
         }
     }
 }
@@ -233,7 +233,7 @@ final class AudioPipeline: @unchecked Sendable {
             callback?(newState)
         } catch {
             candidate.stop()
-            let reason = (error as? LocalizedError)?.errorDescription ?? "Audio unavailable — streaming muted."
+            let reason = (error as? LocalizedError)?.errorDescription ?? "Audio unavailable. Streaming muted."
             lock.lock()
             backend = nil
             stateValue = .degraded(reason: reason)
@@ -323,7 +323,7 @@ final class AVAudioEngineOpusBackend: AudioOutputBackend, @unchecked Sendable {
             try session.setActive(true)
             sessionActivated = true
         } catch {
-            throw AudioBackendError.sessionActivationFailed("Audio device unavailable — streaming muted.")
+            throw AudioBackendError.sessionActivationFailed("Audio device unavailable. Streaming muted.")
         }
 
         let channels = max(1, min(parameters.channelCount, 8))

@@ -61,7 +61,7 @@ final class AudioPipelineTests: XCTestCase {
 
     func testInitFailureReturnsZeroAndContinuesMutedWithNotice() {
         let backend = MockAudioBackend()
-        backend.errorToThrow = AudioBackendError.sessionActivationFailed("Another app holds audio — streaming muted.")
+        backend.errorToThrow = AudioBackendError.sessionActivationFailed("Another app holds audio. Streaming muted.")
 
         let recorder = StateRecorder()
         let pipeline = AudioPipeline(backendFactory: { backend })
@@ -74,8 +74,8 @@ final class AudioPipelineTests: XCTestCase {
         // moonlight-common-c aborts the entire stream if audio init returns non-zero.
         XCTAssertEqual(initReturnCode, 0)
         XCTAssertTrue(pipeline.state.isDegraded)
-        XCTAssertEqual(pipeline.state.noticeMessage, "Another app holds audio — streaming muted.")
-        XCTAssertEqual(recorder.last, .degraded(reason: "Another app holds audio — streaming muted."))
+        XCTAssertEqual(pipeline.state.noticeMessage, "Another app holds audio. Streaming muted.")
+        XCTAssertEqual(recorder.last, .degraded(reason: "Another app holds audio. Streaming muted."))
 
         // Packets arriving while muted must be dropped cleanly without hitting the failed backend.
         pipeline.decodeAndPlay(packet: Data([0xF8, 0x01, 0x02]))
