@@ -26,6 +26,7 @@ struct StreamCameraInputs: Equatable, Sendable {
     var trailing: CGFloat
     var scale: CGFloat
     var screen: StreamScreen?
+    var bigCornersOnTop = false
 }
 
 struct StreamPoseInputs: Equatable, Sendable {

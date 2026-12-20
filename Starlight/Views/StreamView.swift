@@ -15,6 +15,7 @@ struct StreamView: View {
     @State private var showSoftwareKeyboard = false
     @State private var hasStarted = false
     @State private var leaving = false
+    @State private var bigCornersOnTop = false
     @State private var railRevealedByTouch = false
     @State private var railDimTask: Task<Void, Never>?
     @State private var hinge: DeviceHinge?
@@ -45,6 +46,25 @@ struct StreamView: View {
             try? await Task.sleep(for: .seconds(4))
             guard !Task.isCancelled else { return }
             railRevealedByTouch = false
+        }
+    }
+
+    private func refreshOrientation() {
+        let current = UIApplication.shared.connectedScenes
+            .compactMap { ($0 as? UIWindowScene)?.interfaceOrientation }
+            .first
+        switch current {
+        case .landscapeRight: bigCornersOnTop = true
+        case .landscapeLeft: bigCornersOnTop = false
+        default: break
+        }
+    }
+
+    private func refreshOrientationSoon() {
+        refreshOrientation()
+        Task {
+            try? await Task.sleep(for: .milliseconds(600))
+            refreshOrientation()
         }
     }
 
@@ -191,7 +211,8 @@ struct StreamView: View {
                             scale: displayScale,
                             screen: model.hasHinge
                                 ? StreamScreen.classify(nativePixels: CGSize(width: full.size.width * displayScale, height: full.size.height * displayScale))
-                                : nil
+                                : nil,
+                            bigCornersOnTop: bigCornersOnTop
                         )
                         let inputs = StreamPoseInputs(proxy: full, hinge: hinge, camera: camera)
                         let activePose = StreamPoseResolver.resolve(inputs, previous: pose)
@@ -289,7 +310,7 @@ struct StreamView: View {
                             }
                         }
                         .overlay(alignment: .leading) {
-                            if poseFrames.usesCameraStrip {
+                            if poseFrames.stripEdge?.isSide == true {
                                 LeftEdgeSwipeZone {
                                     disconnect(session)
                                 }
@@ -314,6 +335,15 @@ struct StreamView: View {
             .onChange(of: deckMode) { _, mode in
                 showSoftwareKeyboard = StreamDeckPolicy.keyboardWanted(for: mode)
             }
+            .onReceive(NotificationCenter.default.publisher(for: UIDevice.orientationDidChangeNotification)) { _ in
+                refreshOrientationSoon()
+            }
+            .onChange(of: proxy.safeAreaInsets) { _, _ in
+                refreshOrientationSoon()
+            }
+            .onChange(of: proxy.size) { _, _ in
+                refreshOrientationSoon()
+            }
             .onHingeChange { _, new in
                 hinge = new.hinge
                 hingeReported = true
@@ -323,6 +353,8 @@ struct StreamView: View {
             }
             .onAppear {
                 UIApplication.shared.isIdleTimerDisabled = true
+                UIDevice.current.beginGeneratingDeviceOrientationNotifications()
+                refreshOrientation()
                 let activeSession: MoonlightSession
                 if let existing = session {
                     activeSession = existing
@@ -368,6 +400,7 @@ struct StreamView: View {
             .onDisappear {
                 railDimTask?.cancel()
                 UIApplication.shared.isIdleTimerDisabled = false
+                UIDevice.current.endGeneratingDeviceOrientationNotifications()
                 StarlightAppDelegate.lockLandscape(false)
                 if let session, session.state != .idle {
                     session.disconnect()
