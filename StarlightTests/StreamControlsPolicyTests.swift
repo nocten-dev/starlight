@@ -72,4 +72,20 @@ final class StreamControlsPolicyTests: XCTestCase {
             XCTAssertFalse(Policy.showsRail(pose: pose, mode: .off, railState: .hidden, overlayRevealed: true))
         }
     }
+
+    func testMacNeverShowsOnScreenGamepad() {
+        for pose in [StreamPose.overlay, .upright, .laptop, .book, .tent] {
+            for setting in OnScreenControlsLevel.allCases {
+                XCTAssertNil(
+                    StreamControlsPolicy.gamepadLevel(
+                        pose: pose,
+                        setting: setting,
+                        streaming: true,
+                        controllerCount: 0,
+                        isMac: true
+                    )
+                )
+            }
+        }
+    }
 }

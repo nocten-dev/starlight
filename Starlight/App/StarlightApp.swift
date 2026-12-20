@@ -156,14 +156,85 @@ private struct RootContentView: View {
             if model.demoMode, model.selectedHost != nil {
                 Task { @MainActor in
                     try? await Task.sleep(for: .milliseconds(400))
+                    #if !targetEnvironment(macCatalyst)
                     columnVisibility = .detailOnly
+                    #endif
                 }
             }
+            scheduleDebugScreenshotCaptureIfRequested()
             #endif
             model.startDiscovery()
             Task { await model.refreshAllHosts() }
         }
     }
+
+    #if DEBUG
+    private func scheduleDebugScreenshotCaptureIfRequested() {
+        let args = ProcessInfo.processInfo.arguments
+        guard let outIndex = args.firstIndex(of: "-ui-screenshot-out"),
+              outIndex + 1 < args.count else {
+            return
+        }
+        let outPath = args[outIndex + 1]
+        var requestedSize: CGSize?
+        if let sizeIndex = args.firstIndex(of: "-demo-window-size"),
+           sizeIndex + 1 < args.count {
+            let parts = args[sizeIndex + 1].split(separator: "x").compactMap { Double($0) }
+            if parts.count == 2, parts[0] >= 320, parts[1] >= 320 {
+                requestedSize = CGSize(width: parts[0], height: parts[1])
+            }
+        }
+
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(600))
+            let scene = UIApplication.shared.connectedScenes
+                .compactMap { $0 as? UIWindowScene }
+                .first
+            #if targetEnvironment(macCatalyst)
+            if let scene, let requestedSize {
+                let origin = scene.effectiveGeometry.systemFrame.origin
+                let frame = CGRect(origin: origin, size: requestedSize)
+                scene.requestGeometryUpdate(UIWindowScene.GeometryPreferences.Mac(systemFrame: frame)) { _ in }
+                try? await Task.sleep(for: .milliseconds(600))
+            }
+            #endif
+            try? await Task.sleep(for: .milliseconds(900))
+            if let baseScene = scene,
+               let baseWindow = baseScene.windows.first(where: { !$0.isHidden && $0.bounds.width > 0 && $0.bounds.height > 0 }) {
+                var topVC = baseWindow.rootViewController
+                while let next = topVC?.presentedViewController {
+                    topVC = next
+                }
+                let sheetView: UIView? = {
+                    guard let v = topVC?.view, v.window != nil, v.window !== baseWindow, v.bounds.width > 0 else {
+                        return nil
+                    }
+                    return v
+                }()
+                let targetBounds = sheetView?.bounds ?? baseWindow.bounds
+                let renderer = UIGraphicsImageRenderer(bounds: targetBounds)
+                let image = renderer.image { context in
+                    if let sheetView {
+                        UIColor.systemBackground.setFill()
+                        context.fill(targetBounds)
+                        sheetView.drawHierarchy(in: targetBounds, afterScreenUpdates: true)
+                    } else {
+                        let visible = baseScene.windows
+                            .filter { !$0.isHidden && $0.alpha > 0 }
+                            .sorted { $0.windowLevel < $1.windowLevel }
+                        for window in visible {
+                            window.drawHierarchy(in: targetBounds, afterScreenUpdates: true)
+                        }
+                    }
+                }
+                if let png = image.pngData() {
+                    try? png.write(to: URL(fileURLWithPath: outPath))
+                }
+            }
+            exit(0)
+        }
+    }
+    #endif
 }
 
 private struct DisplayCapabilitiesObserver: UIViewRepresentable {

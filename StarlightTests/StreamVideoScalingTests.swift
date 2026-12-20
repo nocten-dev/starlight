@@ -13,7 +13,15 @@ final class StreamVideoScalingTests: XCTestCase {
     func testOverlayAndTentKeepTheUsersScalingSetting() {
         for pose in [StreamPose.overlay, .tent] {
             for setting in VideoScalingMode.allCases {
-                XCTAssertEqual(StreamVideoScaling.effective(pose: pose, setting: setting), setting)
+                XCTAssertEqual(StreamVideoScaling.effective(pose: pose, setting: setting, isMac: false), setting)
+            }
+        }
+    }
+
+    func testMacAlwaysFitsVideoToPreserveWindowAspect() {
+        for pose in [StreamPose.overlay, .upright, .laptop, .book, .tent] {
+            for setting in VideoScalingMode.allCases {
+                XCTAssertEqual(StreamVideoScaling.effective(pose: pose, setting: setting, isMac: true), .fit)
             }
         }
     }
