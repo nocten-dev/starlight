@@ -131,6 +131,17 @@ final class SettingsBitrateUITests: XCTestCase {
         XCTAssertEqual(size(in: safeItem.label, named: "Safe Area"), [2752, 1904], safeItem.label)
     }
 
+    func testTheOuterSafeAreaRowIsThePictureAboveTheRailBar() throws {
+        try XCTSkipIf(XCUIDevice.shared.hinge == nil, "needs the iPhone Duo simulator")
+        openSettings()
+        let outer = app.buttons["outer-resolution"]
+        XCTAssertTrue(outer.waitForExistence(timeout: 5))
+        outer.tap()
+        let safeItem = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Safe Area'")).firstMatch
+        XCTAssertTrue(safeItem.waitForExistence(timeout: 5))
+        XCTAssertEqual(size(in: safeItem.label, named: "Safe Area"), [2032, 1176], safeItem.label)
+    }
+
     func testSingleScreenPhoneKeepsOneVideoGroup() throws {
         try XCTSkipIf(XCUIDevice.shared.hinge != nil, "single-screen simulators only")
         openSettings()

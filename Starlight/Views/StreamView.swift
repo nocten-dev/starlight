@@ -15,6 +15,7 @@ struct StreamView: View {
     @State private var showSoftwareKeyboard = false
     @State private var hasStarted = false
     @State private var leaving = false
+    @State private var bigCornersOnTop = false
     @State private var railRevealedByTouch = false
     @State private var railDimTask: Task<Void, Never>?
     @State private var hinge: DeviceHinge?
@@ -191,7 +192,8 @@ struct StreamView: View {
                             scale: displayScale,
                             screen: model.hasHinge
                                 ? StreamScreen.classify(nativePixels: CGSize(width: full.size.width * displayScale, height: full.size.height * displayScale))
-                                : nil
+                                : nil,
+                            bigCornersOnTop: bigCornersOnTop
                         )
                         let inputs = StreamPoseInputs(proxy: full, hinge: hinge, camera: camera)
                         let activePose = StreamPoseResolver.resolve(inputs, previous: pose)
@@ -289,7 +291,7 @@ struct StreamView: View {
                             }
                         }
                         .overlay(alignment: .leading) {
-                            if poseFrames.usesCameraStrip {
+                            if poseFrames.stripEdge?.isSide == true {
                                 LeftEdgeSwipeZone {
                                     disconnect(session)
                                 }
@@ -313,6 +315,13 @@ struct StreamView: View {
             }
             .onChange(of: deckMode) { _, mode in
                 showSoftwareKeyboard = StreamDeckPolicy.keyboardWanted(for: mode)
+            }
+            .background {
+                SceneOrientationProbe { orientation in
+                    if let top = StreamOrientationPolicy.bigCornersOnTop(interfaceOrientation: orientation) {
+                        bigCornersOnTop = top
+                    }
+                }
             }
             .onHingeChange { _, new in
                 hinge = new.hinge

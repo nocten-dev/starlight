@@ -324,28 +324,26 @@ final class SettingsStoreTests: XCTestCase {
     }
 
     func testTableSafeAreaIsTheCameraStripOnTheOuterPanelAndTheCornerClearanceOnTheInnerOne() {
-        let smallClearance = StreamSceneMetrics.cornerClearance(radius: 8 * 3)
-        assertSize(StreamScreenSizes(screen: .outer, seen: nil).safeArea, 2034 - 84 * 3 - outerClearance, 1398 - outerClearance - smallClearance)
+        assertSize(StreamScreenSizes(screen: .outer, seen: nil).safeArea, 2034, outerPictureHeight)
         assertSize(StreamScreenSizes(screen: .inner, seen: nil).safeArea, 2853 - 2 * innerClearance, 2007 - 2 * innerClearance)
 
         let outer = StreamScreenSizes(screen: .outer, seen: nil)
         let inner = StreamScreenSizes(screen: .inner, seen: nil)
         let outerSafe = ResolutionPreset.safeArea.dimensions(nativeSize: outer.native, safeAreaSize: outer.safeArea)
         let innerSafe = ResolutionPreset.safeArea.dimensions(nativeSize: inner.native, safeAreaSize: inner.safeArea)
-        XCTAssertEqual([outerSafe.width, outerSafe.height], [1728, 1336])
+        XCTAssertEqual([outerSafe.width, outerSafe.height], [2032, 1176])
         XCTAssertEqual([innerSafe.width, innerSafe.height], [2752, 1904])
     }
 
-    func testTableSizesAreTheSameWhicheverPhysicalSideTheCameraIsOn() {
+    func testTheOuterSizeIsTheSameWhicheverEdgeHoldsTheBigCornersAndIgnoresTheSideInsets() {
         let table = StreamScreen.outer.tableMetrics
-        let flipped = StreamSceneMetrics(
-            nativePixels: table.nativePixels,
-            leadingInsetPixels: table.trailingInsetPixels,
-            trailingInsetPixels: table.leadingInsetPixels
-        )
-        XCTAssertEqual(table.safeRect(screen: .outer).rect.size, flipped.safeRect(screen: .outer).rect.size)
-        XCTAssertEqual(table.safeRect(screen: .outer).cameraSide, .leading)
-        XCTAssertEqual(flipped.safeRect(screen: .outer).cameraSide, .trailing)
+        let withInsets = StreamSceneMetrics(nativePixels: table.nativePixels, leadingInsetPixels: 252, trailingInsetPixels: 0)
+        let top = table.safeRect(screen: .outer, bigCornersOnTop: true)
+        let bottom = table.safeRect(screen: .outer, bigCornersOnTop: false)
+        XCTAssertEqual(top.rect.size, bottom.rect.size)
+        XCTAssertEqual(top.edge, .top)
+        XCTAssertEqual(bottom.edge, .bottom)
+        XCTAssertEqual(withInsets.safeRect(screen: .outer).rect, bottom.rect)
     }
 
     @MainActor
@@ -358,19 +356,19 @@ final class SettingsStoreTests: XCTestCase {
         assertSize(model.screenSizes(for: .inner).safeArea, 2853 - 2 * innerClearance, 2007 - 2 * innerClearance)
 
         model.recordStreamScene(StreamSceneMetrics(windowSize: CGSize(width: 678, height: 466), safeAreaInsets: insets, scale: 3))
-        assertSize(model.screenSizes(for: .outer).safeArea, 2034 - 2 * outerClearance, 1398 - 2 * outerClearance)
+        assertSize(model.screenSizes(for: .outer).safeArea, 2034, outerPictureHeight)
         assertSize(model.screenSizes(for: .inner).safeArea, 2853 - 2 * innerClearance, 2007 - 2 * innerClearance)
 
         model.recordStreamScene(StreamSceneMetrics(windowSize: CGSize(width: 951, height: 669), safeAreaInsets: insets, scale: 3))
         assertSize(model.screenSizes(for: .inner).safeArea, 2853 - 2 * innerClearance, 2007 - 2 * innerClearance)
-        assertSize(model.screenSizes(for: .outer).safeArea, 2034 - 2 * outerClearance, 1398 - 2 * outerClearance)
+        assertSize(model.screenSizes(for: .outer).safeArea, 2034, outerPictureHeight)
 
         model.recordStreamScene(StreamSceneMetrics(windowSize: CGSize(width: 600, height: 400), safeAreaInsets: insets, scale: 3))
         XCTAssertEqual(model.screenSizes(for: .outer).native, StreamScreen.outer.panelPixels)
         XCTAssertEqual(model.screenSizes(for: .inner).native, StreamScreen.inner.panelPixels)
     }
 
-    private var outerClearance: CGFloat { StreamSceneMetrics.cornerClearance(radius: StreamScreen.outer.cornerRadiusPixels) }
+    private var outerPictureHeight: CGFloat { 1398 - (StreamRailMetrics.horizontalSize.height + 2 * StreamRailMetrics.stripMargin) * 3 }
     private var innerClearance: CGFloat { StreamSceneMetrics.cornerClearance(radius: StreamScreen.inner.cornerRadiusPixels) }
 
     private func assertSize(_ size: CGSize?, _ width: CGFloat, _ height: CGFloat, file: StaticString = #filePath, line: UInt = #line) {
@@ -427,7 +425,7 @@ final class SettingsStoreTests: XCTestCase {
 
         assertSize(model.safeAreaPixels(for: scene), 2034 - 2 * 51, 1398)
         model.hasHinge = true
-        assertSize(model.safeAreaPixels(for: scene), 2034 - 2 * outerClearance, 1398 - 2 * outerClearance)
+        assertSize(model.safeAreaPixels(for: scene), 2034, outerPictureHeight)
     }
 
     @MainActor
@@ -444,7 +442,7 @@ final class SettingsStoreTests: XCTestCase {
         model.recordStreamScene(portrait)
 
         XCTAssertEqual(model.screenSizes(for: .outer).safeArea, landscape)
-        assertSize(model.sceneSafeAreaPixelSize, 2034 - 62 * 3 - outerClearance, 1398 - 2 * outerClearance)
+        assertSize(model.sceneSafeAreaPixelSize, 2034, outerPictureHeight)
     }
 
     @MainActor
@@ -466,7 +464,7 @@ final class SettingsStoreTests: XCTestCase {
         let (second, secondIdentity) = makeModel()
         defer { secondIdentity.deleteAll() }
         assertSize(second.screenSizes(for: .inner).safeArea, 2853 - 20 * 3 - 70 * 3, 2007 - 2 * innerClearance)
-        assertSize(second.screenSizes(for: .outer).safeArea, 2034 - 84 * 3 - outerClearance, 1398 - outerClearance - StreamSceneMetrics.cornerClearance(radius: 8 * 3))
+        assertSize(second.screenSizes(for: .outer).safeArea, 2034, outerPictureHeight)
     }
 
     func testOnlyALandscapeSampleOfTheRightPanelSizeIsStoredAndLoaded() {

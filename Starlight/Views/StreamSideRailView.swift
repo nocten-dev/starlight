@@ -3,6 +3,7 @@ import SwiftUI
 enum StreamRailMetrics {
     static let width: CGFloat = 68
     static let horizontalSize = CGSize(width: 268, height: 60)
+    static let stripMargin: CGFloat = 6
 }
 
 enum StreamRailButton: String, CaseIterable, Identifiable, Equatable, Sendable {

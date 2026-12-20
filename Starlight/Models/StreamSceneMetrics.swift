@@ -20,7 +20,7 @@ enum StreamScreen: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
-    // corner radii come from the iPhone Duo device profile in CoreSimulator (capabilities.plist, displays[].cornerRadius*, in points, at 3x): the outer panel has 59 on its two right corners and 8 on its two left corners in native portrait, the inner panel 55 on all four. the camera is on the native top edge of the outer panel, so with the camera on the leading side the 59pt corners are the two top ones and with it on the trailing side the two bottom ones. the landscape side insets are not in the profile, so they were measured on the Duo simulator from the stream view's safeAreaInsets: the outer panel has 84pt on the camera side and 0 on the other (the side flips with the orientation), the inner panel has none in landscape.
+    // corner radii come from the iPhone Duo device profile in CoreSimulator (capabilities.plist, displays[].cornerRadius*, in points, at 3x): the outer panel has 59 on its two right corners and 8 on its two left corners in native portrait, the inner panel 55 on all four. in a landscape window the two 59pt corners are on the top edge or on the bottom edge depending on how the phone is held (device landscapeLeft puts them on top). the simulator reports an 84pt landscape inset on a short side of the outer panel, but on the hardware the camera is on the same long edge as the two big corners, so the outer panel is laid out from the orientation and its side insets are ignored (0 here). the inner panel has no landscape insets on the simulator either.
     var cornerRadiusPixels: CGFloat {
         switch self {
         case .outer: return 59 * 3
@@ -28,12 +28,12 @@ enum StreamScreen: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
-    func cornerRadiiPixels(cameraOnLeading: Bool) -> StreamCornerRadii {
+    func cornerRadiiPixels(bigCornersOnTop: Bool) -> StreamCornerRadii {
         switch self {
         case .outer:
             let big: CGFloat = 59 * 3
             let small: CGFloat = 8 * 3
-            return cameraOnLeading
+            return bigCornersOnTop
                 ? StreamCornerRadii(topLeading: big, topTrailing: big, bottomLeading: small, bottomTrailing: small)
                 : StreamCornerRadii(topLeading: small, topTrailing: small, bottomLeading: big, bottomTrailing: big)
         case .inner:
@@ -44,8 +44,7 @@ enum StreamScreen: String, CaseIterable, Identifiable, Sendable {
 
     var landscapeSideInsetsPixels: (camera: CGFloat, opposite: CGFloat) {
         switch self {
-        case .outer: return (84 * 3, 0)
-        case .inner: return (0, 0)
+        case .outer, .inner: return (0, 0)
         }
     }
 
@@ -94,15 +93,19 @@ struct StreamCornerRadii: Equatable, Sendable {
     var bottomTrailing: CGFloat = 0
 }
 
-enum StreamCameraSide: Equatable, Sendable {
+enum StreamStripEdge: Equatable, Sendable {
     case leading
     case trailing
+    case top
+    case bottom
+
+    var isSide: Bool { self == .leading || self == .trailing }
 }
 
 struct StreamSafeRect: Equatable, Sendable {
     var rect: CGRect
-    var cameraStrip: CGRect?
-    var cameraSide: StreamCameraSide?
+    var strip: CGRect?
+    var edge: StreamStripEdge?
 }
 
 struct StreamSceneMetrics: Equatable, Sendable, Codable {
@@ -141,16 +144,20 @@ struct StreamSceneMetrics: Equatable, Sendable, Codable {
 
     var railWidthPixels: CGFloat { StreamRailMetrics.width * scale }
 
-    func safeRect(screen: StreamScreen?) -> StreamSafeRect {
+    func safeRect(screen: StreamScreen?, bigCornersOnTop: Bool = false) -> StreamSafeRect {
+        if screen == .outer, isLandscape {
+            return barSafeRect(screen: .outer, bigCornersOnTop: bigCornersOnTop)
+        }
+
         let camera = max(leadingInsetPixels, trailingInsetPixels)
         guard isLandscape, camera >= railWidthPixels else {
             let size = safeAreaPixels(cornerRadiusPixels: screen?.cornerRadiusPixels ?? 0)
             let origin = CGPoint(x: (nativePixels.width - size.width) / 2, y: (nativePixels.height - size.height) / 2)
-            return StreamSafeRect(rect: CGRect(origin: origin, size: size), cameraStrip: nil, cameraSide: nil)
+            return StreamSafeRect(rect: CGRect(origin: origin, size: size), strip: nil, edge: nil)
         }
 
-        let side: StreamCameraSide = leadingInsetPixels > trailingInsetPixels ? .leading : .trailing
-        let radii = screen?.cornerRadiiPixels(cameraOnLeading: side == .leading) ?? StreamCornerRadii()
+        let side: StreamStripEdge = leadingInsetPixels > trailingInsetPixels ? .leading : .trailing
+        let radii = screen?.cornerRadiiPixels(bigCornersOnTop: side == .leading) ?? StreamCornerRadii()
         let nearTop = side == .leading ? radii.topLeading : radii.topTrailing
         let nearBottom = side == .leading ? radii.bottomLeading : radii.bottomTrailing
         let farTop = side == .leading ? radii.topTrailing : radii.topLeading
@@ -175,7 +182,18 @@ struct StreamSceneMetrics: Equatable, Sendable, Codable {
             width: camera,
             height: nativePixels.height
         )
-        return StreamSafeRect(rect: rect, cameraStrip: strip, cameraSide: side)
+        return StreamSafeRect(rect: rect, strip: strip, edge: side)
+    }
+
+    private func barSafeRect(screen: StreamScreen, bigCornersOnTop: Bool) -> StreamSafeRect {
+        let radii = screen.cornerRadiiPixels(bigCornersOnTop: bigCornersOnTop)
+        let bigRadius = bigCornersOnTop ? max(radii.topLeading, radii.topTrailing) : max(radii.bottomLeading, radii.bottomTrailing)
+        let railBand = (StreamRailMetrics.horizontalSize.height + 2 * StreamRailMetrics.stripMargin) * scale
+        let height = min(nativePixels.height, max(bigRadius, railBand))
+        let pictureHeight = nativePixels.height - height
+        let rect = CGRect(x: 0, y: bigCornersOnTop ? height : 0, width: nativePixels.width, height: pictureHeight)
+        let strip = CGRect(x: 0, y: bigCornersOnTop ? 0 : pictureHeight, width: nativePixels.width, height: height)
+        return StreamSafeRect(rect: rect, strip: strip, edge: bigCornersOnTop ? .top : .bottom)
     }
 
     static func cornerClearance(radius: CGFloat) -> CGFloat {
