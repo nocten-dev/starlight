@@ -5,6 +5,7 @@ struct StreamPoseFrames: Equatable, Sendable {
     var controls: CGRect
     var rail: CGRect?
     var railIsHorizontal = false
+    var usesCameraStrip = false
 }
 
 enum StreamBookMetrics {
@@ -28,6 +29,7 @@ extension StreamPoseResolver {
 
         switch pose {
         case .overlay:
+            if let strip = cameraStripFrames(inputs: inputs, hasRail: hasRail) { return strip }
             let video = CGRect(x: 0, y: 0, width: bounds.width - railWidth, height: bounds.height)
             return StreamPoseFrames(video: video, controls: video, rail: railFrame(x: video.maxX, height: bounds.height, width: railWidth))
 
@@ -87,9 +89,40 @@ extension StreamPoseResolver {
             return StreamPoseFrames(video: shrunkVideo, controls: bounds, rail: rail, railIsHorizontal: true)
 
         case .tent:
+            if let strip = cameraStripFrames(inputs: inputs, hasRail: hasRail) { return strip }
             let controls = CGRect(x: 0, y: 0, width: bounds.width - railWidth, height: bounds.height)
             return StreamPoseFrames(video: bounds, controls: controls, rail: railFrame(x: controls.maxX, height: bounds.height, width: railWidth))
         }
+    }
+
+    static func safeRect(for inputs: StreamPoseInputs) -> StreamSafeRect? {
+        guard let camera = inputs.camera, camera.scale > 0, inputs.size.width > 0, inputs.size.height > 0 else { return nil }
+        let scale = camera.scale
+        let metrics = StreamSceneMetrics(
+            nativePixels: CGSize(width: inputs.size.width * scale, height: inputs.size.height * scale),
+            leadingInsetPixels: camera.leading * scale,
+            trailingInsetPixels: camera.trailing * scale,
+            scale: scale
+        )
+        let safe = metrics.safeRect(screen: camera.screen)
+        guard let strip = safe.cameraStrip else { return nil }
+        func points(_ rect: CGRect) -> CGRect {
+            CGRect(x: rect.minX / scale, y: rect.minY / scale, width: rect.width / scale, height: rect.height / scale)
+        }
+        return StreamSafeRect(rect: points(safe.rect), cameraStrip: points(strip), cameraSide: safe.cameraSide)
+    }
+
+    private static func cameraStripFrames(inputs: StreamPoseInputs, hasRail: Bool) -> StreamPoseFrames? {
+        guard let safe = safeRect(for: inputs), let strip = safe.cameraStrip else { return nil }
+        let rail = hasRail
+            ? CGRect(
+                x: strip.minX + (strip.width - StreamRailMetrics.width) / 2,
+                y: strip.minY,
+                width: StreamRailMetrics.width,
+                height: strip.height
+            )
+            : nil
+        return StreamPoseFrames(video: safe.rect, controls: safe.rect, rail: rail, usesCameraStrip: true)
     }
 
     private static func fitted(aspect: CGFloat, in area: CGRect, anchoredToTop: Bool) -> CGRect {

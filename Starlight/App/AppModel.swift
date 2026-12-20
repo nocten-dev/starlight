@@ -85,6 +85,9 @@ final class AppModel {
     func updateScene(_ metrics: StreamSceneMetrics) {
         guard metrics.nativePixels.width > 0, metrics.nativePixels.height > 0 else { return }
         if currentScene != metrics { currentScene = metrics }
+    }
+
+    func recordStreamScene(_ metrics: StreamSceneMetrics) {
         let screen = StreamScreen.classify(nativePixels: metrics.nativePixels)
         guard screen.accepts(metrics), lastSeenScenes[screen] != metrics else { return }
         lastSeenScenes[screen] = metrics
@@ -100,10 +103,10 @@ final class AppModel {
     }
 
     func safeAreaPixels(for metrics: StreamSceneMetrics) -> CGSize {
-        guard hasHinge else { return metrics.safeAreaPixels(cornerRadiusPixels: 0) }
+        guard hasHinge else { return metrics.safeRect(screen: nil).rect.size }
         let screen = StreamScreen.classify(nativePixels: metrics.nativePixels)
         let source = metrics.isLandscape ? metrics : (lastSeenScenes[screen] ?? screen.tableMetrics)
-        return source.safeAreaPixels(cornerRadiusPixels: screen.cornerRadiusPixels)
+        return source.safeRect(screen: screen).rect.size
     }
 
     func screenSizes(for screen: StreamScreen) -> StreamScreenSizes {

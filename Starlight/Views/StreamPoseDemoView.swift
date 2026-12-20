@@ -16,7 +16,7 @@ struct StreamDemoVideoCard: View {
     var scalingMode: VideoScalingMode = .fit
     var aspect: CGFloat = 16.0 / 9.0
 
-    var body: some View {
+    private var card: some View {
         ZStack {
             LinearGradient(colors: [.indigo, .teal], startPoint: .topLeading, endPoint: .bottomTrailing)
             VStack(spacing: 4) {
@@ -28,8 +28,20 @@ struct StreamDemoVideoCard: View {
             .foregroundStyle(.white)
         }
         .aspectRatio(aspect, contentMode: scalingMode == .fill ? .fill : .fit)
-        .accessibilityElement(children: .ignore)
-        .accessibilityIdentifier("demo-video")
+    }
+
+    var body: some View {
+        if scalingMode == .fill {
+            Color.clear
+                .accessibilityElement(children: .ignore)
+                .accessibilityIdentifier("demo-video")
+                .overlay { card.accessibilityHidden(true) }
+                .clipped()
+        } else {
+            card
+                .accessibilityElement(children: .ignore)
+                .accessibilityIdentifier("demo-video")
+        }
     }
 }
 #endif

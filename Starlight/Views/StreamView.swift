@@ -14,6 +14,7 @@ struct StreamView: View {
     @State private var touchMode: TouchInputMode
     @State private var showSoftwareKeyboard = false
     @State private var hasStarted = false
+    @State private var leaving = false
     @State private var railRevealedByTouch = false
     @State private var railDimTask: Task<Void, Never>?
     @State private var hinge: DeviceHinge?
@@ -48,6 +49,8 @@ struct StreamView: View {
     }
 
     private func disconnect(_ session: MoonlightSession) {
+        guard !leaving else { return }
+        leaving = true
         session.disconnect()
         closeStream()
     }
@@ -182,7 +185,15 @@ struct StreamView: View {
                     )
 
                     GeometryReader { full in
-                        let inputs = StreamPoseInputs(proxy: full, hinge: hinge)
+                        let camera = StreamCameraInputs(
+                            leading: proxy.safeAreaInsets.leading,
+                            trailing: proxy.safeAreaInsets.trailing,
+                            scale: displayScale,
+                            screen: model.hasHinge
+                                ? StreamScreen.classify(nativePixels: CGSize(width: full.size.width * displayScale, height: full.size.height * displayScale))
+                                : nil
+                        )
+                        let inputs = StreamPoseInputs(proxy: full, hinge: hinge, camera: camera)
                         let activePose = StreamPoseResolver.resolve(inputs, previous: pose)
                         let railVisible = StreamControlsPolicy.showsRail(
                             pose: activePose,
@@ -198,19 +209,21 @@ struct StreamView: View {
                             controllerCount: session.connectedControllerCount
                         )
                         let hasShoulders = deckMode == .gamepad && (gamepadLevel == .full || gamepadLevel == .auto)
-                        let railHorizontal = StreamPoseResolver.frames(
+                        let poseFrames = StreamPoseResolver.frames(
                             for: activePose,
                             inputs: inputs,
                             hasRail: railVisible,
                             videoAspect: videoAspect(session),
                             hasShoulders: hasShoulders
-                        ).railIsHorizontal
+                        )
+                        let railHorizontal = poseFrames.railIsHorizontal
                         let layout = StreamPoseLayouts.make(
                             for: activePose,
                             fold: inputs.fold,
                             hasRail: railVisible,
                             videoAspect: videoAspect(session),
-                            hasShoulders: hasShoulders
+                            hasShoulders: hasShoulders,
+                            camera: camera
                         )
 
                         layout {
@@ -275,6 +288,15 @@ struct StreamView: View {
                                 .streamRole(.rail)
                             }
                         }
+                        .overlay(alignment: .leading) {
+                            if poseFrames.usesCameraStrip {
+                                LeftEdgeSwipeZone {
+                                    disconnect(session)
+                                }
+                                .frame(width: 12)
+                                .frame(maxHeight: .infinity)
+                            }
+                        }
                         .onChange(of: activePose, initial: true) { _, newPose in
                             pose = newPose
                         }
@@ -326,6 +348,7 @@ struct StreamView: View {
                         width: max(metrics.nativePixels.width, 320 * displayScale),
                         height: max(metrics.nativePixels.height, 240 * displayScale)
                     )
+                    model.recordStreamScene(metrics)
                     let safeArea = model.safeAreaPixels(for: metrics)
                     let safePixelSize = CGSize(
                         width: max(safeArea.width, 320 * displayScale),

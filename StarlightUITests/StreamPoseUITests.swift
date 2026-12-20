@@ -108,11 +108,79 @@ final class StreamPoseUITests: PoseUITestCase {
         XCTAssertTrue(app.buttons["A"].exists)
     }
 
+    private func enterOuterLandscape(_ orientation: UIDeviceOrientation, rail: String = "always") throws {
+        app.launchArguments += ["-demo-rail", rail]
+        try enter(angle: 0, portrait: false)
+        XCUIDevice.shared.orientation = orientation
+        settle(3)
+        XCTAssertGreaterThan(window.width, window.height)
+        XCTAssertTrue(app.buttons["Show Keyboard"].waitForExistence(timeout: 5))
+    }
+
+    private var railFrame: CGRect {
+        ["Show Keyboard", "Disconnect"].map { app.buttons[$0].frame }.reduce(CGRect.null) { $0.union($1) }
+    }
+
+    func testOuterCameraOnTheLeadingSideKeepsTheRailInTheStripLeftOfTheVideo() throws {
+        try enterOuterLandscape(.landscapeLeft)
+        snapshot("outer-camera-leading")
+        let rail = railFrame
+        XCTAssertEqual(video.minX, 84, accuracy: 1.5, "video starts after the 84pt camera strip")
+        XCTAssertEqual(video.maxX, window.width - 17.3, accuracy: 1.5, "the far side keeps the clearance of the big corner")
+        XCTAssertGreaterThanOrEqual(rail.minX, 0)
+        XCTAssertLessThanOrEqual(rail.maxX, video.minX, "rail \(rail) is not inside the strip left of \(video)")
+        XCTAssertEqual(rail.midX, 42, accuracy: 2, "rail is centered in the strip")
+        XCTAssertTrue(app.buttons["A"].exists)
+        XCTAssertGreaterThanOrEqual(app.buttons["A"].frame.minX, video.minX)
+        XCTAssertLessThanOrEqual(app.buttons["A"].frame.maxX, video.maxX)
+    }
+
+    func testOuterCameraOnTheTrailingSideKeepsTheRailInTheStripRightOfTheVideo() throws {
+        try enterOuterLandscape(.landscapeRight)
+        snapshot("outer-camera-trailing")
+        let rail = railFrame
+        XCTAssertEqual(video.maxX, window.width - 84, accuracy: 1.5, "video ends before the 84pt camera strip")
+        XCTAssertEqual(video.minX, 17.3, accuracy: 1.5, "the far side keeps the clearance of the big corner")
+        XCTAssertLessThanOrEqual(rail.maxX, window.width)
+        XCTAssertGreaterThanOrEqual(rail.minX, video.maxX, "rail \(rail) is not inside the strip right of \(video)")
+        XCTAssertEqual(rail.midX, window.width - 42, accuracy: 2, "rail is centered in the strip")
+    }
+
+    private func swipeInFromTheLeftEdge() {
+        let start = app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.002, dy: 0.5))
+        let end = app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.5))
+        start.press(forDuration: 0.1, thenDragTo: end)
+    }
+
+    func testTheLeftEdgeSwipeStillLeavesTheStreamWhenTheStripIsOnTheLeft() throws {
+        try enterOuterLandscape(.landscapeLeft)
+        XCTAssertGreaterThan(video.minX, 40)
+        swipeInFromTheLeftEdge()
+        XCTAssertTrue(videoCard.waitForNonExistence(timeout: 5), "the stream is still up after the edge swipe")
+    }
+
+    func testTheLeftEdgeSwipeStillLeavesTheStreamWhenTheStripIsOnTheRight() throws {
+        try enterOuterLandscape(.landscapeRight)
+        XCTAssertLessThan(video.minX, 40)
+        swipeInFromTheLeftEdge()
+        XCTAssertTrue(videoCard.waitForNonExistence(timeout: 5), "the stream is still up after the edge swipe")
+    }
+
+    func testOuterStripStaysEmptyAndTheVideoDoesNotGrowWhenTheRailIsOff() throws {
+        app.launchArguments += ["-demo-rail", "off"]
+        try enter(angle: 0, portrait: false)
+        XCUIDevice.shared.orientation = .landscapeLeft
+        settle(3)
+        XCTAssertFalse(app.buttons["Show Keyboard"].exists)
+        XCTAssertEqual(video.minX, 84, accuracy: 1.5)
+        XCTAssertEqual(video.maxX, window.width - 17.3, accuracy: 1.5)
+    }
+
     func testTentFillsOuterDisplayAndShowsOnlyTheRailWhenTouched() throws {
         try enter(angle: 0.5, portrait: false)
         snapshot("tent")
         XCTAssertGreaterThan(window.width, window.height)
-        XCTAssertGreaterThanOrEqual(video.width, window.width - 1)
+        XCTAssertEqual(video.width, window.width - 84 - 17.3, accuracy: 2, "tent draws the safe rect and leaves the camera strip black")
         XCTAssertFalse(app.buttons["A"].exists)
         XCTAssertFalse(app.buttons["Show Keyboard"].exists)
         videoCard.tap()
@@ -121,12 +189,12 @@ final class StreamPoseUITests: PoseUITestCase {
         snapshot("tent-revealed")
     }
 
-    func testRailOffShowsNoRailAndGivesSpaceBackToVideo() throws {
+    func testRailOffShowsNoRailAndLeavesTheCameraStripBlack() throws {
         app.launchArguments += ["-demo-rail", "off"]
         try enter(angle: 0, portrait: false)
         XCTAssertFalse(app.buttons["Show Keyboard"].exists)
         XCTAssertFalse(app.buttons["Disconnect"].exists)
-        XCTAssertGreaterThanOrEqual(video.width, window.width - 1)
+        XCTAssertEqual(video.width, window.width - 84 - 17.3, accuracy: 2)
 
         let hinge = try XCTUnwrap(XCUIDevice.shared.hinge)
         hinge.angle = 0.5

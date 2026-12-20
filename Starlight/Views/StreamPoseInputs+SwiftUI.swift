@@ -12,7 +12,7 @@ extension StreamHingeStatus {
 }
 
 extension StreamPoseInputs {
-    init(proxy: GeometryProxy, hinge: DeviceHinge?) {
+    init(proxy: GeometryProxy, hinge: DeviceHinge?, camera: StreamCameraInputs? = nil) {
         let regions = proxy
             .reservedRegions(kind: .division, options: .includeInactive)
             .filter { $0.frame.width > 0 && $0.frame.height > 0 }
@@ -21,7 +21,8 @@ extension StreamPoseInputs {
             size: proxy.size,
             hingeStatus: StreamHingeStatus(hinge?.status),
             hingeAngle: hinge?.angle.radians ?? 0,
-            fold: region.map { StreamFold(frame: $0.frame, isActive: $0.isActive) }
+            fold: region.map { StreamFold(frame: $0.frame, isActive: $0.isActive) },
+            camera: camera
         )
     }
 }

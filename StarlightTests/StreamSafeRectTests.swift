@@ -1,0 +1,190 @@
+import SwiftUI
+import XCTest
+@testable import Starlight
+
+final class StreamSafeRectTests: XCTestCase {
+    private let scale: CGFloat = 3
+    private let rail = StreamRailMetrics.width
+
+    private struct Case {
+        let name: String
+        let window: CGSize
+        let insets: EdgeInsets
+        let screen: StreamScreen?
+        let stripExpected: Bool
+        let cameraOnLeading: Bool
+    }
+
+    private var cases: [Case] {
+        let outer = CGSize(width: 678, height: 466)
+        let inner = CGSize(width: 951, height: 669)
+        let phone = CGSize(width: 852, height: 393)
+        return [
+            Case(name: "outer camera leading", window: outer, insets: EdgeInsets(top: 0, leading: 84, bottom: 34, trailing: 0), screen: .outer, stripExpected: true, cameraOnLeading: true),
+            Case(name: "outer camera trailing", window: outer, insets: EdgeInsets(top: 0, leading: 0, bottom: 34, trailing: 84), screen: .outer, stripExpected: true, cameraOnLeading: false),
+            Case(name: "inner flat", window: inner, insets: EdgeInsets(top: 0, leading: 0, bottom: 34, trailing: 0), screen: .inner, stripExpected: false, cameraOnLeading: true),
+            Case(name: "inner with a camera strip leading", window: inner, insets: EdgeInsets(top: 0, leading: 84, bottom: 34, trailing: 0), screen: .inner, stripExpected: true, cameraOnLeading: true),
+            Case(name: "inner with a camera strip trailing", window: inner, insets: EdgeInsets(top: 0, leading: 0, bottom: 34, trailing: 84), screen: .inner, stripExpected: true, cameraOnLeading: false),
+            Case(name: "iphone with a wide camera inset leading", window: phone, insets: EdgeInsets(top: 0, leading: 74, bottom: 21, trailing: 0), screen: nil, stripExpected: true, cameraOnLeading: true),
+            Case(name: "iphone with a wide camera inset trailing", window: phone, insets: EdgeInsets(top: 0, leading: 0, bottom: 21, trailing: 74), screen: nil, stripExpected: true, cameraOnLeading: false),
+            Case(name: "iphone with 62pt on both sides", window: phone, insets: EdgeInsets(top: 0, leading: 62, bottom: 21, trailing: 62), screen: nil, stripExpected: false, cameraOnLeading: true),
+            Case(name: "iphone without insets", window: phone, insets: EdgeInsets(), screen: nil, stripExpected: false, cameraOnLeading: true)
+        ]
+    }
+
+    private func camera(_ item: Case) -> StreamCameraInputs {
+        StreamCameraInputs(leading: item.insets.leading, trailing: item.insets.trailing, scale: scale, screen: item.screen)
+    }
+
+    private func metrics(_ item: Case) -> StreamSceneMetrics {
+        StreamSceneMetrics(windowSize: item.window, safeAreaInsets: item.insets, scale: scale)
+    }
+
+    private func frames(_ pose: StreamPose, _ item: Case, hasRail: Bool = true) -> StreamPoseFrames {
+        let inputs = StreamPoseInputs(size: item.window, camera: camera(item))
+        return StreamPoseResolver.frames(for: pose, inputs: inputs, hasRail: hasRail)
+    }
+
+    func testTheVideoIsTheSafeRectAndTheRailSitsInTheCameraStripOffTheVideo() throws {
+        for item in cases where item.stripExpected {
+            for pose in [StreamPose.overlay, .tent] {
+                let result = frames(pose, item)
+                let safe = try XCTUnwrap(StreamPoseResolver.safeRect(for: StreamPoseInputs(size: item.window, camera: camera(item))), item.name)
+                let strip = try XCTUnwrap(safe.cameraStrip, item.name)
+                let railFrame = try XCTUnwrap(result.rail, "\(item.name) \(pose)")
+                let context = "\(item.name) \(pose)"
+
+                XCTAssertEqual(result.video, safe.rect, context)
+                XCTAssertEqual(result.controls, safe.rect, context)
+                XCTAssertTrue(strip.insetBy(dx: -0.001, dy: -0.001).contains(railFrame), "rail \(railFrame) outside strip \(strip) in \(context)")
+                XCTAssertFalse(railFrame.intersects(result.video), "rail covers video in \(context)")
+                XCTAssertEqual(railFrame.width, rail, context)
+                XCTAssertEqual(railFrame.midX, strip.midX, accuracy: 0.001, context)
+                XCTAssertEqual(railFrame.height, item.window.height, context)
+                XCTAssertTrue(result.usesCameraStrip, context)
+                XCTAssertEqual(safe.cameraSide, item.cameraOnLeading ? .leading : .trailing, context)
+                if item.cameraOnLeading {
+                    XCTAssertLessThan(railFrame.midX, result.video.minX, context)
+                } else {
+                    XCTAssertGreaterThan(railFrame.midX, result.video.maxX, context)
+                }
+            }
+        }
+    }
+
+    func testTheStripStaysBlackAndTheVideoDoesNotGrowWhenTheRailIsOff() throws {
+        for item in cases where item.stripExpected {
+            for pose in [StreamPose.overlay, .tent] {
+                let withRail = frames(pose, item)
+                let without = frames(pose, item, hasRail: false)
+                XCTAssertNil(without.rail, "\(item.name) \(pose)")
+                XCTAssertEqual(without.video, withRail.video, "\(item.name) \(pose)")
+                XCTAssertEqual(without.controls, withRail.controls, "\(item.name) \(pose)")
+            }
+        }
+    }
+
+    func testBelowTheRailWidthTheLayoutIsTheOldOne() {
+        for item in cases where !item.stripExpected {
+            let size = item.window
+            let overlay = frames(.overlay, item)
+            XCTAssertFalse(overlay.usesCameraStrip, item.name)
+            XCTAssertEqual(overlay.video, CGRect(x: 0, y: 0, width: size.width - rail, height: size.height), item.name)
+            XCTAssertEqual(overlay.rail, CGRect(x: size.width - rail, y: 0, width: rail, height: size.height), item.name)
+
+            let tent = frames(.tent, item)
+            XCTAssertEqual(tent.video, CGRect(origin: .zero, size: size), item.name)
+            XCTAssertEqual(tent.controls, CGRect(x: 0, y: 0, width: size.width - rail, height: size.height), item.name)
+        }
+    }
+
+    func testSettingsSafeAreaIsTheDrawnVideoSizeInPixelsAlignedToEight() throws {
+        for item in cases where item.stripExpected {
+            let drawn = frames(.overlay, item).video
+            let pixels = ResolutionPreset.alignedDimensions(
+                width: Int((drawn.width * scale).rounded()),
+                height: Int((drawn.height * scale).rounded())
+            )
+            let seen = metrics(item)
+            let safeSize: CGSize
+            if let screen = item.screen {
+                safeSize = StreamScreenSizes(screen: screen, seen: seen).safeArea
+            } else {
+                safeSize = seen.safeRect(screen: nil).rect.size
+            }
+            let shown = ResolutionPreset.safeArea.dimensions(nativeSize: seen.nativePixels, safeAreaSize: safeSize)
+            XCTAssertEqual([shown.width, shown.height], [pixels.width, pixels.height], item.name)
+        }
+    }
+
+    @MainActor
+    func testTheSizeSentAtStreamStartIsTheSizeThatIsDrawn() throws {
+        let suite = "starlight.saferect.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let identityStore = ClientIdentityStore(service: "com.patrickhere.starlight.saferect.\(UUID().uuidString)")
+        defer { identityStore.deleteAll() }
+        let model = AppModel(settingsStore: SettingsStore(defaults: defaults), identityStore: identityStore)
+        model.hasHinge = true
+        for item in cases where item.stripExpected && item.screen != nil {
+            let drawn = frames(.overlay, item).video
+            let sent = model.safeAreaPixels(for: metrics(item))
+            XCTAssertEqual(sent.width, drawn.width * scale, accuracy: 0.01, item.name)
+            XCTAssertEqual(sent.height, drawn.height * scale, accuracy: 0.01, item.name)
+        }
+    }
+
+    func testTheSafeRectClearsEveryRealCornerOfTheOuterAndInnerPanels() {
+        for item in cases {
+            guard let screen = item.screen else { continue }
+            let seen = metrics(item)
+            let safe = seen.safeRect(screen: screen)
+            let radii = screen.cornerRadiiPixels(cameraOnLeading: item.cameraOnLeading)
+            let rect = safe.rect
+            let width = seen.nativePixels.width
+            let height = seen.nativePixels.height
+            let corners: [(String, CGFloat, CGFloat, CGFloat)] = [
+                ("top leading", rect.minX, rect.minY, radii.topLeading),
+                ("top trailing", width - rect.maxX, rect.minY, radii.topTrailing),
+                ("bottom leading", rect.minX, height - rect.maxY, radii.bottomLeading),
+                ("bottom trailing", width - rect.maxX, height - rect.maxY, radii.bottomTrailing)
+            ]
+            for (name, dx, dy, radius) in corners where radius > 0 {
+                let reach = pow(max(radius - dx, 0), 2) + pow(max(radius - dy, 0), 2)
+                XCTAssertLessThanOrEqual(reach, radius * radius + 0.01, "\(item.name) \(name)")
+            }
+            XCTAssertGreaterThanOrEqual(rect.minX, 0)
+            XCTAssertGreaterThanOrEqual(rect.minY, 0)
+            XCTAssertLessThanOrEqual(rect.maxX, width + 0.001)
+            XCTAssertLessThanOrEqual(rect.maxY, height + 0.001)
+        }
+    }
+
+    func testTheOuterPanelPutsTheTwoBigCornersOnTheCameraEnd() {
+        let leading = StreamScreen.outer.cornerRadiiPixels(cameraOnLeading: true)
+        XCTAssertEqual([leading.topLeading, leading.topTrailing, leading.bottomLeading, leading.bottomTrailing], [177, 177, 24, 24])
+        let trailing = StreamScreen.outer.cornerRadiiPixels(cameraOnLeading: false)
+        XCTAssertEqual([trailing.topLeading, trailing.topTrailing, trailing.bottomLeading, trailing.bottomTrailing], [24, 24, 177, 177])
+        let inner = StreamScreen.inner.cornerRadiiPixels(cameraOnLeading: true)
+        XCTAssertEqual([inner.topLeading, inner.topTrailing, inner.bottomLeading, inner.bottomTrailing], [165, 165, 165, 165])
+    }
+
+    func testTheOuterTableSizesAreTheStripAndTheFarCornerClearance() {
+        let table = StreamScreen.outer.tableMetrics.safeRect(screen: .outer)
+        XCTAssertEqual(table.cameraSide, .leading)
+        XCTAssertEqual(table.cameraStrip, CGRect(x: 0, y: 0, width: 252, height: 1398))
+        XCTAssertEqual(table.rect.minX, 252)
+        XCTAssertEqual(table.rect.width, 2034 - 252 - StreamSceneMetrics.cornerClearance(radius: 177), accuracy: 0.01)
+        XCTAssertEqual(table.rect.height, 1398 - StreamSceneMetrics.cornerClearance(radius: 177) - StreamSceneMetrics.cornerClearance(radius: 24), accuracy: 0.01)
+    }
+
+    func testSceneMetricsDecodeWithoutAScaleAsTheOldThreeTimes() throws {
+        let old = Data(#"{"nativePixels":[2034,1398],"leadingInsetPixels":252,"trailingInsetPixels":0}"#.utf8)
+        let decoded = try JSONDecoder().decode(StreamSceneMetrics.self, from: old)
+        XCTAssertEqual(decoded.scale, 3)
+        XCTAssertEqual(decoded.leadingInsetPixels, 252)
+
+        let round = try JSONDecoder().decode(StreamSceneMetrics.self, from: JSONEncoder().encode(StreamSceneMetrics(nativePixels: CGSize(width: 2, height: 1), leadingInsetPixels: 0, trailingInsetPixels: 0, scale: 2)))
+        XCTAssertEqual(round.scale, 2)
+    }
+}

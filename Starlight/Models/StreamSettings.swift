@@ -529,7 +529,7 @@ final class SettingsStore: @unchecked Sendable {
     static let settingsKey = "starlight.streamSettings.v2"
     static let hostsKey = "starlight.hosts.v1"
     static let hiddenAppsKey = "starlight.hiddenApps.v1"
-    static let scenesKey = "starlight.measuredScenes.v1"
+    static let scenesKey = "starlight.measuredScenes.v2"
 
     private let defaults: UserDefaults
 

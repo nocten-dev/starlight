@@ -21,11 +21,19 @@ struct StreamFold: Equatable, Sendable {
     }
 }
 
+struct StreamCameraInputs: Equatable, Sendable {
+    var leading: CGFloat
+    var trailing: CGFloat
+    var scale: CGFloat
+    var screen: StreamScreen?
+}
+
 struct StreamPoseInputs: Equatable, Sendable {
     var size: CGSize
     var hingeStatus: StreamHingeStatus = .unknown
     var hingeAngle: Double = 0
     var fold: StreamFold?
+    var camera: StreamCameraInputs?
 }
 
 enum StreamPose: Equatable, Sendable {
