@@ -215,11 +215,7 @@ private struct VideoProfileRows: View {
                 case .fullNative:
                     Text("Native (\(nativeDims.width)×\(nativeDims.height))").tag(preset)
                 case .safeArea:
-                    if sizes.safeArea == nil {
-                        Text("Safe Area").tag(preset)
-                    } else {
-                        Text("Safe Area (\(safeDims.width)×\(safeDims.height))").tag(preset)
-                    }
+                    Text("Safe Area (\(safeDims.width)×\(safeDims.height))").tag(preset)
                 case .custom:
                     Text("Custom (\(customDims.width)×\(customDims.height))").tag(preset)
                 default:

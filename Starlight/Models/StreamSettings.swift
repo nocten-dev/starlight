@@ -508,6 +508,7 @@ final class SettingsStore: @unchecked Sendable {
     static let settingsKey = "starlight.streamSettings.v2"
     static let hostsKey = "starlight.hosts.v1"
     static let hiddenAppsKey = "starlight.hiddenApps.v1"
+    static let scenesKey = "starlight.measuredScenes.v1"
 
     private let defaults: UserDefaults
 
@@ -529,6 +530,30 @@ final class SettingsStore: @unchecked Sendable {
         clamped.clamp()
         if let data = try? JSONEncoder().encode(clamped) {
             defaults.set(data, forKey: Self.settingsKey)
+        }
+    }
+
+    func loadScenes() -> [StreamScreen: StreamSceneMetrics] {
+        guard let data = defaults.data(forKey: Self.scenesKey),
+              let raw = try? JSONDecoder().decode([String: StreamSceneMetrics].self, from: data) else {
+            return [:]
+        }
+        var scenes: [StreamScreen: StreamSceneMetrics] = [:]
+        for (key, metrics) in raw {
+            if let screen = StreamScreen(rawValue: key), screen.accepts(metrics) {
+                scenes[screen] = metrics
+            }
+        }
+        return scenes
+    }
+
+    func saveScenes(_ scenes: [StreamScreen: StreamSceneMetrics]) {
+        var raw: [String: StreamSceneMetrics] = [:]
+        for (screen, metrics) in scenes {
+            raw[screen.rawValue] = metrics
+        }
+        if let data = try? JSONEncoder().encode(raw) {
+            defaults.set(data, forKey: Self.scenesKey)
         }
     }
 

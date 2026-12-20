@@ -63,6 +63,7 @@ final class AppModel {
         self.settings = settingsStore.loadSettings()
         self.hosts = settingsStore.loadHosts()
         self.hiddenAppIDsByHostID = settingsStore.loadHiddenApps()
+        self.lastSeenScenes = settingsStore.loadScenes()
     }
 
     var selectedHost: Host? {
@@ -85,8 +86,9 @@ final class AppModel {
         guard metrics.nativePixels.width > 0, metrics.nativePixels.height > 0 else { return }
         if currentScene != metrics { currentScene = metrics }
         let screen = StreamScreen.classify(nativePixels: metrics.nativePixels)
-        if let known = lastSeenScenes[screen], known.isLandscape, !metrics.isLandscape { return }
-        if lastSeenScenes[screen] != metrics { lastSeenScenes[screen] = metrics }
+        guard screen.accepts(metrics), lastSeenScenes[screen] != metrics else { return }
+        lastSeenScenes[screen] = metrics
+        settingsStore.saveScenes(lastSeenScenes)
     }
 
     var scenePixelSize: CGSize {
@@ -98,10 +100,10 @@ final class AppModel {
     }
 
     func safeAreaPixels(for metrics: StreamSceneMetrics) -> CGSize {
+        guard hasHinge else { return metrics.safeAreaPixels(cornerRadiusPixels: 0) }
         let screen = StreamScreen.classify(nativePixels: metrics.nativePixels)
-        var source = metrics
-        if !metrics.isLandscape, let known = lastSeenScenes[screen], known.isLandscape { source = known }
-        return source.safeAreaPixels(cornerRadiusPixels: hasHinge ? screen.cornerRadiusPixels : 0)
+        let source = metrics.isLandscape ? metrics : (lastSeenScenes[screen] ?? screen.tableMetrics)
+        return source.safeAreaPixels(cornerRadiusPixels: screen.cornerRadiusPixels)
     }
 
     func screenSizes(for screen: StreamScreen) -> StreamScreenSizes {

@@ -321,22 +321,43 @@ final class SettingsStoreTests: XCTestCase {
         let innerNative = ResolutionPreset.fullNative.dimensions(nativeSize: inner.native, safeAreaSize: inner.safeArea)
         XCTAssertEqual([outerNative.width, outerNative.height], [2032, 1392])
         XCTAssertEqual([innerNative.width, innerNative.height], [2848, 2000])
-        XCTAssertNil(outer.safeArea)
-        XCTAssertNil(inner.safeArea)
+    }
+
+    func testTableSafeAreaIsThePanelMinusTheCameraSideInsetAndTheCornerClearance() {
+        assertSize(StreamScreenSizes(screen: .outer, seen: nil).safeArea, 2034 - 84 * 3 - outerClearance, 1398 - 2 * outerClearance)
+        assertSize(StreamScreenSizes(screen: .inner, seen: nil).safeArea, 2853 - 84 * 3 - innerClearance, 2007 - 2 * innerClearance)
+
+        let outer = StreamScreenSizes(screen: .outer, seen: nil)
+        let inner = StreamScreenSizes(screen: .inner, seen: nil)
+        let outerSafe = ResolutionPreset.safeArea.dimensions(nativeSize: outer.native, safeAreaSize: outer.safeArea)
+        let innerSafe = ResolutionPreset.safeArea.dimensions(nativeSize: inner.native, safeAreaSize: inner.safeArea)
+        XCTAssertEqual([outerSafe.width, outerSafe.height], [1728, 1288])
+        XCTAssertEqual([innerSafe.width, innerSafe.height], [2552, 1904])
+    }
+
+    func testTableSidesAreTheSameWhicheverPhysicalSideTheCameraIsOn() {
+        let table = StreamScreen.outer.tableMetrics
+        let flipped = StreamSceneMetrics(
+            nativePixels: table.nativePixels,
+            leadingInsetPixels: table.trailingInsetPixels,
+            trailingInsetPixels: table.leadingInsetPixels
+        )
+        let radius = StreamScreen.outer.cornerRadiusPixels
+        XCTAssertEqual(table.safeAreaPixels(cornerRadiusPixels: radius), flipped.safeAreaPixels(cornerRadiusPixels: radius))
     }
 
     @MainActor
-    func testSafeAreaIsOnlyKnownOnceThatScreenWasSeenAndNativeNeverFollowsTheWindow() {
+    func testSafeAreaFollowsTheTableUntilThatScreenIsMeasuredAndNativeNeverFollowsTheWindow() {
         let (model, identityStore) = makeModel()
         defer { identityStore.deleteAll() }
         let insets = EdgeInsets(top: 50, leading: 0, bottom: 34, trailing: 0)
 
-        XCTAssertNil(model.screenSizes(for: .outer).safeArea)
-        XCTAssertNil(model.screenSizes(for: .inner).safeArea)
+        XCTAssertEqual(model.screenSizes(for: .outer).safeArea, StreamScreenSizes(screen: .outer, seen: nil).safeArea)
+        assertSize(model.screenSizes(for: .inner).safeArea, 2853 - 84 * 3 - innerClearance, 2007 - 2 * innerClearance)
 
         model.updateScene(StreamSceneMetrics(windowSize: CGSize(width: 678, height: 466), safeAreaInsets: insets, scale: 3))
         assertSize(model.screenSizes(for: .outer).safeArea, 2034 - 2 * outerClearance, 1398 - 2 * outerClearance)
-        XCTAssertNil(model.screenSizes(for: .inner).safeArea)
+        assertSize(model.screenSizes(for: .inner).safeArea, 2853 - 84 * 3 - innerClearance, 2007 - 2 * innerClearance)
 
         model.updateScene(StreamSceneMetrics(windowSize: CGSize(width: 951, height: 669), safeAreaInsets: insets, scale: 3))
         assertSize(model.screenSizes(for: .inner).safeArea, 2853 - 2 * innerClearance, 2007 - 2 * innerClearance)
@@ -419,6 +440,51 @@ final class SettingsStoreTests: XCTestCase {
 
         XCTAssertEqual(model.screenSizes(for: .outer).safeArea, landscape)
         assertSize(model.sceneSafeAreaPixelSize, 2034 - 62 * 3 - outerClearance, 1398 - 2 * outerClearance)
+    }
+
+    @MainActor
+    func testAStreamStartedInPortraitWithNothingMeasuredUsesTheTableForThatScreen() {
+        let (model, identityStore) = makeModel()
+        defer { identityStore.deleteAll() }
+        model.hasHinge = true
+        let portrait = StreamSceneMetrics(windowSize: CGSize(width: 669, height: 951), safeAreaInsets: EdgeInsets(top: 50, leading: 0, bottom: 34, trailing: 0), scale: 3)
+
+        assertSize(model.safeAreaPixels(for: portrait), 2853 - 84 * 3 - innerClearance, 2007 - 2 * innerClearance)
+    }
+
+    @MainActor
+    func testAMeasurementSurvivesARelaunchAndStillWinsOverTheTable() {
+        let (first, firstIdentity) = makeModel()
+        defer { firstIdentity.deleteAll() }
+        first.updateScene(StreamSceneMetrics(windowSize: CGSize(width: 951, height: 669), safeAreaInsets: EdgeInsets(top: 0, leading: 20, bottom: 0, trailing: 70), scale: 3))
+
+        let (second, secondIdentity) = makeModel()
+        defer { secondIdentity.deleteAll() }
+        assertSize(second.screenSizes(for: .inner).safeArea, 2853 - 20 * 3 - 70 * 3, 2007 - 2 * innerClearance)
+        assertSize(second.screenSizes(for: .outer).safeArea, 2034 - 84 * 3 - outerClearance, 1398 - 2 * outerClearance)
+    }
+
+    func testOnlyALandscapeSampleOfTheRightPanelSizeIsStoredAndLoaded() {
+        let store = SettingsStore(defaults: defaults)
+        let good = StreamSceneMetrics(nativePixels: CGSize(width: 2853, height: 2007), leadingInsetPixels: 0, trailingInsetPixels: 252)
+        let portrait = StreamSceneMetrics(nativePixels: CGSize(width: 1398, height: 2034), leadingInsetPixels: 0, trailingInsetPixels: 0)
+        let wrongSize = StreamSceneMetrics(nativePixels: CGSize(width: 1800, height: 1200), leadingInsetPixels: 0, trailingInsetPixels: 0)
+
+        store.saveScenes([.inner: good, .outer: portrait])
+        XCTAssertEqual(store.loadScenes(), [.inner: good])
+        store.saveScenes([.outer: wrongSize])
+        XCTAssertEqual(store.loadScenes(), [:])
+        defaults.set(Data("not json".utf8), forKey: SettingsStore.scenesKey)
+        XCTAssertEqual(store.loadScenes(), [:])
+    }
+
+    @MainActor
+    func testAWindowThatIsNotTheWholePanelIsNeverRecorded() {
+        let (model, identityStore) = makeModel()
+        defer { identityStore.deleteAll() }
+        model.updateScene(StreamSceneMetrics(windowSize: CGSize(width: 600, height: 400), safeAreaInsets: EdgeInsets(), scale: 3))
+        XCTAssertEqual(model.lastSeenScenes, [:])
+        XCTAssertEqual(SettingsStore(defaults: defaults).loadScenes(), [:])
     }
 
     func testHostsAndHiddenAppsPersistence() {

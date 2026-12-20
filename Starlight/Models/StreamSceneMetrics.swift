@@ -20,12 +20,35 @@ enum StreamScreen: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
-    // corner radii come from the iPhone Duo device profile in CoreSimulator (capabilities.plist, displays[].cornerRadius*, in points, at 3x). the outer panel has 59 on the right corners and 8 on the left, so the larger one is used because the rotation decides which side is which.
+    // corner radii come from the iPhone Duo device profile in CoreSimulator (capabilities.plist, displays[].cornerRadius*, in points, at 3x). the outer panel has 59 on the right corners and 8 on the left, so the larger one is used because the rotation decides which side is which. the landscape side insets are not in the profile, so they were measured on the Duo simulator (safeAreaInsets of the root view in landscape): 84pt on the camera side and 0 on the other side, on both panels.
     var cornerRadiusPixels: CGFloat {
         switch self {
         case .outer: return 59 * 3
         case .inner: return 55 * 3
         }
+    }
+
+    var landscapeSideInsetsPixels: (camera: CGFloat, opposite: CGFloat) {
+        switch self {
+        case .outer: return (84 * 3, 0)
+        case .inner: return (84 * 3, 0)
+        }
+    }
+
+    var tableMetrics: StreamSceneMetrics {
+        let sides = landscapeSideInsetsPixels
+        return StreamSceneMetrics(
+            nativePixels: CGSize(width: panelPixels.height, height: panelPixels.width),
+            leadingInsetPixels: sides.camera,
+            trailingInsetPixels: sides.opposite
+        )
+    }
+
+    func accepts(_ metrics: StreamSceneMetrics) -> Bool {
+        let panel = tableMetrics.nativePixels
+        return metrics.isLandscape
+            && abs(metrics.nativePixels.width - panel.width) <= 4
+            && abs(metrics.nativePixels.height - panel.height) <= 4
     }
 
     static func classify(nativePixels: CGSize) -> StreamScreen {
@@ -37,11 +60,11 @@ enum StreamScreen: String, CaseIterable, Identifiable, Sendable {
 
 struct StreamScreenSizes: Equatable, Sendable {
     let native: CGSize
-    let safeArea: CGSize?
+    let safeArea: CGSize
 
     init(screen: StreamScreen, seen: StreamSceneMetrics?) {
         native = screen.panelPixels
-        safeArea = seen?.safeAreaPixels(cornerRadiusPixels: screen.cornerRadiusPixels)
+        safeArea = (seen ?? screen.tableMetrics).safeAreaPixels(cornerRadiusPixels: screen.cornerRadiusPixels)
     }
 
     init(native: CGSize, safeArea: CGSize) {
@@ -50,12 +73,18 @@ struct StreamScreenSizes: Equatable, Sendable {
     }
 }
 
-struct StreamSceneMetrics: Equatable, Sendable {
+struct StreamSceneMetrics: Equatable, Sendable, Codable {
     let nativePixels: CGSize
     let leadingInsetPixels: CGFloat
     let trailingInsetPixels: CGFloat
 
     var isLandscape: Bool { nativePixels.width >= nativePixels.height }
+
+    init(nativePixels: CGSize, leadingInsetPixels: CGFloat, trailingInsetPixels: CGFloat) {
+        self.nativePixels = nativePixels
+        self.leadingInsetPixels = leadingInsetPixels
+        self.trailingInsetPixels = trailingInsetPixels
+    }
 
     init(windowSize: CGSize, safeAreaInsets: EdgeInsets, scale: CGFloat) {
         nativePixels = CGSize(width: windowSize.width * scale, height: windowSize.height * scale)

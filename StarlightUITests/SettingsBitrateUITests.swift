@@ -82,7 +82,7 @@ final class SettingsBitrateUITests: XCTestCase {
         XCTAssertTrue(safe[0] < reported[0] || safe[1] < reported[1], "safe area equals native, insets were not subtracted")
         if XCUIDevice.shared.hinge != nil {
             XCTAssertEqual(safe[1], 1904, "inner short side is the panel minus the corner clearance twice, aligned to 8")
-            XCTAssertLessThanOrEqual(safe[0], 2752)
+            XCTAssertEqual(safe[0], 2552, "inner long side is the panel minus the 84pt camera side and the corner clearance, aligned to 8")
         }
     }
 
@@ -111,24 +111,24 @@ final class SettingsBitrateUITests: XCTestCase {
         XCTAssertEqual(size(in: inner.label, named: "Native"), [2848, 2000], inner.label)
     }
 
-    func testAScreenNotSeenYetStillShowsItsPanelNativeAndSafeAreaWithoutASize() throws {
+    func testTheOtherScreenShowsItsSafeAreaSizeAfterAFullCloseAndAFoldedLaunch() throws {
         try XCTSkipIf(XCUIDevice.shared.hinge == nil, "needs the iPhone Duo simulator")
         let hinge = try XCTUnwrap(XCUIDevice.shared.hinge)
         app.terminate()
-        hinge.angle = .pi
+        hinge.angle = 0
         RunLoop.current.run(until: Date().addingTimeInterval(3))
         app.launch()
         RunLoop.current.run(until: Date().addingTimeInterval(3))
 
         openSettings()
-        let outer = app.buttons["outer-resolution"]
-        XCTAssertTrue(outer.waitForExistence(timeout: 5))
-        XCTAssertEqual(size(in: outer.label, named: "Native"), [2032, 1392], outer.label)
+        let inner = app.buttons["inner-resolution"]
+        reveal(inner)
+        XCTAssertEqual(size(in: inner.label, named: "Native"), [2848, 2000], inner.label)
 
-        outer.tap()
+        inner.tap()
         let safeItem = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Safe Area'")).firstMatch
         XCTAssertTrue(safeItem.waitForExistence(timeout: 5))
-        XCTAssertEqual(safeItem.label, "Safe Area")
+        XCTAssertEqual(size(in: safeItem.label, named: "Safe Area"), [2552, 1904], safeItem.label)
     }
 
     func testSingleScreenPhoneKeepsOneVideoGroup() throws {
