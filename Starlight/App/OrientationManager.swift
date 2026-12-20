@@ -3,7 +3,11 @@ import UIKit
 
 @MainActor
 final class StarlightAppDelegate: NSObject, UIApplicationDelegate {
-    static var orientationMask: UIInterfaceOrientationMask = [.portrait, .landscapeLeft, .landscapeRight]
+    private static var isPad: Bool {
+        UIDevice.current.userInterfaceIdiom == .pad
+    }
+
+    static var orientationMask: UIInterfaceOrientationMask = StreamOrientationPolicy.unlockedMask(isPad: isPad)
 
     func application(
         _ application: UIApplication,
@@ -13,10 +17,9 @@ final class StarlightAppDelegate: NSObject, UIApplicationDelegate {
     }
 
     static func lockLandscape(_ locked: Bool) {
-        let target: UIInterfaceOrientationMask = locked
-            ? StreamOrientationPolicy.mask(foldPresent: false)
-            : [.portrait, .landscapeLeft, .landscapeRight]
+        let target = StreamOrientationPolicy.streamMask(locked: locked, isPad: isPad)
         orientationMask = target
+        guard !isPad else { return }
 
         for scene in UIApplication.shared.connectedScenes {
             guard let windowScene = scene as? UIWindowScene else { continue }
@@ -31,6 +34,15 @@ final class StarlightAppDelegate: NSObject, UIApplicationDelegate {
 }
 
 enum StreamOrientationPolicy {
+    static func unlockedMask(isPad: Bool) -> UIInterfaceOrientationMask {
+        isPad ? .all : [.portrait, .landscapeLeft, .landscapeRight]
+    }
+
+    static func streamMask(locked: Bool, isPad: Bool) -> UIInterfaceOrientationMask {
+        guard locked, !isPad else { return unlockedMask(isPad: isPad) }
+        return mask(foldPresent: false)
+    }
+
     static func foldPresent(hingeReported: Bool, hingeStatus: StreamHingeStatus, regionPresent: Bool) -> Bool {
         guard hingeReported else { return regionPresent }
         switch hingeStatus {
