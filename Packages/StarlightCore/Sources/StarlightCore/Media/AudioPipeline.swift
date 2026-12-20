@@ -1,16 +1,19 @@
 import AudioToolbox
 @preconcurrency import AVFoundation
+#if os(macOS)
+import CoreAudio
+#endif
 import Foundation
 
-struct AudioStreamParameters: Equatable, Sendable {
-    let sampleRate: Int
-    let channelCount: Int
-    let samplesPerFrame: Int
-    let streams: Int
-    let coupledStreams: Int
-    let channelMapping: [UInt8]
+public struct AudioStreamParameters: Equatable, Sendable {
+    public let sampleRate: Int
+    public let channelCount: Int
+    public let samplesPerFrame: Int
+    public let streams: Int
+    public let coupledStreams: Int
+    public let channelMapping: [UInt8]
 
-    init(
+    public init(
         sampleRate: Int = 48_000,
         channelCount: Int = 2,
         samplesPerFrame: Int = 240,
@@ -26,7 +29,7 @@ struct AudioStreamParameters: Equatable, Sendable {
         self.channelMapping = channelMapping
     }
 
-    init(opusConfig: OPUS_MULTISTREAM_CONFIGURATION) {
+    public init(opusConfig: OPUS_MULTISTREAM_CONFIGURATION) {
         let count = max(1, min(Int(opusConfig.channelCount), Int(AUDIO_CONFIGURATION_MAX_CHANNEL_COUNT)))
         self.sampleRate = Int(opusConfig.sampleRate)
         self.channelCount = count
@@ -47,7 +50,7 @@ struct AudioStreamParameters: Equatable, Sendable {
     }
 
     /// Builds an RFC 7845 OpusHead magic cookie for single-stream (stereo) or multistream (5.1 / 7.1) Opus decoding.
-    func makeOpusHeadCookie() -> Data {
+    public func makeOpusHeadCookie() -> Data {
         var cookie = Data(capacity: channelCount > 2 ? 21 + channelCount : 19)
         cookie.append(contentsOf: Array("OpusHead".utf8))
         cookie.append(1) // version
@@ -71,29 +74,29 @@ struct AudioStreamParameters: Equatable, Sendable {
     }
 }
 
-enum AudioPipelineState: Equatable, Sendable {
+public enum AudioPipelineState: Equatable, Sendable {
     case idle
     case active
     case degraded(reason: String)
 
-    var isDegraded: Bool {
+    public var isDegraded: Bool {
         if case .degraded = self { return true }
         return false
     }
 
-    var noticeMessage: String? {
+    public var noticeMessage: String? {
         if case let .degraded(reason) = self { return reason }
         return nil
     }
 }
 
-enum AudioBackendError: LocalizedError, Equatable, Sendable {
+public enum AudioBackendError: LocalizedError, Equatable, Sendable {
     case sessionActivationFailed(String)
     case decoderInitializationFailed(Int32)
     case engineStartFailed(String)
     case interrupted
 
-    var errorDescription: String? {
+    public var errorDescription: String? {
         switch self {
         case .sessionActivationFailed(let detail):
             return detail.isEmpty ? "Audio device is busy. Streaming muted." : detail
@@ -107,30 +110,34 @@ enum AudioBackendError: LocalizedError, Equatable, Sendable {
     }
 }
 
-protocol AudioOutputBackend: AnyObject, Sendable {
+public protocol AudioOutputBackend: AnyObject, Sendable {
     func start(parameters: AudioStreamParameters) throws
     func enqueueOpusPacket(_ data: Data?)
     func stop()
 }
 
-final class AudioPipeline: @unchecked Sendable {
+public final class AudioPipeline: @unchecked Sendable {
     private let lock = NSLock()
     private let backendFactory: @Sendable () -> any AudioOutputBackend
     private var backend: (any AudioOutputBackend)?
     private var lastParameters: AudioStreamParameters?
     private var isRunning = false
     private var stateValue: AudioPipelineState = .idle
+    #if os(iOS)
     private var notificationTokens: [NSObjectProtocol] = []
+    #elseif os(macOS)
+    private var defaultOutputListener: AudioObjectPropertyListenerBlock?
+    #endif
 
-    var onStateChange: (@Sendable (AudioPipelineState) -> Void)?
+    public var onStateChange: (@Sendable (AudioPipelineState) -> Void)?
 
-    var state: AudioPipelineState {
+    public var state: AudioPipelineState {
         lock.lock()
         defer { lock.unlock() }
         return stateValue
     }
 
-    init(backendFactory: @escaping @Sendable () -> any AudioOutputBackend = { AVAudioEngineOpusBackend() }) {
+    public init(backendFactory: @escaping @Sendable () -> any AudioOutputBackend = { AVAudioEngineOpusBackend() }) {
         self.backendFactory = backendFactory
     }
 
@@ -142,7 +149,7 @@ final class AudioPipeline: @unchecked Sendable {
     /// conflict (active call, Bluetooth switch, another app holding audio) degrades cleanly
     /// to muted playback instead of aborting the entire stream.
     @discardableResult
-    func initialize(parameters: AudioStreamParameters, observeSession: Bool = true) -> Int32 {
+    public func initialize(parameters: AudioStreamParameters, observeSession: Bool = true) -> Int32 {
         lock.lock()
         lastParameters = parameters
         backend?.stop()
@@ -158,9 +165,9 @@ final class AudioPipeline: @unchecked Sendable {
         return 0
     }
 
-    func start() {}
+    public func start() {}
 
-    func decodeAndPlay(packet: Data?) {
+    public func decodeAndPlay(packet: Data?) {
         lock.lock()
         let activeBackend = (stateValue == .active) ? backend : nil
         lock.unlock()
@@ -168,7 +175,7 @@ final class AudioPipeline: @unchecked Sendable {
     }
 
     @discardableResult
-    func retryAudio() -> Bool {
+    public func retryAudio() -> Bool {
         lock.lock()
         guard isRunning, let params = lastParameters else {
             lock.unlock()
@@ -182,7 +189,7 @@ final class AudioPipeline: @unchecked Sendable {
         return state == .active
     }
 
-    func handleAudioInterruptionBegan() {
+    public func handleAudioInterruptionBegan() {
         lock.lock()
         guard isRunning else {
             lock.unlock()
@@ -198,12 +205,12 @@ final class AudioPipeline: @unchecked Sendable {
         callback?(newState)
     }
 
-    func handleAudioInterruptionEnded(shouldResume: Bool) {
+    public func handleAudioInterruptionEnded(shouldResume: Bool) {
         guard shouldResume else { return }
         _ = retryAudio()
     }
 
-    func stop() {
+    public func stop() {
         removeObservers()
         lock.lock()
         isRunning = false
@@ -246,6 +253,7 @@ final class AudioPipeline: @unchecked Sendable {
 
     private func installSessionObservers() {
         removeObservers()
+        #if os(iOS)
         let center = NotificationCenter.default
 
         let inactiveToken = center.addObserver(
@@ -281,9 +289,32 @@ final class AudioPipeline: @unchecked Sendable {
         lock.lock()
         notificationTokens = [inactiveToken, resumptionToken, routeToken]
         lock.unlock()
+        #elseif os(macOS)
+        var address = AudioObjectPropertyAddress(
+            mSelector: kAudioHardwarePropertyDefaultOutputDevice,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        let block: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
+            guard let self else { return }
+            _ = self.retryAudio()
+        }
+        let status = AudioObjectAddPropertyListenerBlock(
+            AudioObjectID(kAudioObjectSystemObject),
+            &address,
+            DispatchQueue.global(qos: .userInitiated),
+            block
+        )
+        if status == noErr {
+            lock.lock()
+            defaultOutputListener = block
+            lock.unlock()
+        }
+        #endif
     }
 
     private func removeObservers() {
+        #if os(iOS)
         lock.lock()
         let tokens = notificationTokens
         notificationTokens.removeAll()
@@ -293,10 +324,30 @@ final class AudioPipeline: @unchecked Sendable {
         for token in tokens {
             center.removeObserver(token)
         }
+        #elseif os(macOS)
+        lock.lock()
+        let block = defaultOutputListener
+        defaultOutputListener = nil
+        lock.unlock()
+
+        if let block {
+            var address = AudioObjectPropertyAddress(
+                mSelector: kAudioHardwarePropertyDefaultOutputDevice,
+                mScope: kAudioObjectPropertyScopeGlobal,
+                mElement: kAudioObjectPropertyElementMain
+            )
+            AudioObjectRemovePropertyListenerBlock(
+                AudioObjectID(kAudioObjectSystemObject),
+                &address,
+                DispatchQueue.global(qos: .userInitiated),
+                block
+            )
+        }
+        #endif
     }
 }
 
-final class AVAudioEngineOpusBackend: AudioOutputBackend, @unchecked Sendable {
+public final class AVAudioEngineOpusBackend: AudioOutputBackend, @unchecked Sendable {
     private let lock = NSLock()
     private var engine: AVAudioEngine?
     private var playerNode: AVAudioPlayerNode?
@@ -307,13 +358,16 @@ final class AVAudioEngineOpusBackend: AudioOutputBackend, @unchecked Sendable {
     private var sessionActivated = false
     private let maxPendingBuffers = 8
 
-    func start(parameters: AudioStreamParameters) throws {
+    public init() {}
+
+    public func start(parameters: AudioStreamParameters) throws {
         lock.lock()
         defer { lock.unlock() }
 
         stopLocked()
         self.parameters = parameters
 
+        #if os(iOS)
         let session = AVAudioSession.sharedInstance()
         do {
             try session.setCategory(.playback, mode: .default, options: [])
@@ -325,6 +379,7 @@ final class AVAudioEngineOpusBackend: AudioOutputBackend, @unchecked Sendable {
         } catch {
             throw AudioBackendError.sessionActivationFailed("Audio device unavailable. Streaming muted.")
         }
+        #endif
 
         let channels = max(1, min(parameters.channelCount, 8))
         guard let outputFormat = Self.makePCMFormat(sampleRate: Double(parameters.sampleRate), channels: channels) else {
@@ -379,7 +434,7 @@ final class AVAudioEngineOpusBackend: AudioOutputBackend, @unchecked Sendable {
         self.pendingBuffers = 0
     }
 
-    func enqueueOpusPacket(_ data: Data?) {
+    public func enqueueOpusPacket(_ data: Data?) {
         lock.lock()
         guard let converter, let pcmFormat, let playerNode, let engine, engine.isRunning else {
             lock.unlock()
@@ -427,16 +482,20 @@ final class AVAudioEngineOpusBackend: AudioOutputBackend, @unchecked Sendable {
         }
     }
 
-    func stop() {
+    public func stop() {
         lock.lock()
         stopLocked()
         let shouldDeactivate = sessionActivated
         sessionActivated = false
         lock.unlock()
 
+        #if os(iOS)
         if shouldDeactivate {
             try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
         }
+        #else
+        _ = shouldDeactivate
+        #endif
     }
 
     private func stopLocked() {

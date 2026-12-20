@@ -1,57 +1,63 @@
 import CoreGraphics
 import Foundation
+import ImageIO
 import Observation
-import UIKit
 
-struct ActiveStreamContext: Identifiable, Equatable {
-    let id = UUID()
-    let host: Host
-    let app: StreamApp
-    let isResume: Bool
+public struct ActiveStreamContext: Identifiable, Equatable {
+    public let id = UUID()
+    public let host: Host
+    public let app: StreamApp
+    public let isResume: Bool
+
+    public init(host: Host, app: StreamApp, isResume: Bool) {
+        self.host = host
+        self.app = app
+        self.isResume = isResume
+    }
 }
 
 @MainActor
 @Observable
-final class AppModel {
-    var hosts: [Host] = []
-    var selectedHostID: UUID?
-    var settings: StreamSettings
-    private(set) var currentScene: StreamSceneMetrics?
-    var hasHinge = false
-    private(set) var lastSeenScenes: [StreamScreen: StreamSceneMetrics] = [:]
-    var maxDisplayFPS: Int = 120
-    var displaySupportsHDR: Bool = true
+public final class AppModel {
+    public var hosts: [Host] = []
+    public var selectedHostID: UUID?
+    public var settings: StreamSettings
+    public private(set) var currentScene: StreamSceneMetrics?
+    public var hasHinge = false
+    public private(set) var lastSeenScenes: [StreamScreen: StreamSceneMetrics] = [:]
+    public var maxDisplayFPS: Int = 120
+    public var displaySupportsHDR: Bool = true
 
-    var appsByHostID: [UUID: [StreamApp]] = [:]
-    var hiddenAppIDsByHostID: [UUID: Set<Int>] = [:]
-    var boxArtByKey: [String: UIImage] = [:]
-    var loadingAppsHostIDs: Set<UUID> = []
-    var refreshingHosts = false
+    public var appsByHostID: [UUID: [StreamApp]] = [:]
+    public var hiddenAppIDsByHostID: [UUID: Set<Int>] = [:]
+    public var boxArtByKey: [String: CGImage] = [:]
+    public var loadingAppsHostIDs: Set<UUID> = []
+    public var refreshingHosts = false
 
-    var isShowingAddHost = false
-    var isShowingSettings = false
-    var pairingTargetHost: Host?
-    var hostPendingRename: Host?
-    var renameHostDraft = ""
-    var activeStream: ActiveStreamContext?
-    var bannerError: StreamError?
-    var statusNotice: String?
+    public var isShowingAddHost = false
+    public var isShowingSettings = false
+    public var pairingTargetHost: Host?
+    public var hostPendingRename: Host?
+    public var renameHostDraft = ""
+    public var activeStream: ActiveStreamContext?
+    public var bannerError: StreamError?
+    public var statusNotice: String?
 
-    var isRunningNetworkTest = false
-    var networkTestResult: NetworkTestResult?
+    public var isRunningNetworkTest = false
+    public var networkTestResult: NetworkTestResult?
 
-    let discovery = HostDiscovery()
-    let identityStore: ClientIdentityStore
-    let httpClient: HostHTTPClient
-    let pairingService: PairingService
+    public let discovery = HostDiscovery()
+    public let identityStore: ClientIdentityStore
+    public let httpClient: HostHTTPClient
+    public let pairingService: PairingService
 
     private let settingsStore: SettingsStore
     private var inFlightBoxArtKeys: Set<String> = []
-    private(set) var demoMode = false
-    private(set) var demoStream = false
-    private(set) var demoVideoAspect: CGFloat = 16.0 / 9.0
+    public private(set) var demoMode = false
+    public private(set) var demoStream = false
+    public private(set) var demoVideoAspect: CGFloat = 16.0 / 9.0
 
-    init(
+    public init(
         settingsStore: SettingsStore = SettingsStore(),
         identityStore: ClientIdentityStore = ClientIdentityStore(),
         transport: any HostTransport = NWHostTransport()
@@ -66,59 +72,59 @@ final class AppModel {
         self.lastSeenScenes = settingsStore.loadScenes()
     }
 
-    var selectedHost: Host? {
+    public var selectedHost: Host? {
         guard let selectedHostID else { return nil }
         return hosts.first(where: { $0.id == selectedHostID })
     }
 
-    var clientUniqueIdPreview: String {
+    public var clientUniqueIdPreview: String {
         (try? identityStore.loadOrCreate().uniqueId) ?? "Unavailable"
     }
 
-    func updateSettings(_ newSettings: StreamSettings) {
+    public func updateSettings(_ newSettings: StreamSettings) {
         var clamped = newSettings
         clamped.clamp()
         settings = clamped
         settingsStore.saveSettings(clamped)
     }
 
-    func updateScene(_ metrics: StreamSceneMetrics) {
+    public func updateScene(_ metrics: StreamSceneMetrics) {
         guard metrics.nativePixels.width > 0, metrics.nativePixels.height > 0 else { return }
         if currentScene != metrics { currentScene = metrics }
     }
 
-    func recordStreamScene(_ metrics: StreamSceneMetrics) {
+    public func recordStreamScene(_ metrics: StreamSceneMetrics) {
         let screen = StreamScreen.classify(nativePixels: metrics.nativePixels)
         guard screen.accepts(metrics), lastSeenScenes[screen] != metrics else { return }
         lastSeenScenes[screen] = metrics
         settingsStore.saveScenes(lastSeenScenes)
     }
 
-    var scenePixelSize: CGSize {
+    public var scenePixelSize: CGSize {
         currentScene?.nativePixels ?? CGSize(width: 1920, height: 1080)
     }
 
-    var sceneSafeAreaPixelSize: CGSize {
+    public var sceneSafeAreaPixelSize: CGSize {
         currentScene.map { safeAreaPixels(for: $0) } ?? scenePixelSize
     }
 
-    func safeAreaPixels(for metrics: StreamSceneMetrics) -> CGSize {
+    public func safeAreaPixels(for metrics: StreamSceneMetrics) -> CGSize {
         guard hasHinge else { return metrics.safeRect(screen: nil).rect.size }
         let screen = StreamScreen.classify(nativePixels: metrics.nativePixels)
         let source = metrics.isLandscape ? metrics : (lastSeenScenes[screen] ?? screen.tableMetrics)
         return source.safeRect(screen: screen).rect.size
     }
 
-    func screenSizes(for screen: StreamScreen) -> StreamScreenSizes {
+    public func screenSizes(for screen: StreamScreen) -> StreamScreenSizes {
         StreamScreenSizes(screen: screen, seen: lastSeenScenes[screen])
     }
 
-    func settingsForStream(nativePixels: CGSize) -> StreamSettings {
+    public func settingsForStream(nativePixels: CGSize) -> StreamSettings {
         guard hasHinge else { return settings }
         return settings.applying(StreamScreen.classify(nativePixels: nativePixels))
     }
 
-    var currentResolutionDimensions: (width: Int, height: Int) {
+    public var currentResolutionDimensions: (width: Int, height: Int) {
         settings.resolution.dimensions(
             nativeSize: scenePixelSize,
             safeAreaSize: sceneSafeAreaPixelSize,
@@ -127,21 +133,21 @@ final class AppModel {
         )
     }
 
-    func startDiscovery() {
+    public func startDiscovery() {
         guard !demoMode else { return }
         discovery.start()
     }
 
-    func stopDiscovery() {
+    public func stopDiscovery() {
         discovery.stop()
     }
 
-    func undiscoveredNearbyHosts() -> [DiscoveredHost] {
+    public func undiscoveredNearbyHosts() -> [DiscoveredHost] {
         let savedAddresses = Set(hosts.flatMap(\.endpoints).map { $0.address.lowercased() })
         return discovery.discoveredHosts.filter { !savedAddresses.contains($0.address.lowercased()) }
     }
 
-    func addHost(address rawAddress: String, httpPort: Int, customName: String?) async throws -> Host {
+    public func addHost(address rawAddress: String, httpPort: Int, customName: String?) async throws -> Host {
         let trimmed = rawAddress.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty,
               !trimmed.contains(" "),
@@ -166,12 +172,12 @@ final class AppModel {
         return hosts.first { $0.id == selectedHostID } ?? host
     }
 
-    func beginRenameHost(_ host: Host) {
+    public func beginRenameHost(_ host: Host) {
         renameHostDraft = host.name
         hostPendingRename = host
     }
 
-    func renameHost(_ hostID: UUID, to newName: String) {
+    public func renameHost(_ hostID: UUID, to newName: String) {
         let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty,
               let index = hosts.firstIndex(where: { $0.id == hostID }) else {
@@ -182,13 +188,13 @@ final class AppModel {
         settingsStore.saveHosts(hosts)
     }
 
-    func addDiscoveredHost(_ discovered: DiscoveredHost) async {
+    public func addDiscoveredHost(_ discovered: DiscoveredHost) async {
         let host = Host(name: discovered.name, address: discovered.address, httpPort: discovered.port)
         saveOrUpdateHost(host)
         await refreshHost(host.id)
     }
 
-    func removeHost(_ host: Host) {
+    public func removeHost(_ host: Host) {
         hosts.removeAll { $0.id == host.id }
         appsByHostID.removeValue(forKey: host.id)
         hiddenAppIDsByHostID.removeValue(forKey: host.id)
@@ -199,7 +205,7 @@ final class AppModel {
         settingsStore.saveHiddenApps(hiddenAppIDsByHostID)
     }
 
-    func wakeHost(_ host: Host) async {
+    public func wakeHost(_ host: Host) async {
         guard !demoMode else { return }
         guard host.macAddress != nil else {
             statusNotice = "No MAC address saved for \(host.name). Connect once while online to enable Wake-on-LAN."
@@ -215,22 +221,22 @@ final class AppModel {
         }
     }
 
-    func runNetworkTest() async {
+    public func runNetworkTest() async {
         guard !isRunningNetworkTest else { return }
         isRunningNetworkTest = true
         defer { isRunningNetworkTest = false }
         networkTestResult = await NetworkTester.run()
     }
 
-    func isAppHidden(_ appId: Int, on hostID: UUID) -> Bool {
+    public func isAppHidden(_ appId: Int, on hostID: UUID) -> Bool {
         hiddenAppIDsByHostID[hostID]?.contains(appId) ?? false
     }
 
-    func hiddenCount(for hostID: UUID) -> Int {
+    public func hiddenCount(for hostID: UUID) -> Int {
         hiddenAppIDsByHostID[hostID]?.count ?? 0
     }
 
-    func setAppHidden(_ hidden: Bool, appId: Int, on hostID: UUID) {
+    public func setAppHidden(_ hidden: Bool, appId: Int, on hostID: UUID) {
         var set = hiddenAppIDsByHostID[hostID] ?? []
         if hidden {
             set.insert(appId)
@@ -241,7 +247,7 @@ final class AppModel {
         settingsStore.saveHiddenApps(hiddenAppIDsByHostID)
     }
 
-    func refreshAllHosts() async {
+    public func refreshAllHosts() async {
         guard !demoMode else { return }
         refreshingHosts = true
         defer { refreshingHosts = false }
@@ -251,7 +257,7 @@ final class AppModel {
         }
     }
 
-    func refreshHost(_ hostID: UUID) async {
+    public func refreshHost(_ hostID: UUID) async {
         guard !demoMode, let initialIndex = hosts.firstIndex(where: { $0.id == hostID }) else { return }
         var host = hosts[initialIndex]
         do {
@@ -294,7 +300,7 @@ final class AppModel {
         }
     }
 
-    func loadApps(for host: Host) async {
+    public func loadApps(for host: Host) async {
         guard !demoMode, host.isPaired else { return }
         loadingAppsHostIDs.insert(host.id)
         defer { loadingAppsHostIDs.remove(host.id) }
@@ -325,7 +331,7 @@ final class AppModel {
         return false
     }
 
-    func loadBoxArtIfNeeded(host: Host, app: StreamApp) async {
+    public func loadBoxArtIfNeeded(host: Host, app: StreamApp) async {
         guard !demoMode, host.isPaired else { return }
         let key = boxArtKey(hostID: host.id, appID: app.id)
         if boxArtByKey[key] != nil || inFlightBoxArtKeys.contains(key) {
@@ -341,7 +347,7 @@ final class AppModel {
 
         do {
             let data = try await httpClient.fetchAppAsset(host: host, appId: app.id)
-            if let image = UIImage(data: data) {
+            if let image = BoxArtDiskCache.decodeImage(from: data) {
                 boxArtByKey[key] = image
                 BoxArtDiskCache.save(data: data, key: key)
             }
@@ -350,11 +356,11 @@ final class AppModel {
         }
     }
 
-    func boxArtImage(hostID: UUID, appID: Int) -> UIImage? {
+    public func boxArtCGImage(hostID: UUID, appID: Int) -> CGImage? {
         boxArtByKey[boxArtKey(hostID: hostID, appID: appID)]
     }
 
-    func completePairing(for hostID: UUID, outcome: PairingOutcome) {
+    public func completePairing(for hostID: UUID, outcome: PairingOutcome) {
         guard let index = hosts.firstIndex(where: { $0.id == hostID }) else { return }
         hosts[index].apply(serverInfo: outcome.serverInfo, authenticatedOverHTTPS: false)
         hosts[index].serverCertPEM = outcome.serverCertPEM
@@ -368,7 +374,7 @@ final class AppModel {
         }
     }
 
-    func launchOrResume(host: Host, app: StreamApp) {
+    public func launchOrResume(host: Host, app: StreamApp) {
         guard host.isPaired else {
             bannerError = .notPaired(hostName: host.name)
             return
@@ -377,7 +383,7 @@ final class AppModel {
         activeStream = ActiveStreamContext(host: host, app: app, isResume: isResume)
     }
 
-    func quitRunningApp(on host: Host) async {
+    public func quitRunningApp(on host: Host) async {
         do {
             _ = try await httpClient.cancelApp(host: host)
             if let index = hosts.firstIndex(where: { $0.id == host.id }) {
@@ -391,7 +397,7 @@ final class AppModel {
         }
     }
 
-    func saveOrUpdateHost(_ host: Host) {
+    public func saveOrUpdateHost(_ host: Host) {
         if let existingIndex = hosts.firstIndex(where: { Self.isSameHost($0, host) }) {
             let existing = hosts[existingIndex]
             let merged = Self.mergeSameHost(existing: existing, incoming: host)
@@ -404,7 +410,7 @@ final class AppModel {
         settingsStore.saveHosts(hosts)
     }
 
-    nonisolated static func isSameHost(_ lhs: Host, _ rhs: Host) -> Bool {
+    public nonisolated static func isSameHost(_ lhs: Host, _ rhs: Host) -> Bool {
         if let left = lhs.uniqueId, let right = rhs.uniqueId, !left.isEmpty, !right.isEmpty {
             return left.caseInsensitiveCompare(right) == .orderedSame
         }
@@ -412,7 +418,7 @@ final class AppModel {
             || rhs.hasEndpoint(address: lhs.address, port: lhs.httpPort)
     }
 
-    nonisolated static func mergeSameHost(existing: Host, incoming: Host) -> Host {
+    public nonisolated static func mergeSameHost(existing: Host, incoming: Host) -> Host {
         var merged = mergeReaddedHost(existing: existing, incoming: incoming)
         merged.address = existing.address
         merged.httpPort = existing.httpPort
@@ -423,7 +429,7 @@ final class AppModel {
         return merged
     }
 
-    nonisolated static func mergeReaddedHost(existing: Host, incoming: Host) -> Host {
+    public nonisolated static func mergeReaddedHost(existing: Host, incoming: Host) -> Host {
         var merged = incoming
         merged.id = existing.id
         if !merged.hasCustomName && existing.hasCustomName {
@@ -462,7 +468,7 @@ final class AppModel {
     }
 
     #if DEBUG
-    func applyLaunchArguments(_ args: [String] = ProcessInfo.processInfo.arguments) {
+    public func applyLaunchArguments(_ args: [String] = ProcessInfo.processInfo.arguments) {
         guard let idx = args.firstIndex(of: "-ui-screenshot"), idx + 1 < args.count else {
             return
         }
@@ -587,12 +593,19 @@ private enum BoxArtDiskCache {
             .appendingPathComponent("BoxArt", isDirectory: true)
     }
 
-    static func load(key: String) -> UIImage? {
+    static func load(key: String) -> CGImage? {
         guard let url = cacheDirectory?.appendingPathComponent("\(key).img"),
               let data = try? Data(contentsOf: url) else {
             return nil
         }
-        return UIImage(data: data)
+        return decodeImage(from: data)
+    }
+
+    static func decodeImage(from data: Data) -> CGImage? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil) else {
+            return nil
+        }
+        return CGImageSourceCreateImageAtIndex(source, 0, nil)
     }
 
     static func save(data: Data, key: String) {

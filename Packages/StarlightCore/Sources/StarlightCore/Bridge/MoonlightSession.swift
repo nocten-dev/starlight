@@ -2,9 +2,8 @@ import AVFoundation
 import CoreGraphics
 import Foundation
 import Observation
-import UIKit
 
-enum StreamLifecycleState: Equatable, Sendable {
+public enum StreamLifecycleState: Equatable, Sendable {
     case idle
     case connecting(stage: String)
     case streaming
@@ -13,34 +12,73 @@ enum StreamLifecycleState: Equatable, Sendable {
     case ended(StreamError?)
 }
 
-struct NativeStartParameters: Sendable {
-    let address: String
-    let appVersion: String
-    let gfeVersion: String?
-    let rtspSessionURL: String?
-    let serverCodecModeSupport: Int32
-    let width: Int32
-    let height: Int32
-    let fps: Int32
-    let bitrateKbps: Int32
-    let audioConfiguration: Int32
-    let supportedVideoFormats: Int32
-    let colorSpace: Int32
-    let colorRange: Int32
-    let encryptionFlags: Int32
-    let riKey: Data
-    let riKeyId: UInt32
-    var network: StreamNetworkProfile = .lan
+public struct NativeStartParameters: Sendable {
+    public let address: String
+    public let appVersion: String
+    public let gfeVersion: String?
+    public let rtspSessionURL: String?
+    public let serverCodecModeSupport: Int32
+    public let width: Int32
+    public let height: Int32
+    public let fps: Int32
+    public let bitrateKbps: Int32
+    public let audioConfiguration: Int32
+    public let supportedVideoFormats: Int32
+    public let colorSpace: Int32
+    public let colorRange: Int32
+    public let encryptionFlags: Int32
+    public let riKey: Data
+    public let riKeyId: UInt32
+    public var network: StreamNetworkProfile = .lan
+
+    public init(
+        address: String,
+        appVersion: String,
+        gfeVersion: String?,
+        rtspSessionURL: String?,
+        serverCodecModeSupport: Int32,
+        width: Int32,
+        height: Int32,
+        fps: Int32,
+        bitrateKbps: Int32,
+        audioConfiguration: Int32,
+        supportedVideoFormats: Int32,
+        colorSpace: Int32,
+        colorRange: Int32,
+        encryptionFlags: Int32,
+        riKey: Data,
+        riKeyId: UInt32,
+        network: StreamNetworkProfile = .lan
+    ) {
+        self.address = address
+        self.appVersion = appVersion
+        self.gfeVersion = gfeVersion
+        self.rtspSessionURL = rtspSessionURL
+        self.serverCodecModeSupport = serverCodecModeSupport
+        self.width = width
+        self.height = height
+        self.fps = fps
+        self.bitrateKbps = bitrateKbps
+        self.audioConfiguration = audioConfiguration
+        self.supportedVideoFormats = supportedVideoFormats
+        self.colorSpace = colorSpace
+        self.colorRange = colorRange
+        self.encryptionFlags = encryptionFlags
+        self.riKey = riKey
+        self.riKeyId = riKeyId
+        self.network = network
+    }
 }
 
-protocol NativeConnectionDriver: Sendable {
+public protocol NativeConnectionDriver: Sendable {
     func startConnection(_ params: NativeStartParameters) -> Int32
     func interruptConnection()
     func stopConnection()
 }
 
-struct LimelightConnectionDriver: NativeConnectionDriver {
-    func startConnection(_ params: NativeStartParameters) -> Int32 {
+public struct LimelightConnectionDriver: NativeConnectionDriver {
+    public init() {}
+    public func startConnection(_ params: NativeStartParameters) -> Int32 {
         var serverInfo = SERVER_INFORMATION()
         LiInitializeServerInformation(&serverInfo)
 
@@ -105,11 +143,11 @@ struct LimelightConnectionDriver: NativeConnectionDriver {
         }
     }
 
-    func interruptConnection() {
+    public func interruptConnection() {
         LiInterruptConnection()
     }
 
-    func stopConnection() {
+    public func stopConnection() {
         LiStopConnection()
     }
 
@@ -124,7 +162,7 @@ struct LimelightConnectionDriver: NativeConnectionDriver {
 /// Serializes all moonlight-common-c lifecycle calls on one serial queue so
 /// LiStopConnection never races with LiStartConnection and a new connection
 /// never starts until the prior one has completely stopped.
-final class NativeConnectionCoordinator: @unchecked Sendable {
+public final class NativeConnectionCoordinator: @unchecked Sendable {
     private enum NativeState {
         case idle
         case starting
@@ -138,11 +176,11 @@ final class NativeConnectionCoordinator: @unchecked Sendable {
     private var nativeState: NativeState = .idle
     private var stopRequestedDuringStart = false
 
-    init(driver: any NativeConnectionDriver = LimelightConnectionDriver()) {
+    public init(driver: any NativeConnectionDriver = LimelightConnectionDriver()) {
         self.driver = driver
     }
 
-    func start(
+    public func start(
         _ params: NativeStartParameters,
         onBeforeStart: @escaping @Sendable () -> Void,
         onCleanedUp: @escaping @Sendable () -> Void
@@ -205,7 +243,7 @@ final class NativeConnectionCoordinator: @unchecked Sendable {
         }
     }
 
-    func stop(onCleanedUp: @escaping @Sendable () -> Void) async {
+    public func stop(onCleanedUp: @escaping @Sendable () -> Void) async {
         // Signal interruption immediately outside the serial queue if a start or session is active.
         let shouldInterrupt: Bool = stateLock.withLock {
             switch nativeState {
@@ -249,16 +287,16 @@ final class NativeConnectionCoordinator: @unchecked Sendable {
 
 @MainActor
 @Observable
-final class MoonlightSession {
-    private(set) var state: StreamLifecycleState = .idle
-    private(set) var stats = StreamStats()
-    private(set) var audioState: AudioPipelineState = .idle
-    private(set) var isConnectionPoor = false
-    private(set) var connectedControllerCount = 0
-    private(set) var activePhysicalGamepadMask: UInt16 = 0
-    private(set) var lastControllerInputDate: Date?
-    private(set) var host: Host?
-    private(set) var app: StreamApp?
+public final class MoonlightSession {
+    public private(set) var state: StreamLifecycleState = .idle
+    public private(set) var stats = StreamStats()
+    public private(set) var audioState: AudioPipelineState = .idle
+    public private(set) var isConnectionPoor = false
+    public private(set) var connectedControllerCount = 0
+    public private(set) var activePhysicalGamepadMask: UInt16 = 0
+    public private(set) var lastControllerInputDate: Date?
+    public private(set) var host: Host?
+    public private(set) var app: StreamApp?
 
     private let httpClient: HostHTTPClient
     private let coordinator: NativeConnectionCoordinator
@@ -266,7 +304,7 @@ final class MoonlightSession {
     private let audioPipeline = AudioPipeline()
     private let controllerInput = GameControllerInput()
     private let hardwareInput = HardwareKeyboardMouseInput()
-    let onScreenGamepad: OnScreenGamepad
+    public let onScreenGamepad: OnScreenGamepad
 
     private var activeSettings: StreamSettings = .default
     private var activeNativeSize: CGSize = CGSize(width: 1920, height: 1080)
@@ -277,7 +315,7 @@ final class MoonlightSession {
     private var activeTask: Task<Void, Never>?
     private var pendingStopTask: Task<Void, Never>?
 
-    init(
+    public init(
         httpClient: HostHTTPClient = HostHTTPClient(),
         driver: any NativeConnectionDriver = LimelightConnectionDriver(),
         controllerSink: any ControllerEventSink = LimelightControllerSink()
@@ -336,16 +374,16 @@ final class MoonlightSession {
     }
 
     #if DEBUG
-    func enterDemoStreaming() {
+    public func enterDemoStreaming() {
         state = .streaming
     }
     #endif
 
-    func attach(displayLayer: AVSampleBufferDisplayLayer?) {
+    public func attach(displayLayer: AVSampleBufferDisplayLayer?) {
         videoDecoder.attach(displayLayer: displayLayer)
     }
 
-    func start(
+    public func start(
         host: Host,
         app: StreamApp,
         settings: StreamSettings,
@@ -389,7 +427,7 @@ final class MoonlightSession {
         }
     }
 
-    func resumeAfterBackground() {
+    public func resumeAfterBackground() {
         guard state == .pausedForResume, let host, let app else { return }
         start(
             host: host,
@@ -402,11 +440,11 @@ final class MoonlightSession {
         )
     }
 
-    func retryAudio() {
+    public func retryAudio() {
         _ = audioPipeline.retryAudio()
     }
 
-    func disconnect() {
+    public func disconnect() {
         isStopping = true
         activeTask?.cancel()
         activeTask = nil
@@ -424,7 +462,7 @@ final class MoonlightSession {
         }
     }
 
-    func quitAppAndDisconnect() async -> StreamError? {
+    public func quitAppAndDisconnect() async -> StreamError? {
         isStopping = true
         activeTask?.cancel()
         activeTask = nil
@@ -455,7 +493,7 @@ final class MoonlightSession {
         return quitError
     }
 
-    func handleDidEnterBackground() {
+    public func handleDidEnterBackground() {
         switch state {
         case .streaming, .connecting, .reconnecting:
             isStopping = true
@@ -467,16 +505,12 @@ final class MoonlightSession {
             hardwareInput.stop()
             state = .pausedForResume
 
-            let bgTaskId = UIApplication.shared.beginBackgroundTask(withName: "StarlightStopStream") {
-                // Expiration handler: interruption has already been requested.
-            }
+            let bgTask = BackgroundExecution.begin(name: "StarlightStopStream")
             pendingStopTask = Task { [coordinator] in
                 await coordinator.stop {
                     MoonlightCallbackRegistry.shared.clear()
                 }
-                if bgTaskId != .invalid {
-                    UIApplication.shared.endBackgroundTask(bgTaskId)
-                }
+                bgTask.end()
             }
         default:
             break

@@ -1,23 +1,25 @@
 import Foundation
 import Observation
+#if canImport(UIKit)
 import UIKit
+#endif
 
 @MainActor
 @Observable
-final class PairingAttemptController {
-    enum Phase: Equatable {
+public final class PairingAttemptController {
+    public enum Phase: Equatable {
         case waitingForHost
         case paired
         case failed(String)
     }
 
-    typealias PairAction = @Sendable (Host, String) async throws -> PairingOutcome
+    public typealias PairAction = @Sendable (Host, String) async throws -> PairingOutcome
 
-    private(set) var pin: String
-    private(set) var phase: Phase = .waitingForHost
-    private(set) var attemptCount = 0
-    private(set) var successCount = 0
-    private(set) var errorCount = 0
+    public private(set) var pin: String
+    public private(set) var phase: Phase = .waitingForHost
+    public private(set) var attemptCount = 0
+    public private(set) var successCount = 0
+    public private(set) var errorCount = 0
 
     @ObservationIgnored private let host: Host
     @ObservationIgnored private let pair: PairAction
@@ -29,7 +31,7 @@ final class PairingAttemptController {
     @ObservationIgnored private var leftForegroundDuringAttempt = false
     @ObservationIgnored private var restartWhenActive = false
 
-    init(
+    public init(
         host: Host,
         makePIN: @escaping () -> String = PairingCrypto.generatePIN,
         pair: @escaping PairAction,
@@ -42,31 +44,31 @@ final class PairingAttemptController {
         self.pin = makePIN()
     }
 
-    var isAttempting: Bool { task != nil }
+    public var isAttempting: Bool { task != nil }
 
-    func start() {
+    public func start() {
         run()
     }
 
-    func retry() {
+    public func retry() {
         guard task == nil else { return }
         run()
     }
 
-    func newPIN() {
+    public func newPIN() {
         guard task == nil else { return }
         pin = makePIN()
         run()
     }
 
-    func cancel() {
+    public func cancel() {
         generation += 1
         task?.cancel()
         task = nil
         restartWhenActive = false
     }
 
-    func setSceneActive(_ active: Bool) {
+    public func setSceneActive(_ active: Bool) {
         sceneActive = active
         if !active {
             if task != nil { leftForegroundDuringAttempt = true }
@@ -133,8 +135,8 @@ final class PairingAttemptController {
     }
 }
 
-enum BackgroundExecution {
-    static func run<T: Sendable>(_ name: String, _ body: @Sendable () async throws -> T) async throws -> T {
+public enum BackgroundExecution {
+    public static func run<T: Sendable>(_ name: String, _ body: @Sendable () async throws -> T) async throws -> T {
         let holder = await MainActor.run { BackgroundTaskHolder(name: name) }
         do {
             let value = try await body()
@@ -145,21 +147,40 @@ enum BackgroundExecution {
             throw error
         }
     }
+
+    @MainActor
+    public static func begin(name: String) -> BackgroundTaskHolder {
+        BackgroundTaskHolder(name: name)
+    }
 }
 
 @MainActor
-private final class BackgroundTaskHolder {
+public final class BackgroundTaskHolder {
+    #if canImport(UIKit)
     private var identifier: UIBackgroundTaskIdentifier = .invalid
 
-    init(name: String) {
+    public init(name: String) {
         identifier = UIApplication.shared.beginBackgroundTask(withName: name) { [weak self] in
             MainActor.assumeIsolated { self?.end() }
         }
     }
 
-    func end() {
+    public func end() {
         guard identifier != .invalid else { return }
         UIApplication.shared.endBackgroundTask(identifier)
         identifier = .invalid
     }
+    #else
+    private var activity: NSObjectProtocol?
+
+    public init(name: String) {
+        activity = ProcessInfo.processInfo.beginActivity(options: .userInitiated, reason: name)
+    }
+
+    public func end() {
+        guard let token = activity else { return }
+        ProcessInfo.processInfo.endActivity(token)
+        activity = nil
+    }
+    #endif
 }

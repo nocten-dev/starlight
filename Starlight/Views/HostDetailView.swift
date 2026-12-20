@@ -122,7 +122,7 @@ struct HostDetailView: View {
                                     app: app,
                                     isRunning: host.currentGameId == app.id,
                                     isHidden: isHidden,
-                                    boxArt: model.boxArtImage(hostID: host.id, appID: app.id),
+                                    boxArt: model.boxArtCGImage(hostID: host.id, appID: app.id).map(UIImage.init(cgImage:)),
                                     onSelect: {
                                         model.launchOrResume(host: host, app: app)
                                     },
