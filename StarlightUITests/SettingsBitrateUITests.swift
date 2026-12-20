@@ -103,8 +103,29 @@ final class SettingsBitrateUITests: XCTestCase {
 
         XCTAssertEqual(size(in: outer.label, named: "Native"), outerWindow, outer.label)
         XCTAssertEqual(size(in: inner.label, named: "Native"), innerWindow, inner.label)
+        XCTAssertEqual(size(in: outer.label, named: "Native"), [2034, 1398], outer.label)
+        XCTAssertEqual(size(in: inner.label, named: "Native"), [2852, 2006], inner.label)
+    }
+
+    func testAScreenNotSeenYetStillShowsItsPanelNativeAndSafeAreaWithoutASize() throws {
+        try XCTSkipIf(XCUIDevice.shared.hinge == nil, "needs the iPhone Duo simulator")
+        let hinge = try XCTUnwrap(XCUIDevice.shared.hinge)
+        app.terminate()
+        hinge.angle = .pi
+        RunLoop.current.run(until: Date().addingTimeInterval(3))
+        app.launch()
+        RunLoop.current.run(until: Date().addingTimeInterval(3))
+
+        openSettings()
+        let outer = app.buttons["outer-resolution"]
+        XCTAssertTrue(outer.waitForExistence(timeout: 5))
+        XCTAssertEqual(size(in: outer.label, named: "Native"), [2034, 1398], outer.label)
         XCTAssertFalse(outer.label.contains("estimated"))
-        XCTAssertFalse(inner.label.contains("estimated"))
+
+        outer.tap()
+        let safeItem = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Safe Area'")).firstMatch
+        XCTAssertTrue(safeItem.waitForExistence(timeout: 5))
+        XCTAssertEqual(safeItem.label, "Safe Area")
     }
 
     func testSingleScreenPhoneKeepsOneVideoGroup() throws {

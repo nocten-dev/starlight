@@ -267,27 +267,40 @@ final class SettingsStoreTests: XCTestCase {
     }
 
     @MainActor
-    func testScreenSizesUseTheLastSeenWindowPerScreenAndFallBackToThePanelWithANote() {
+    func testNativeForEachScreenIsThePanelSizeWithNothingMeasured() {
+        let outer = StreamScreenSizes(screen: .outer, seen: nil)
+        let inner = StreamScreenSizes(screen: .inner, seen: nil)
+
+        XCTAssertEqual(outer.native, CGSize(width: 1398, height: 2034))
+        XCTAssertEqual(inner.native, CGSize(width: 2007, height: 2853))
+        let outerNative = ResolutionPreset.fullNative.dimensions(nativeSize: outer.native, safeAreaSize: outer.safeArea)
+        let innerNative = ResolutionPreset.fullNative.dimensions(nativeSize: inner.native, safeAreaSize: inner.safeArea)
+        XCTAssertEqual([outerNative.width, outerNative.height], [2034, 1398])
+        XCTAssertEqual([innerNative.width, innerNative.height], [2852, 2006])
+        XCTAssertNil(outer.safeArea)
+        XCTAssertNil(inner.safeArea)
+    }
+
+    @MainActor
+    func testSafeAreaIsOnlyKnownOnceThatScreenWasSeenAndNativeNeverFollowsTheWindow() {
         let (model, identityStore) = makeModel()
         defer { identityStore.deleteAll() }
         let insets = EdgeInsets(top: 50, leading: 0, bottom: 34, trailing: 0)
 
-        let unseen = model.screenSizes(for: .inner)
-        XCTAssertTrue(unseen.isEstimated)
-        let estimatedNative = ResolutionPreset.fullNative.dimensions(nativeSize: unseen.native, safeAreaSize: unseen.safeArea)
-        XCTAssertEqual(estimatedNative.width, 2852)
-        XCTAssertEqual(estimatedNative.height, 2006)
+        XCTAssertNil(model.screenSizes(for: .outer).safeArea)
+        XCTAssertNil(model.screenSizes(for: .inner).safeArea)
 
         model.updateScene(StreamSceneMetrics(windowSize: CGSize(width: 678, height: 466), safeAreaInsets: insets, scale: 3))
-        let outer = model.screenSizes(for: .outer)
-        XCTAssertFalse(outer.isEstimated)
-        XCTAssertEqual(outer.native, CGSize(width: 2034, height: 1398))
-        XCTAssertEqual(outer.safeArea, CGSize(width: 2034, height: 1146))
-        XCTAssertTrue(model.screenSizes(for: .inner).isEstimated)
+        XCTAssertEqual(model.screenSizes(for: .outer).safeArea, CGSize(width: 2034, height: 1146))
+        XCTAssertNil(model.screenSizes(for: .inner).safeArea)
 
         model.updateScene(StreamSceneMetrics(windowSize: CGSize(width: 951, height: 669), safeAreaInsets: insets, scale: 3))
-        XCTAssertEqual(model.screenSizes(for: .inner), StreamScreenSizes(native: CGSize(width: 2853, height: 2007), safeArea: CGSize(width: 2853, height: 1755)))
-        XCTAssertEqual(model.screenSizes(for: .outer).native, CGSize(width: 2034, height: 1398))
+        XCTAssertEqual(model.screenSizes(for: .inner).safeArea, CGSize(width: 2853, height: 1755))
+        XCTAssertEqual(model.screenSizes(for: .outer).safeArea, CGSize(width: 2034, height: 1146))
+
+        model.updateScene(StreamSceneMetrics(windowSize: CGSize(width: 600, height: 400), safeAreaInsets: insets, scale: 3))
+        XCTAssertEqual(model.screenSizes(for: .outer).native, StreamScreen.outer.panelPixels)
+        XCTAssertEqual(model.screenSizes(for: .inner).native, StreamScreen.inner.panelPixels)
     }
 
     func testHostsAndHiddenAppsPersistence() {

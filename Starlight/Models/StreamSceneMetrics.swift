@@ -29,25 +29,16 @@ enum StreamScreen: String, CaseIterable, Identifiable, Sendable {
 
 struct StreamScreenSizes: Equatable, Sendable {
     let native: CGSize
-    let safeArea: CGSize
-    let isEstimated: Bool
+    let safeArea: CGSize?
 
     init(screen: StreamScreen, seen: StreamSceneMetrics?) {
-        if let seen {
-            native = seen.nativePixels
-            safeArea = seen.safeAreaPixels
-            isEstimated = false
-        } else {
-            native = screen.panelPixels
-            safeArea = screen.panelPixels
-            isEstimated = true
-        }
+        native = screen.panelPixels
+        safeArea = seen?.safeAreaPixels
     }
 
     init(native: CGSize, safeArea: CGSize) {
         self.native = native
         self.safeArea = safeArea
-        isEstimated = false
     }
 }
 

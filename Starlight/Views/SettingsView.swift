@@ -197,7 +197,6 @@ private struct VideoProfileRows: View {
     var body: some View {
         let nativeDims = ResolutionPreset.fullNative.dimensions(nativeSize: sizes.native, safeAreaSize: sizes.safeArea)
         let safeDims = ResolutionPreset.safeArea.dimensions(nativeSize: sizes.native, safeAreaSize: sizes.safeArea)
-        let note = sizes.isEstimated ? ", estimated" : ""
         let currentDims = profile.resolution.dimensions(
             nativeSize: sizes.native,
             safeAreaSize: sizes.safeArea,
@@ -209,9 +208,13 @@ private struct VideoProfileRows: View {
             ForEach(ResolutionPreset.allCases) { preset in
                 switch preset {
                 case .fullNative:
-                    Text("Native (\(nativeDims.width)×\(nativeDims.height)\(note))").tag(preset)
+                    Text("Native (\(nativeDims.width)×\(nativeDims.height))").tag(preset)
                 case .safeArea:
-                    Text("Safe Area (\(safeDims.width)×\(safeDims.height)\(note))").tag(preset)
+                    if sizes.safeArea == nil {
+                        Text("Safe Area").tag(preset)
+                    } else {
+                        Text("Safe Area (\(safeDims.width)×\(safeDims.height))").tag(preset)
+                    }
                 case .custom:
                     Text("Custom (\(profile.customWidth)×\(profile.customHeight))").tag(preset)
                 default:
