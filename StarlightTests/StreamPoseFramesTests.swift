@@ -112,6 +112,23 @@ final class StreamPoseFramesTests: XCTestCase {
         XCTAssertFalse(try XCTUnwrap(flat.rail).intersects(flat.video))
     }
 
+    func testBookOnTheDuoKeepsTheRailUnderTheVideoOnTheRightPageForBothAspects() throws {
+        let size = CGSize(width: 951, height: 669)
+        let hinge = StreamFold(frame: CGRect(x: 455, y: 0, width: 41, height: size.height), isActive: true)
+        let column = StreamBookMetrics.columnWidth(forWidth: size.width)
+        XCTAssertEqual(column, 176, accuracy: 0.1)
+        for aspect in [CGFloat(16.0 / 9.0), CGFloat(4.0 / 3.0)] {
+            let frames = StreamPoseResolver.frames(for: .book, inputs: inputs(size: size, fold: hinge), hasRail: true, videoAspect: aspect)
+            let railFrame = try XCTUnwrap(frames.rail, "no rail at aspect \(aspect)")
+            XCTAssertTrue(frames.railIsHorizontal, "rail floated at aspect \(aspect)")
+            XCTAssertFalse(railFrame.intersects(hinge.frame), "rail on the hinge at aspect \(aspect)")
+            XCTAssertFalse(railFrame.intersects(frames.video), "rail on the video at aspect \(aspect)")
+            XCTAssertGreaterThanOrEqual(railFrame.minX, hinge.frame.maxX)
+            XCTAssertLessThanOrEqual(railFrame.maxX, size.width - column)
+            XCTAssertGreaterThanOrEqual(railFrame.minX, column)
+        }
+    }
+
     func testNoRailMeansNoRailFrameEvenWhenThereIsAStrip() {
         let size = CGSize(width: 669, height: 951)
         let frames = StreamPoseResolver.frames(for: .upright, inputs: inputs(size: size, fold: nil), hasRail: false)

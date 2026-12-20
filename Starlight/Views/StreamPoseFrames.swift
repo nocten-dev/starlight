@@ -9,7 +9,7 @@ struct StreamPoseFrames: Equatable, Sendable {
 
 enum StreamBookMetrics {
     static func columnWidth(forWidth width: CGFloat) -> CGFloat {
-        min(152, width * 0.16)
+        min(176, width * 0.185)
     }
 }
 

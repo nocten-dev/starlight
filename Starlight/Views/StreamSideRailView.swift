@@ -2,7 +2,7 @@ import SwiftUI
 
 enum StreamRailMetrics {
     static let width: CGFloat = 68
-    static let horizontalSize = CGSize(width: 280, height: 60)
+    static let horizontalSize = CGSize(width: 268, height: 60)
 }
 
 enum StreamRailButton: String, CaseIterable, Identifiable, Equatable, Sendable {
@@ -164,7 +164,7 @@ struct StreamSideRailView: View {
     }
 
     private var capsule: some View {
-        let layout = horizontal ? AnyLayout(HStackLayout(spacing: 6)) : AnyLayout(VStackLayout(spacing: 6))
+        let layout = horizontal ? AnyLayout(HStackLayout(spacing: 4)) : AnyLayout(VStackLayout(spacing: 6))
         return GlassEffectContainer(spacing: 6) {
             layout {
                     railButton(
@@ -218,7 +218,7 @@ struct StreamSideRailView: View {
                     disconnectControl
                 }
                 .padding(.vertical, horizontal ? 6 : 8)
-                .padding(.horizontal, horizontal ? 8 : 6)
+                .padding(.horizontal, 6)
                 .modifier(RailGlassModifier(reduceTransparency: reduceTransparency))
         }
     }
