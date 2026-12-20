@@ -10,9 +10,12 @@ enum LibraryPoseLayout {
 
 struct LibraryPoseContainer<Content: View>: View {
     @ViewBuilder var content: Content
-    @State private var hinge: DeviceHinge?
+    @State private var hinge: StreamHingeSnapshot?
 
     var body: some View {
+        #if targetEnvironment(macCatalyst)
+        content
+        #else
         GeometryReader { proxy in
             let inputs = StreamPoseInputs(proxy: proxy, hinge: hinge)
             let pose = StreamPoseResolver.resolve(inputs)
@@ -26,8 +29,9 @@ struct LibraryPoseContainer<Content: View>: View {
             .frame(width: proxy.size.width, height: proxy.size.height, alignment: .top)
         }
         .ignoresSafeArea()
-        .onHingeChange { _, new in
-            hinge = new.hinge
+        .onStreamHingeChange { newHinge in
+            hinge = newHinge
         }
+        #endif
     }
 }

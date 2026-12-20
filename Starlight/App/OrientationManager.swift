@@ -3,11 +3,13 @@ import UIKit
 
 @MainActor
 final class StarlightAppDelegate: NSObject, UIApplicationDelegate {
-    private static var isPad: Bool {
-        UIDevice.current.userInterfaceIdiom == .pad
+    private static var allowsAllOrientations: Bool {
+        UIDevice.current.userInterfaceIdiom != .phone
     }
 
-    static var orientationMask: UIInterfaceOrientationMask = StreamOrientationPolicy.unlockedMask(isPad: isPad)
+    static var orientationMask: UIInterfaceOrientationMask = StreamOrientationPolicy.unlockedMask(
+        isPad: allowsAllOrientations
+    )
 
     func application(
         _ application: UIApplication,
@@ -17,9 +19,9 @@ final class StarlightAppDelegate: NSObject, UIApplicationDelegate {
     }
 
     static func lockLandscape(_ locked: Bool) {
-        let target = StreamOrientationPolicy.streamMask(locked: locked, isPad: isPad)
+        let target = StreamOrientationPolicy.streamMask(locked: locked, isPad: allowsAllOrientations)
         orientationMask = target
-        guard !isPad else { return }
+        guard !allowsAllOrientations else { return }
 
         for scene in UIApplication.shared.connectedScenes {
             guard let windowScene = scene as? UIWindowScene else { continue }

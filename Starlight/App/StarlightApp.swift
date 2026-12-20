@@ -56,8 +56,8 @@ private struct RootContentView: View {
         } action: { metrics in
             model.updateScene(metrics)
         }
-        .onHingeChange { _, new in
-            if new.hinge != nil, !model.hasHinge { model.hasHinge = true }
+        .onStreamHingeChange { newHinge in
+            if newHinge != nil, !model.hasHinge { model.hasHinge = true }
         }
         .overlay {
             #if DEBUG

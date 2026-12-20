@@ -1,5 +1,34 @@
 import SwiftUI
 
+#if targetEnvironment(macCatalyst)
+struct StreamHingeSnapshot {
+    var status: StreamHingeStatus { .unknown }
+}
+
+extension StreamHingeStatus {
+    init(_ status: StreamHingeStatus?) {
+        self = status ?? .unknown
+    }
+}
+
+extension StreamPoseInputs {
+    init(proxy: GeometryProxy, hinge: StreamHingeSnapshot?, camera: StreamCameraInputs? = nil) {
+        self.init(size: proxy.size, camera: camera)
+    }
+
+    static func hasDivisionRegion(in proxy: GeometryProxy) -> Bool {
+        false
+    }
+}
+
+extension View {
+    func onStreamHingeChange(_ action: @escaping (StreamHingeSnapshot?) -> Void) -> some View {
+        self
+    }
+}
+#else
+typealias StreamHingeSnapshot = DeviceHinge
+
 extension StreamHingeStatus {
     init(_ status: DeviceHinge.Status?) {
         switch status {
@@ -25,4 +54,17 @@ extension StreamPoseInputs {
             camera: camera
         )
     }
+
+    static func hasDivisionRegion(in proxy: GeometryProxy) -> Bool {
+        !proxy.reservedRegions(kind: .division, options: .includeInactive).isEmpty
+    }
 }
+
+extension View {
+    func onStreamHingeChange(_ action: @escaping (DeviceHinge?) -> Void) -> some View {
+        onHingeChange { _, new in
+            action(new.hinge)
+        }
+    }
+}
+#endif

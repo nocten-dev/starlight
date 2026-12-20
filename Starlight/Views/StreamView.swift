@@ -17,7 +17,7 @@ struct StreamView: View {
     @State private var leaving = false
     @State private var railRevealedByTouch = false
     @State private var railDimTask: Task<Void, Never>?
-    @State private var hinge: DeviceHinge?
+    @State private var hinge: StreamHingeSnapshot?
     @State private var hingeReported = false
     @State private var pose: StreamPose = .overlay
     @State private var deckMode: StreamDeckMode = .gamepad
@@ -161,7 +161,7 @@ struct StreamView: View {
             let foldPresent = StreamOrientationPolicy.foldPresent(
                 hingeReported: hingeReported,
                 hingeStatus: StreamHingeStatus(hinge?.status),
-                regionPresent: !proxy.reservedRegions(kind: .division, options: .includeInactive).isEmpty
+                regionPresent: StreamPoseInputs.hasDivisionRegion(in: proxy)
             )
             ZStack {
                 Color.black
@@ -314,8 +314,8 @@ struct StreamView: View {
             .onChange(of: deckMode) { _, mode in
                 showSoftwareKeyboard = StreamDeckPolicy.keyboardWanted(for: mode)
             }
-            .onHingeChange { _, new in
-                hinge = new.hinge
+            .onStreamHingeChange { newHinge in
+                hinge = newHinge
                 hingeReported = true
             }
             .onChange(of: foldPresent, initial: true) { _, present in
