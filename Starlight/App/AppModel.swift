@@ -16,8 +16,7 @@ final class AppModel {
     var hosts: [Host] = []
     var selectedHostID: UUID?
     var settings: StreamSettings
-    var scenePixelSize: CGSize = CGSize(width: 1920, height: 1080)
-    var sceneSafeAreaPixelSize: CGSize = CGSize(width: 1920, height: 1080)
+    private(set) var currentScene: StreamSceneMetrics?
     var hasHinge = false
     private(set) var lastSeenScenes: [StreamScreen: StreamSceneMetrics] = [:]
     var maxDisplayFPS: Int = 120
@@ -84,10 +83,25 @@ final class AppModel {
 
     func updateScene(_ metrics: StreamSceneMetrics) {
         guard metrics.nativePixels.width > 0, metrics.nativePixels.height > 0 else { return }
-        if scenePixelSize != metrics.nativePixels { scenePixelSize = metrics.nativePixels }
-        if sceneSafeAreaPixelSize != metrics.safeAreaPixels { sceneSafeAreaPixelSize = metrics.safeAreaPixels }
+        if currentScene != metrics { currentScene = metrics }
         let screen = StreamScreen.classify(nativePixels: metrics.nativePixels)
+        if let known = lastSeenScenes[screen], known.isLandscape, !metrics.isLandscape { return }
         if lastSeenScenes[screen] != metrics { lastSeenScenes[screen] = metrics }
+    }
+
+    var scenePixelSize: CGSize {
+        currentScene?.nativePixels ?? CGSize(width: 1920, height: 1080)
+    }
+
+    var sceneSafeAreaPixelSize: CGSize {
+        currentScene.map { safeAreaPixels(for: $0) } ?? scenePixelSize
+    }
+
+    func safeAreaPixels(for metrics: StreamSceneMetrics) -> CGSize {
+        let screen = StreamScreen.classify(nativePixels: metrics.nativePixels)
+        var source = metrics
+        if !metrics.isLandscape, let known = lastSeenScenes[screen], known.isLandscape { source = known }
+        return source.safeAreaPixels(cornerRadiusPixels: hasHinge ? screen.cornerRadiusPixels : 0)
     }
 
     func screenSizes(for screen: StreamScreen) -> StreamScreenSizes {

@@ -80,6 +80,10 @@ final class SettingsBitrateUITests: XCTestCase {
         XCTAssertLessThanOrEqual(safe[0], reported[0])
         XCTAssertLessThanOrEqual(safe[1], reported[1])
         XCTAssertTrue(safe[0] < reported[0] || safe[1] < reported[1], "safe area equals native, insets were not subtracted")
+        if XCUIDevice.shared.hinge != nil {
+            XCTAssertEqual(safe[1], 1904, "inner short side is the panel minus the corner clearance twice, aligned to 8")
+            XCTAssertLessThanOrEqual(safe[0], 2752)
+        }
     }
 
     func testEachScreenGroupShowsItsOwnNativeSize() throws {

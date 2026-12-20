@@ -314,9 +314,10 @@ struct StreamView: View {
                         width: max(metrics.nativePixels.width, 320 * displayScale),
                         height: max(metrics.nativePixels.height, 240 * displayScale)
                     )
+                    let safeArea = model.safeAreaPixels(for: metrics)
                     let safePixelSize = CGSize(
-                        width: max(metrics.safeAreaPixels.width, 320 * displayScale),
-                        height: max(metrics.safeAreaPixels.height, 240 * displayScale)
+                        width: max(safeArea.width, 320 * displayScale),
+                        height: max(safeArea.height, 240 * displayScale)
                     )
                     activeSession.start(
                         host: context.host,

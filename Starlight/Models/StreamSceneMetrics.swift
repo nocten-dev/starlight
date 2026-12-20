@@ -20,6 +20,14 @@ enum StreamScreen: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
+    // corner radii come from the iPhone Duo device profile in CoreSimulator (capabilities.plist, displays[].cornerRadius*, in points, at 3x). the outer panel has 59 on the right corners and 8 on the left, so the larger one is used because the rotation decides which side is which.
+    var cornerRadiusPixels: CGFloat {
+        switch self {
+        case .outer: return 59 * 3
+        case .inner: return 55 * 3
+        }
+    }
+
     static func classify(nativePixels: CGSize) -> StreamScreen {
         let longSide = max(nativePixels.width, nativePixels.height)
         let midpoint = (outer.panelPixels.height + inner.panelPixels.height) / 2
@@ -33,7 +41,7 @@ struct StreamScreenSizes: Equatable, Sendable {
 
     init(screen: StreamScreen, seen: StreamSceneMetrics?) {
         native = screen.panelPixels
-        safeArea = seen?.safeAreaPixels
+        safeArea = seen?.safeAreaPixels(cornerRadiusPixels: screen.cornerRadiusPixels)
     }
 
     init(native: CGSize, safeArea: CGSize) {
@@ -44,13 +52,29 @@ struct StreamScreenSizes: Equatable, Sendable {
 
 struct StreamSceneMetrics: Equatable, Sendable {
     let nativePixels: CGSize
-    let safeAreaPixels: CGSize
+    let leadingInsetPixels: CGFloat
+    let trailingInsetPixels: CGFloat
+
+    var isLandscape: Bool { nativePixels.width >= nativePixels.height }
 
     init(windowSize: CGSize, safeAreaInsets: EdgeInsets, scale: CGFloat) {
         nativePixels = CGSize(width: windowSize.width * scale, height: windowSize.height * scale)
-        safeAreaPixels = CGSize(
-            width: max(0, windowSize.width - safeAreaInsets.leading - safeAreaInsets.trailing) * scale,
-            height: max(0, windowSize.height - safeAreaInsets.top - safeAreaInsets.bottom) * scale
+        leadingInsetPixels = safeAreaInsets.leading * scale
+        trailingInsetPixels = safeAreaInsets.trailing * scale
+    }
+
+    static func cornerClearance(radius: CGFloat) -> CGFloat {
+        radius * (1 - 1 / 2.0.squareRoot())
+    }
+
+    func safeAreaPixels(cornerRadiusPixels radius: CGFloat) -> CGSize {
+        let clearance = Self.cornerClearance(radius: radius)
+        let horizontalLoss = isLandscape
+            ? max(leadingInsetPixels, clearance) + max(trailingInsetPixels, clearance)
+            : 2 * clearance
+        return CGSize(
+            width: max(0, nativePixels.width - horizontalLoss),
+            height: max(0, nativePixels.height - 2 * clearance)
         )
     }
 
