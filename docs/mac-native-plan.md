@@ -101,7 +101,7 @@ SwiftUI app (`@main struct StarlightMacApp: App`) using native AppKit bridges (`
 
 - install `NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp, .flagsChanged])` while the stream window is key and captured, returning `nil` to consume events before AppKit routes them to the responder chain or `NSApp.mainMenu`.
 - also override `NSView.performKeyEquivalent(with:)` to return `true` on the stream host `NSView` while captured, so AppKit never triggers `Cmd+W`, `Cmd+Q`, `Cmd+M`, `Cmd+H`, `Cmd+,`, `Cmd+N` or `Cmd+R` menu equivalents during gameplay.
-- translate hardware `NSEvent.keyCode` (layout-independent macOS virtual key codes) to Windows virtual key codes for `LiSendKeyboardEvent`, and handle `.flagsChanged` so standalone Shift, Control, Option and Command presses reach the host. intercept the release/disconnect chord locally before forwarding, and send key-up for any held keys on release or focus loss so nothing sticks on the host.
+- translate hardware `NSEvent.keyCode` (layout-independent macOS virtual key codes) to Windows virtual key codes for `LiSendKeyboardEvent` (mapping `Command` to the host Windows key by default), and handle `.flagsChanged` so standalone Shift, Control, Option and Command presses reach the host. intercept `Ctrl+Option+Shift` locally to release capture, and send key-up for any held keys on release or focus loss so nothing sticks on the host.
 - system-global shortcuts owned by WindowServer (`Cmd+Tab`, Spotlight, Mission Control) remain handled by macOS inside App Sandbox; document that limit rather than asking for Accessibility in the App Store build.
 
 ### menu bar commands
@@ -116,7 +116,7 @@ SwiftUI app (`@main struct StarlightMacApp: App`) using native AppKit bridges (`
 ### native full screen, window sizing and sleep prevention
 
 - size the library `WindowGroup` with `.defaultSize(width: 1180, height: 760)` and `.windowResizability(.contentMinSize)` (minimum around `760x500`).
-- host active streams with `NSWindow.collectionBehavior` containing `.fullScreenPrimary` and toggle native macOS full screen via `NSWindow.toggleFullScreen(_:)`.
+- active streams replace the library inside the main window (same flow as iOS), with `NSWindow.collectionBehavior` containing `.fullScreenPrimary` so `NSWindow.toggleFullScreen(_:)` enters native macOS full screen.
 - keep video aspect on any window resize with `AVSampleBufferDisplayLayer.videoGravity = .resizeAspect` (and optional `NSWindow.contentAspectRatio` matching the negotiated stream aspect if the user wants locked window proportions).
 - during streaming, set `NSWindow.titleVisibility = .hidden` and `NSWindow.titlebarAppearsTransparent = true` (or `.windowStyle(.hiddenTitleBar)` for a dedicated stream window), and use `NSWindowDelegate.window(_:willUseFullScreenPresentationOptions:)` with `.fullScreen`, `.autoHideMenuBar` and `.autoHideDock` so full-screen streaming stays edge-to-edge until the cursor hits the top edge.
 - prevent display sleep and App Nap while streaming by holding the token from `ProcessInfo.processInfo.beginActivity(options: [.idleDisplaySleepDisabled, .userInitiated], reason: "Game streaming")` (released on stream stop), avoiding a separate IOKit dependency unless testing shows `IOPMAssertionCreateWithName` (`kIOPMAssertionTypePreventUserIdleDisplaySleep`) is needed.
@@ -138,7 +138,7 @@ SwiftUI app (`@main struct StarlightMacApp: App`) using native AppKit bridges (`
 - keep `Starlight`, `StarlightTests` and `StarlightUITests` (`platform: iOS`, `IPHONEOS_DEPLOYMENT_TARGET: "27.3"`, `TARGETED_DEVICE_FAMILY: "1,2"`, `PRODUCT_BUNDLE_IDENTIFIER: com.patrickhere.starlight`) unchanged in signing, bundle id and version numbers.
 - add `StarlightMac` (`type: application`, `platform: macOS`) and `StarlightMacTests` (`type: bundle.unit-test`, `platform: macOS`), plus a `StarlightMac` scheme:
   - `PRODUCT_BUNDLE_IDENTIFIER: com.patrickhere.starlight` (same universal bundle id as iOS).
-  - `MACOSX_DEPLOYMENT_TARGET`: `"27.0"` to match macOS 27.0.1 on this build machine with no `#available` checks, or lower (such as `"15.0"` or `"26.0"`) if patrick wants older macOS versions on TestFlight.
+  - `MACOSX_DEPLOYMENT_TARGET`: `"27.0"` (matches macOS 27.0.1 with zero `#available` checks, same policy as iOS 27.3).
   - `SWIFT_VERSION: "6.0"`, `SWIFT_STRICT_CONCURRENCY: complete`.
   - `CODE_SIGN_ENTITLEMENTS: StarlightMac/StarlightMac.entitlements`, `ENABLE_HARDENED_RUNTIME: YES` (for Release and direct distribution).
   - dependencies: `- package: StarlightCore` plus `AppKit`, `AudioToolbox`, `AVFoundation`, `CoreAudio`, `CoreMedia`, `GameController`, `Network`, `QuartzCore`, `Security`, `VideoToolbox`.
@@ -208,9 +208,14 @@ each step ends in a clean build and green tests.
 - Wake-on-LAN broadcast under macOS App Sandbox: needs a real LAN check with `com.apple.security.network.client` and macOS Local Network Privacy consent.
 - merge overlap with job 6 on `main`: `StreamSceneMetrics.swift`, `StreamView.swift`, `StreamPoseFrames.swift` and `StreamSideRailView.swift` are in flight right now, so step 1 should wait until job 6 lands on `main`.
 
-### open questions for patrick
+### decisions locked in and open questions
 
-1. macOS deployment target: target `27.0` (matches this Mac's macOS 27.0.1 with zero `#available` branches, same policy as iOS 27.3) or target an older macOS release (such as 15.0 or 26.0) so more testers can run the Mac TestFlight?
-2. capture release chord and Command key mapping: is `Ctrl+Option+Shift` good for releasing mouse and keyboard capture (matching Moonlight), and should `Command` map to the host Windows key by default?
-3. stream window layout: should a stream replace the library inside the main window (like iOS) or open in its own resizable window so the host list stays open behind it?
-4. direct distribution sandbox choice: when Developer ID builds come later, keep App Sandbox enabled (matching TestFlight) or ship an unsandboxed direct build to allow optional global `Cmd+Tab` capture?
+decided (12-20-2026):
+- universal App Store listing under `com.patrickhere.starlight` (macOS platform added to the existing iOS app record).
+- `MACOSX_DEPLOYMENT_TARGET` is `27.0`.
+- `Ctrl+Option+Shift` releases mouse and keyboard capture; `Command` maps to the host Windows key.
+- active streams replace the library inside the main window, matching iOS.
+- App Sandbox stays enabled for now (including initial direct builds).
+
+still open:
+- whether later direct-distributed Developer ID builds should ever drop App Sandbox to allow optional global `CGEventTap` capture of `Cmd+Tab` and Spotlight.
