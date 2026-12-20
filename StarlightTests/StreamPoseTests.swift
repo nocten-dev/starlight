@@ -146,4 +146,23 @@ final class StreamPoseTests: XCTestCase {
         XCTAssertFalse(policy.foldPresent(hingeReported: true, hingeStatus: .closed, regionPresent: true))
         XCTAssertFalse(policy.foldPresent(hingeReported: true, hingeStatus: .unknown, regionPresent: true))
     }
+
+    func testPadAllowsAllOrientationsAndDoesNotLockStream() {
+        XCTAssertEqual(StreamOrientationPolicy.unlockedMask(isPad: true), .all)
+        XCTAssertEqual(StreamOrientationPolicy.streamMask(locked: true, isPad: true), .all)
+        XCTAssertEqual(StreamOrientationPolicy.streamMask(locked: false, isPad: true), .all)
+        XCTAssertEqual(StreamOrientationPolicy.unlockedMask(isPad: false), [.portrait, .landscapeLeft, .landscapeRight])
+        XCTAssertEqual(StreamOrientationPolicy.streamMask(locked: true, isPad: false), [.landscapeLeft, .landscapeRight])
+    }
+
+    func testPadWindowSizesWithoutFoldResolveToOverlay() {
+        let sizes = [
+            CGSize(width: 834, height: 1210),
+            CGSize(width: 1210, height: 834),
+            CGSize(width: 520, height: 740)
+        ]
+        for size in sizes {
+            XCTAssertEqual(StreamPoseResolver.resolve(StreamPoseInputs(size: size)), .overlay)
+        }
+    }
 }
