@@ -266,6 +266,7 @@ final class MoonlightSession {
     private let audioPipeline = AudioPipeline()
     private let controllerInput = GameControllerInput()
     private let hardwareInput = HardwareKeyboardMouseInput()
+    let onScreenGamepad: OnScreenGamepad
 
     private var activeSettings: StreamSettings = .default
     private var activeNativeSize: CGSize = CGSize(width: 1920, height: 1080)
@@ -278,10 +279,16 @@ final class MoonlightSession {
 
     init(
         httpClient: HostHTTPClient = HostHTTPClient(),
-        driver: any NativeConnectionDriver = LimelightConnectionDriver()
+        driver: any NativeConnectionDriver = LimelightConnectionDriver(),
+        controllerSink: any ControllerEventSink = LimelightControllerSink()
     ) {
         self.httpClient = httpClient
         self.coordinator = NativeConnectionCoordinator(driver: driver)
+        self.onScreenGamepad = OnScreenGamepad(sink: controllerSink)
+        let input = controllerInput
+        onScreenGamepad.onReservedSlotsChanged = { [weak input] mask in
+            input?.setReservedSlots(mask)
+        }
 
         videoDecoder.onMetrics = { [weak self] snapshot in
             Task { @MainActor [weak self] in
@@ -317,6 +324,7 @@ final class MoonlightSession {
             Task { @MainActor [weak self] in
                 self?.connectedControllerCount = count
                 self?.activePhysicalGamepadMask = mask
+                self?.onScreenGamepad.setPhysicalMask(mask)
             }
         }
 
@@ -363,6 +371,7 @@ final class MoonlightSession {
             multiController: settings.multiController,
             swapABXY: settings.swapABXYButtons
         )
+        onScreenGamepad.setMultiController(settings.multiController)
 
         let priorStop = pendingStopTask
         activeTask = Task { [weak self] in
@@ -402,6 +411,7 @@ final class MoonlightSession {
         activeTask?.cancel()
         activeTask = nil
         stopStatsTimer()
+        onScreenGamepad.connectionDidStop()
         controllerInput.stop()
         hardwareInput.stop()
 
@@ -419,6 +429,7 @@ final class MoonlightSession {
         activeTask?.cancel()
         activeTask = nil
         stopStatsTimer()
+        onScreenGamepad.connectionDidStop()
         controllerInput.stop()
         hardwareInput.stop()
 
@@ -451,6 +462,7 @@ final class MoonlightSession {
             activeTask?.cancel()
             activeTask = nil
             stopStatsTimer()
+            onScreenGamepad.connectionDidStop()
             controllerInput.stop()
             hardwareInput.stop()
             state = .pausedForResume
@@ -551,6 +563,7 @@ final class MoonlightSession {
                     Task { @MainActor [weak self] in
                         guard let self, !self.isStopping else { return }
                         self.state = .streaming
+                        self.onScreenGamepad.connectionDidStart()
                         self.controllerInput.start()
                         self.hardwareInput.start()
                         self.startStatsTimer()
@@ -560,6 +573,7 @@ final class MoonlightSession {
                     Task { @MainActor [weak self] in
                         guard let self, !self.isStopping else { return }
                         self.stopStatsTimer()
+                        self.onScreenGamepad.connectionDidStop()
                         self.controllerInput.stop()
                         self.hardwareInput.stop()
                         // Upstream requires LiStopConnection after connectionTerminated to join threads and clean up state.

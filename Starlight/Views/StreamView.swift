@@ -75,8 +75,7 @@ struct StreamView: View {
                 level: level,
                 style: style,
                 swapABXY: model.settings.swapABXYButtons,
-                physicalGamepadMask: session.activePhysicalGamepadMask,
-                multiController: model.settings.multiController
+                gamepad: session.onScreenGamepad
             )
         }
     }

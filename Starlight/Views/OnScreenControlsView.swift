@@ -33,8 +33,7 @@ struct OnScreenControlsView: View {
     let level: OnScreenControlsLevel
     var style: OnScreenControlsStyle = .overlay
     let swapABXY: Bool
-    var physicalGamepadMask: UInt16 = 0
-    var multiController: Bool = true
+    let gamepad: OnScreenGamepad
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     @State private var pressedFlags: Int32 = 0
@@ -58,17 +57,16 @@ struct OnScreenControlsView: View {
                 splitColumnsBody(columnWidth: columnWidth)
             }
         }
+        .onAppear {
+            gamepad.viewDidAppear()
+        }
         .onDisappear {
             pressedFlags = 0
             leftTrigger = 0
             rightTrigger = 0
             leftStick = .zero
             rightStick = .zero
-            let resolved = OnScreenControlsSlotResolver.resolve(
-                physicalMask: physicalGamepadMask,
-                multiController: multiController
-            )
-            LiSendMultiControllerEvent(resolved.slot, physicalGamepadMask, 0, 0, 0, 0, 0, 0, 0)
+            gamepad.viewDidDisappear()
         }
     }
 
@@ -317,21 +315,15 @@ struct OnScreenControlsView: View {
         let ly = Int16(clamping: Int((-leftStick.y * 32767.0).rounded()))
         let rx = Int16(clamping: Int((rightStick.x * 32767.0).rounded()))
         let ry = Int16(clamping: Int((-rightStick.y * 32767.0).rounded()))
-        let resolved = OnScreenControlsSlotResolver.resolve(
-            physicalMask: physicalGamepadMask,
-            multiController: multiController
-        )
-        LiSendMultiControllerEvent(
-            resolved.slot,
-            resolved.activeMask,
-            pressedFlags,
-            leftTrigger,
-            rightTrigger,
-            lx,
-            ly,
-            rx,
-            ry
-        )
+        gamepad.send(OnScreenGamepadState(
+            buttons: pressedFlags,
+            leftTrigger: leftTrigger,
+            rightTrigger: rightTrigger,
+            leftStickX: lx,
+            leftStickY: ly,
+            rightStickX: rx,
+            rightStickY: ry
+        ))
     }
 }
 

@@ -6,14 +6,16 @@ struct ControllerSlotTable<ID: Hashable> {
     private(set) var slotById: [ID: UInt8] = [:]
     private(set) var membersBySlot: [UInt8: [ID]] = [:]
 
-    mutating func attach(_ id: ID, multiController: Bool) -> (slot: UInt8, isFirstInSlot: Bool)? {
+    mutating func attach(_ id: ID, multiController: Bool, reservedSlots: UInt16 = 0) -> (slot: UInt8, isFirstInSlot: Bool)? {
         if let existing = slotById[id] {
             return (existing, false)
         }
         let slot: UInt8
         if !multiController {
             slot = 0
-        } else if let nextFree = (UInt8(0)..<UInt8(16)).first(where: { (membersBySlot[$0]?.isEmpty ?? true) }) {
+        } else if let nextFree = (UInt8(0)..<UInt8(16)).first(where: {
+            (membersBySlot[$0]?.isEmpty ?? true) && (reservedSlots & (1 << $0)) == 0
+        }) {
             slot = nextFree
         } else {
             return nil
@@ -191,6 +193,13 @@ final class GameControllerInput: @unchecked Sendable {
 
     private var multiController = true
     private var swapABXY = false
+    private var reservedSlots: UInt16 = 0
+
+    func setReservedSlots(_ mask: UInt16) {
+        lock.lock()
+        reservedSlots = mask
+        lock.unlock()
+    }
 
     var onExitCombo: (@Sendable () -> Void)?
     var onControllerCountChanged: (@Sendable (Int, UInt16) -> Void)?
@@ -444,13 +453,13 @@ final class GameControllerInput: @unchecked Sendable {
             lock.unlock()
             return
         }
-        guard let assigned = slotTable.attach(key, multiController: multiController) else {
+        guard let assigned = slotTable.attach(key, multiController: multiController, reservedSlots: reservedSlots) else {
             lock.unlock()
             return
         }
         let slot = assigned.slot
         controllersById[key] = controller
-        let activeMask = slotTable.activeMask
+        let activeMask = activeGamepadMaskLocked()
         lock.unlock()
 
         let controllerType = Self.controllerType(for: controller)
@@ -538,7 +547,7 @@ final class GameControllerInput: @unchecked Sendable {
             t2 = gyroTimers.removeValue(forKey: slot)
             touchpadDown.removeValue(forKey: slot)
         }
-        let activeMask = slotTable.activeMask
+        let activeMask = activeGamepadMaskLocked()
         lock.unlock()
 
         for channel in removedChannels {
@@ -699,7 +708,7 @@ final class GameControllerInput: @unchecked Sendable {
     }
 
     private func activeGamepadMaskLocked() -> UInt16 {
-        slotTable.activeMask
+        slotTable.activeMask | reservedSlots
     }
 
     private static func axisToInt16(_ value: Float) -> Int16 {
