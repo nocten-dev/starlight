@@ -10,7 +10,6 @@ struct ReservedRegionInsets {
 
     static func compute(from proxy: GeometryProxy) -> ReservedRegionInsets {
         var result = ReservedRegionInsets()
-        #if !targetEnvironment(macCatalyst)
         let size = proxy.size
         guard size.width > 0, size.height > 0 else { return result }
 
@@ -43,7 +42,6 @@ struct ReservedRegionInsets {
                 result.trailingExtra = max(result.trailingExtra, (size.width - rect.minX) + margin)
             }
         }
-        #endif
 
         return result
     }

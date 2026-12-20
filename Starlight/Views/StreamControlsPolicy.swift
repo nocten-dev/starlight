@@ -1,20 +1,11 @@
 enum StreamControlsPolicy {
-    static var isMacEnvironment: Bool {
-        #if targetEnvironment(macCatalyst)
-        true
-        #else
-        false
-        #endif
-    }
-
     static func gamepadLevel(
         pose: StreamPose,
         setting: OnScreenControlsLevel,
         streaming: Bool,
-        controllerCount: Int,
-        isMac: Bool = StreamControlsPolicy.isMacEnvironment
+        controllerCount: Int
     ) -> OnScreenControlsLevel? {
-        guard streaming, !isMac else { return nil }
+        guard streaming else { return nil }
         switch pose {
         case .overlay:
             return overlayLevel(setting: setting, controllerCount: controllerCount)

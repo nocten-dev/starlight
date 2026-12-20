@@ -22,14 +22,8 @@ enum StreamRailDisplayState: Equatable, Sendable {
 }
 
 enum StreamRailPolicy {
-    static func buttons(
-        for state: StreamLifecycleState,
-        isMac: Bool = StreamControlsPolicy.isMacEnvironment
-    ) -> [StreamRailButton] {
+    static func buttons(for state: StreamLifecycleState) -> [StreamRailButton] {
         guard state == .streaming else { return [] }
-        if isMac {
-            return [.stats, .specialKeys, .disconnect]
-        }
         return StreamRailButton.allCases
     }
 
@@ -179,41 +173,36 @@ struct StreamSideRailView: View {
 
     private var capsule: some View {
         let layout = horizontal ? AnyLayout(HStackLayout(spacing: 4)) : AnyLayout(VStackLayout(spacing: 6))
-        let visibleButtons = StreamRailPolicy.buttons(for: .streaming)
         return GlassEffectContainer(spacing: 6) {
             layout {
-                    if visibleButtons.contains(.keyboard) {
-                        railButton(
-                            title: showSoftwareKeyboard ? "Hide Keyboard" : "Show Keyboard",
-                            symbol: showSoftwareKeyboard ? "keyboard.fill" : "keyboard",
-                            isActive: showSoftwareKeyboard
-                        ) {
-                            onTouchReveal()
-                            showSoftwareKeyboard.toggle()
-                        }
+                    railButton(
+                        title: showSoftwareKeyboard ? "Hide Keyboard" : "Show Keyboard",
+                        symbol: showSoftwareKeyboard ? "keyboard.fill" : "keyboard",
+                        isActive: showSoftwareKeyboard
+                    ) {
+                        onTouchReveal()
+                        showSoftwareKeyboard.toggle()
                     }
 
-                    if visibleButtons.contains(.touchMode) {
-                        if let deckMode {
-                            railButton(
-                                title: deckMode.wrappedValue == .trackpad ? "Use Gamepad" : "Use Trackpad",
-                                symbol: "rectangle.and.hand.point.up.left",
-                                isActive: deckMode.wrappedValue == .trackpad
-                            ) {
-                                onTouchReveal()
-                                deckMode.wrappedValue = StreamDeckPolicy.mode(afterTapping: .trackpad, current: deckMode.wrappedValue)
-                            }
-                        } else {
-                            railButton(
-                                title: touchMode == .trackpad ? "Touch Mode: Trackpad" : "Touch Mode: Touchscreen",
-                                symbol: touchMode == .trackpad
-                                    ? "rectangle.and.hand.point.up.left"
-                                    : "hand.point.up.left.fill",
-                                isActive: touchMode == .direct
-                            ) {
-                                onTouchReveal()
-                                touchMode = (touchMode == .trackpad) ? .direct : .trackpad
-                            }
+                    if let deckMode {
+                        railButton(
+                            title: deckMode.wrappedValue == .trackpad ? "Use Gamepad" : "Use Trackpad",
+                            symbol: "rectangle.and.hand.point.up.left",
+                            isActive: deckMode.wrappedValue == .trackpad
+                        ) {
+                            onTouchReveal()
+                            deckMode.wrappedValue = StreamDeckPolicy.mode(afterTapping: .trackpad, current: deckMode.wrappedValue)
+                        }
+                    } else {
+                        railButton(
+                            title: touchMode == .trackpad ? "Touch Mode: Trackpad" : "Touch Mode: Touchscreen",
+                            symbol: touchMode == .trackpad
+                                ? "rectangle.and.hand.point.up.left"
+                                : "hand.point.up.left.fill",
+                            isActive: touchMode == .direct
+                        ) {
+                            onTouchReveal()
+                            touchMode = (touchMode == .trackpad) ? .direct : .trackpad
                         }
                     }
 

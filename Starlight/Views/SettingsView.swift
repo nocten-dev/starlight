@@ -69,13 +69,11 @@ struct SettingsView: View {
                         }
                     }
 
-                    #if !targetEnvironment(macCatalyst)
                     Picker("Video Scaling", selection: $draft.videoScaling) {
                         ForEach(VideoScalingMode.allCases) { mode in
                             Text(mode.title).tag(mode)
                         }
                     }
-                    #endif
                 } header: {
                     Text("Video")
                 } footer: {
@@ -101,7 +99,6 @@ struct SettingsView: View {
                 }
 
                 Section {
-                    #if !targetEnvironment(macCatalyst)
                     Picker("Touch Mode", selection: $draft.touchMode) {
                         ForEach(TouchInputMode.allCases) { mode in
                             Text(mode.title).tag(mode)
@@ -113,7 +110,6 @@ struct SettingsView: View {
                             Text(level.title).tag(level)
                         }
                     }
-                    #endif
 
                     Picker("Rail", selection: $draft.railMode) {
                         ForEach(StreamRailMode.allCases) { mode in
@@ -127,11 +123,7 @@ struct SettingsView: View {
                 } header: {
                     Text("Input & Controls")
                 } footer: {
-                    #if targetEnvironment(macCatalyst)
-                    Text("Press L1 + R1 + Start + Select on a gamepad or use the side rail to disconnect.")
-                    #else
                     Text("In Trackpad mode, drag moves the cursor relatively. In Touchscreen mode, taps map directly to screen coordinates. Press L1 + R1 + Start + Select on a gamepad or swipe from the left edge to disconnect.")
-                    #endif
                 }
 
                 Section {

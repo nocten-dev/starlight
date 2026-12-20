@@ -8,12 +8,9 @@ final class StreamRailTests: XCTestCase {
         XCTAssertTrue(StreamRailPolicy.buttons(for: .pausedForResume).isEmpty)
         XCTAssertTrue(StreamRailPolicy.buttons(for: .ended(nil)).isEmpty)
 
-        let buttons = StreamRailPolicy.buttons(for: .streaming, isMac: false)
+        let buttons = StreamRailPolicy.buttons(for: .streaming)
         XCTAssertEqual(buttons.count, 5)
         XCTAssertEqual(buttons, [.keyboard, .touchMode, .stats, .specialKeys, .disconnect])
-
-        let macButtons = StreamRailPolicy.buttons(for: .streaming, isMac: true)
-        XCTAssertEqual(macButtons, [.stats, .specialKeys, .disconnect])
     }
 
     func testStreamRailDimsWhenControllerDrivesAndReturnsOnTouch() {
