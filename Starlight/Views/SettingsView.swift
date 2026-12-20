@@ -16,82 +16,43 @@ struct SettingsView: View {
     }
 
     var body: some View {
-        let nativePixels = model.scenePixelSize
-        let safePixels = model.sceneSafeAreaPixelSize
-        let nativeDims = ResolutionPreset.fullNative.dimensions(nativeSize: nativePixels, safeAreaSize: safePixels)
-        let safeDims = ResolutionPreset.safeArea.dimensions(nativeSize: nativePixels, safeAreaSize: safePixels)
-        let currentDims = draft.resolution.dimensions(
-            nativeSize: nativePixels,
-            safeAreaSize: safePixels,
-            customWidth: draft.customWidth,
-            customHeight: draft.customHeight
-        )
-
         NavigationStack {
             Form {
-                Section {
-                    Picker("Resolution", selection: $draft.resolution) {
-                        ForEach(ResolutionPreset.allCases) { preset in
-                            switch preset {
-                            case .fullNative:
-                                Text("Native (\(nativeDims.width)×\(nativeDims.height))").tag(preset)
-                            case .safeArea:
-                                Text("Safe Area (\(safeDims.width)×\(safeDims.height))").tag(preset)
-                            case .custom:
-                                Text("Custom (\(draft.customWidth)×\(draft.customHeight))").tag(preset)
-                            default:
-                                let d = preset.dimensions(nativeSize: nativePixels)
-                                Text("\(preset.title) (\(d.width)×\(d.height))").tag(preset)
-                            }
-                        }
-                    }
-
-                    if draft.resolution == .custom {
-                        Stepper("Width: \(draft.customWidth) px", value: $draft.customWidth, in: 640...7680, step: 16)
-                        Stepper("Height: \(draft.customHeight) px", value: $draft.customHeight, in: 360...4320, step: 16)
-                    }
-
-                    Picker("Frame Rate", selection: $draft.fps) {
-                        ForEach(availableFrameRates) { option in
-                            Text(option.title).tag(option)
-                        }
-                    }
-
-                    let shownKbps = draft.resolvedBitrateKbps(width: currentDims.width, height: currentDims.height)
-                    let shownText = StreamSettings.formatBitrate(kbps: shownKbps)
-                    let rowText = draft.hasManualBitrateOverride ? shownText : "Auto, \(shownText)"
-
-                    VStack(alignment: .leading, spacing: 8) {
-                        HStack {
-                            Text("Video Bitrate")
-                            Spacer()
-                            Text(rowText)
-                                .foregroundStyle(.secondary)
-                                .monospacedDigit()
-                                .accessibilityIdentifier("bitrate-value")
-                        }
-
-                        Slider(
-                            value: Binding(
-                                get: { Double(StreamSettings.bitrateStepIndex(for: shownKbps)) },
-                                set: { idx in
-                                    draft.applyBitrateSlider(stepIndex: Int(idx.rounded()), shownKbps: shownKbps)
-                                }
-                            ),
-                            in: 0...Double(StreamSettings.bitrateStepsKbps.count - 1),
-                            step: 1
+                if model.hasHinge {
+                    Section {
+                        VideoProfileRows(
+                            profile: $draft.video,
+                            sizes: model.screenSizes(for: .outer),
+                            frameRates: availableFrameRates,
+                            idPrefix: "outer-"
                         )
-                        .accessibilityLabel("Video bitrate")
-                        .accessibilityValue(rowText)
-
-                        if draft.hasManualBitrateOverride {
-                            Button("Reset to Automatic") {
-                                draft.resetBitrateToAutomatic()
-                            }
-                            .font(.footnote)
-                        }
+                    } header: {
+                        Text(StreamScreen.outer.title)
                     }
-                    .padding(.vertical, 4)
+
+                    Section {
+                        VideoProfileRows(
+                            profile: $draft.innerVideo,
+                            sizes: model.screenSizes(for: .inner),
+                            frameRates: availableFrameRates,
+                            idPrefix: "inner-"
+                        )
+                    } header: {
+                        Text(StreamScreen.inner.title)
+                    } footer: {
+                        Text("Each screen keeps its own resolution, frame rate and bitrate. A stream uses the ones for the screen it starts on and keeps them when you fold or unfold.")
+                    }
+                }
+
+                Section {
+                    if !model.hasHinge {
+                        VideoProfileRows(
+                            profile: $draft.video,
+                            sizes: StreamScreenSizes(native: model.scenePixelSize, safeArea: model.sceneSafeAreaPixelSize),
+                            frameRates: availableFrameRates,
+                            idPrefix: ""
+                        )
+                    }
 
                     Picker("Preferred Codec", selection: $draft.codec) {
                         ForEach(VideoCodecPreference.allCases) { codec in
@@ -214,22 +175,6 @@ struct SettingsView: View {
                     }
                 }
             }
-            .onChange(of: draft.resolution) { _, _ in
-                draft.resetBitrateToAutomatic()
-            }
-            .onChange(of: draft.fps) { _, _ in
-                draft.resetBitrateToAutomatic()
-            }
-            .onChange(of: draft.customWidth) { _, _ in
-                if draft.resolution == .custom {
-                    draft.resetBitrateToAutomatic()
-                }
-            }
-            .onChange(of: draft.customHeight) { _, _ in
-                if draft.resolution == .custom {
-                    draft.resetBitrateToAutomatic()
-                }
-            }
             .onChange(of: draft) { _, updated in
                 model.updateSettings(updated)
             }
@@ -240,5 +185,96 @@ struct SettingsView: View {
         let short = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.1.0"
         let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "1"
         return "\(short) (\(build))"
+    }
+}
+
+private struct VideoProfileRows: View {
+    @Binding var profile: VideoProfile
+    let sizes: StreamScreenSizes
+    let frameRates: [FrameRateOption]
+    let idPrefix: String
+
+    var body: some View {
+        let nativeDims = ResolutionPreset.fullNative.dimensions(nativeSize: sizes.native, safeAreaSize: sizes.safeArea)
+        let safeDims = ResolutionPreset.safeArea.dimensions(nativeSize: sizes.native, safeAreaSize: sizes.safeArea)
+        let note = sizes.isEstimated ? ", estimated" : ""
+        let currentDims = profile.resolution.dimensions(
+            nativeSize: sizes.native,
+            safeAreaSize: sizes.safeArea,
+            customWidth: profile.customWidth,
+            customHeight: profile.customHeight
+        )
+
+        Picker("Resolution", selection: $profile.resolution) {
+            ForEach(ResolutionPreset.allCases) { preset in
+                switch preset {
+                case .fullNative:
+                    Text("Native (\(nativeDims.width)×\(nativeDims.height)\(note))").tag(preset)
+                case .safeArea:
+                    Text("Safe Area (\(safeDims.width)×\(safeDims.height)\(note))").tag(preset)
+                case .custom:
+                    Text("Custom (\(profile.customWidth)×\(profile.customHeight))").tag(preset)
+                default:
+                    let d = preset.dimensions(nativeSize: sizes.native)
+                    Text("\(preset.title) (\(d.width)×\(d.height))").tag(preset)
+                }
+            }
+        }
+        .accessibilityIdentifier("\(idPrefix)resolution")
+        .onChange(of: profile.resolution) { _, _ in
+            profile.resetBitrateToAutomatic()
+        }
+
+        if profile.resolution == .custom {
+            Stepper("Width: \(profile.customWidth) px", value: $profile.customWidth, in: 640...7680, step: 16)
+            Stepper("Height: \(profile.customHeight) px", value: $profile.customHeight, in: 360...4320, step: 16)
+        }
+
+        Picker("Frame Rate", selection: $profile.fps) {
+            ForEach(frameRates) { option in
+                Text(option.title).tag(option)
+            }
+        }
+        .onChange(of: profile.fps) { _, _ in
+            profile.resetBitrateToAutomatic()
+        }
+
+        let shownKbps = profile.resolvedBitrateKbps(width: currentDims.width, height: currentDims.height)
+        let shownText = StreamSettings.formatBitrate(kbps: shownKbps)
+        let rowText = profile.hasManualBitrateOverride ? shownText : "Auto, \(shownText)"
+
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("Video Bitrate")
+                Spacer()
+                Text(rowText)
+                    .foregroundStyle(.secondary)
+                    .monospacedDigit()
+                    .accessibilityIdentifier("\(idPrefix)bitrate-value")
+            }
+
+            Slider(
+                value: Binding(
+                    get: { Double(StreamSettings.bitrateStepIndex(for: shownKbps)) },
+                    set: { idx in
+                        profile.applyBitrateSlider(stepIndex: Int(idx.rounded()), shownKbps: shownKbps)
+                    }
+                ),
+                in: 0...Double(StreamSettings.bitrateStepsKbps.count - 1),
+                step: 1
+            )
+            .accessibilityLabel("Video bitrate")
+            .accessibilityIdentifier("\(idPrefix)bitrate-slider")
+            .accessibilityValue(rowText)
+
+            if profile.hasManualBitrateOverride {
+                Button("Reset to Automatic") {
+                    profile.resetBitrateToAutomatic()
+                }
+                .font(.footnote)
+                .accessibilityIdentifier("\(idPrefix)bitrate-reset")
+            }
+        }
+        .padding(.vertical, 4)
     }
 }

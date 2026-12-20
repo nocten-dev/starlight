@@ -217,6 +217,40 @@ enum AudioChannelConfiguration: String, Codable, CaseIterable, Identifiable, Sen
     }
 }
 
+struct VideoProfile: Codable, Equatable, Sendable {
+    var resolution: ResolutionPreset
+    var customWidth: Int
+    var customHeight: Int
+    var fps: FrameRateOption
+    var bitrateKbps: Int
+    var hasManualBitrateOverride: Bool
+
+    func resolvedBitrateKbps(width: Int, height: Int) -> Int {
+        let kbps = hasManualBitrateOverride
+            ? bitrateKbps
+            : StreamSettings.defaultBitrateKbps(width: width, height: height, fps: fps.rawValue)
+        return min(max(kbps, StreamSettings.minBitrateKbps), StreamSettings.maxBitrateKbps)
+    }
+
+    mutating func applyBitrateSlider(stepIndex: Int, shownKbps: Int) {
+        let index = max(0, min(StreamSettings.bitrateStepsKbps.count - 1, stepIndex))
+        guard index != StreamSettings.bitrateStepIndex(for: shownKbps) else { return }
+        bitrateKbps = StreamSettings.bitrateStepsKbps[index]
+        hasManualBitrateOverride = true
+    }
+
+    mutating func resetBitrateToAutomatic() {
+        hasManualBitrateOverride = false
+        bitrateKbps = StreamSettings.default.bitrateKbps
+    }
+
+    mutating func clamp() {
+        bitrateKbps = min(max(bitrateKbps, StreamSettings.minBitrateKbps), StreamSettings.maxBitrateKbps)
+        customWidth = max(640, min(7680, customWidth)) & ~1
+        customHeight = max(360, min(4320, customHeight)) & ~1
+    }
+}
+
 struct StreamSettings: Codable, Equatable, Sendable {
     var resolution: ResolutionPreset
     var customWidth: Int
@@ -224,6 +258,7 @@ struct StreamSettings: Codable, Equatable, Sendable {
     var fps: FrameRateOption
     var bitrateKbps: Int
     var hasManualBitrateOverride: Bool
+    var innerVideo: VideoProfile
     var codec: VideoCodecPreference
     var enableHDR: Bool
     var framePacing: FramePacingMode
@@ -289,7 +324,8 @@ struct StreamSettings: Codable, Equatable, Sendable {
         playAudioOnPC: Bool,
         audioChannels: AudioChannelConfiguration,
         showStatsOverlay: Bool,
-        networkMode: StreamNetworkMode = .automatic
+        networkMode: StreamNetworkMode = .automatic,
+        innerVideo: VideoProfile? = nil
     ) {
         self.resolution = resolution
         self.customWidth = customWidth
@@ -297,6 +333,14 @@ struct StreamSettings: Codable, Equatable, Sendable {
         self.fps = fps
         self.bitrateKbps = bitrateKbps
         self.hasManualBitrateOverride = hasManualBitrateOverride
+        self.innerVideo = innerVideo ?? VideoProfile(
+            resolution: resolution,
+            customWidth: customWidth,
+            customHeight: customHeight,
+            fps: fps,
+            bitrateKbps: bitrateKbps,
+            hasManualBitrateOverride: hasManualBitrateOverride
+        )
         self.codec = codec
         self.enableHDR = enableHDR
         self.framePacing = framePacing
@@ -320,6 +364,14 @@ struct StreamSettings: Codable, Equatable, Sendable {
         fps = try c.decode(FrameRateOption.self, forKey: .fps)
         bitrateKbps = try c.decode(Int.self, forKey: .bitrateKbps)
         hasManualBitrateOverride = try c.decodeIfPresent(Bool.self, forKey: .hasManualBitrateOverride) ?? false
+        innerVideo = try c.decodeIfPresent(VideoProfile.self, forKey: .innerVideo) ?? VideoProfile(
+            resolution: resolution,
+            customWidth: customWidth,
+            customHeight: customHeight,
+            fps: fps,
+            bitrateKbps: bitrateKbps,
+            hasManualBitrateOverride: hasManualBitrateOverride
+        )
         codec = try c.decode(VideoCodecPreference.self, forKey: .codec)
         enableHDR = try c.decode(Bool.self, forKey: .enableHDR)
         framePacing = try c.decode(FramePacingMode.self, forKey: .framePacing)
@@ -350,23 +402,43 @@ struct StreamSettings: Codable, Equatable, Sendable {
         return "\(kbps / 1000) Mbps"
     }
 
+    var video: VideoProfile {
+        get {
+            VideoProfile(
+                resolution: resolution,
+                customWidth: customWidth,
+                customHeight: customHeight,
+                fps: fps,
+                bitrateKbps: bitrateKbps,
+                hasManualBitrateOverride: hasManualBitrateOverride
+            )
+        }
+        set {
+            resolution = newValue.resolution
+            customWidth = newValue.customWidth
+            customHeight = newValue.customHeight
+            fps = newValue.fps
+            bitrateKbps = newValue.bitrateKbps
+            hasManualBitrateOverride = newValue.hasManualBitrateOverride
+        }
+    }
+
+    func applying(_ screen: StreamScreen) -> StreamSettings {
+        var copy = self
+        if screen == .inner { copy.video = innerVideo }
+        return copy
+    }
+
     func resolvedBitrateKbps(width: Int, height: Int) -> Int {
-        let kbps = hasManualBitrateOverride
-            ? bitrateKbps
-            : Self.defaultBitrateKbps(width: width, height: height, fps: fps.rawValue)
-        return min(max(kbps, Self.minBitrateKbps), Self.maxBitrateKbps)
+        video.resolvedBitrateKbps(width: width, height: height)
     }
 
     mutating func applyBitrateSlider(stepIndex: Int, shownKbps: Int) {
-        let index = max(0, min(Self.bitrateStepsKbps.count - 1, stepIndex))
-        guard index != Self.bitrateStepIndex(for: shownKbps) else { return }
-        bitrateKbps = Self.bitrateStepsKbps[index]
-        hasManualBitrateOverride = true
+        video.applyBitrateSlider(stepIndex: stepIndex, shownKbps: shownKbps)
     }
 
     mutating func resetBitrateToAutomatic() {
-        hasManualBitrateOverride = false
-        bitrateKbps = Self.default.bitrateKbps
+        video.resetBitrateToAutomatic()
     }
 
     static func defaultBitrateKbps(width: Int, height: Int, fps: Int) -> Int {
@@ -421,9 +493,10 @@ struct StreamSettings: Codable, Equatable, Sendable {
     }
 
     mutating func clamp() {
-        bitrateKbps = min(max(bitrateKbps, Self.minBitrateKbps), Self.maxBitrateKbps)
-        customWidth = max(640, min(7680, customWidth)) & ~1
-        customHeight = max(360, min(4320, customHeight)) & ~1
+        var primary = video
+        primary.clamp()
+        video = primary
+        innerVideo.clamp()
     }
 }
 

@@ -18,6 +18,8 @@ final class AppModel {
     var settings: StreamSettings
     var scenePixelSize: CGSize = CGSize(width: 1920, height: 1080)
     var sceneSafeAreaPixelSize: CGSize = CGSize(width: 1920, height: 1080)
+    var hasHinge = false
+    private(set) var lastSeenScenes: [StreamScreen: StreamSceneMetrics] = [:]
     var maxDisplayFPS: Int = 120
     var displaySupportsHDR: Bool = true
 
@@ -84,6 +86,17 @@ final class AppModel {
         guard metrics.nativePixels.width > 0, metrics.nativePixels.height > 0 else { return }
         if scenePixelSize != metrics.nativePixels { scenePixelSize = metrics.nativePixels }
         if sceneSafeAreaPixelSize != metrics.safeAreaPixels { sceneSafeAreaPixelSize = metrics.safeAreaPixels }
+        let screen = StreamScreen.classify(nativePixels: metrics.nativePixels)
+        if lastSeenScenes[screen] != metrics { lastSeenScenes[screen] = metrics }
+    }
+
+    func screenSizes(for screen: StreamScreen) -> StreamScreenSizes {
+        StreamScreenSizes(screen: screen, seen: lastSeenScenes[screen])
+    }
+
+    func settingsForStream(nativePixels: CGSize) -> StreamSettings {
+        guard hasHinge else { return settings }
+        return settings.applying(StreamScreen.classify(nativePixels: nativePixels))
     }
 
     var currentResolutionDimensions: (width: Int, height: Int) {

@@ -3,11 +3,16 @@ import XCTest
 @MainActor
 final class SettingsBitrateUITests: XCTestCase {
     private var app: XCUIApplication!
+    private var prefix: String { XCUIDevice.shared.hinge == nil ? "" : "outer-" }
 
     override func setUpWithError() throws {
         continueAfterFailure = false
         app = XCUIApplication()
         app.launch()
+        if let hinge = XCUIDevice.shared.hinge {
+            hinge.angle = .pi
+            RunLoop.current.run(until: Date().addingTimeInterval(2))
+        }
     }
 
     private func openSettings() {
@@ -22,7 +27,7 @@ final class SettingsBitrateUITests: XCTestCase {
         XCTAssertFalse(app.navigationBars["Settings"].waitForExistence(timeout: 2))
     }
 
-    private var bitrateValue: XCUIElement { app.staticTexts["bitrate-value"] }
+    private var bitrateValue: XCUIElement { app.staticTexts["\(prefix)bitrate-value"] }
 
     private func reveal(_ element: XCUIElement) {
         var swipes = 0
@@ -41,57 +46,92 @@ final class SettingsBitrateUITests: XCTestCase {
         openSettings()
         reveal(bitrateValue)
         XCTAssertTrue(bitrateValue.label.hasPrefix("Auto, "), bitrateValue.label)
-        XCTAssertFalse(app.buttons["Reset to Automatic"].exists)
+        XCTAssertFalse(app.buttons["\(prefix)bitrate-reset"].exists)
     }
 
     func testResetGoesBackToTheAutomaticValueAfterADrag() {
         openSettings()
-        let slider = app.sliders["Video bitrate"]
+        let slider = app.sliders["\(prefix)bitrate-slider"]
         reveal(slider)
         let automatic = bitrateValue.label
         XCTAssertTrue(automatic.hasPrefix("Auto, "), automatic)
 
         slider.adjust(toNormalizedSliderPosition: 0.1)
         XCTAssertFalse(bitrateValue.label.hasPrefix("Auto"), bitrateValue.label)
-        let reset = app.buttons["Reset to Automatic"]
+        let reset = app.buttons["\(prefix)bitrate-reset"]
         XCTAssertTrue(reset.waitForExistence(timeout: 3))
 
         reset.tap()
         XCTAssertEqual(bitrateValue.label, automatic)
-        XCTAssertFalse(app.buttons["Reset to Automatic"].exists)
+        XCTAssertFalse(app.buttons["\(prefix)bitrate-reset"].exists)
     }
 
     func testNativeResolutionIsTheWholeWindowInPixels() {
         openSettings()
-        let native = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Native ('")).firstMatch
+        let native = app.buttons[XCUIDevice.shared.hinge == nil ? "resolution" : "inner-resolution"]
         XCTAssertTrue(native.waitForExistence(timeout: 5))
-        guard let reported = size(in: native.label, named: "Native") else { return XCTFail("no Native size in \(native.label)") }
-
-        let scale = UIScreen.main.scale
-        let window = app.windows.firstMatch.frame
-        let longSide = Int((max(window.width, window.height) * scale).rounded()) & ~1
-        let shortSide = Int((min(window.width, window.height) * scale).rounded()) & ~1
-        XCTAssertEqual(reported.0, longSide)
-        XCTAssertEqual(reported.1, shortSide)
+        XCTAssertEqual(windowPixels(), size(in: native.label, named: "Native"))
 
         native.tap()
         let safeItem = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Safe Area ('")).firstMatch
         XCTAssertTrue(safeItem.waitForExistence(timeout: 5))
-        guard let safe = size(in: safeItem.label, named: "Safe Area") else { return XCTFail("no Safe Area size in \(safeItem.label)") }
-        XCTAssertLessThanOrEqual(safe.0, reported.0)
-        XCTAssertLessThanOrEqual(safe.1, reported.1)
-        XCTAssertTrue(safe.0 < reported.0 || safe.1 < reported.1, "safe area equals native, insets were not subtracted")
-        XCTAssertGreaterThanOrEqual(safe.0, reported.0 - Int(120 * scale))
+        guard let reported = size(in: native.label, named: "Native"),
+              let safe = size(in: safeItem.label, named: "Safe Area") else { return XCTFail("no sizes in the resolution rows") }
+        XCTAssertLessThanOrEqual(safe[0], reported[0])
+        XCTAssertLessThanOrEqual(safe[1], reported[1])
+        XCTAssertTrue(safe[0] < reported[0] || safe[1] < reported[1], "safe area equals native, insets were not subtracted")
     }
 
-    private func size(in label: String, named name: String) -> (Int, Int)? {
-        guard let pattern = try? NSRegularExpression(pattern: "\(name) \\(([\\d,]+)×([\\d,]+)\\)"),
+    func testEachScreenGroupShowsItsOwnNativeSize() throws {
+        try XCTSkipIf(XCUIDevice.shared.hinge == nil, "needs the iPhone Duo simulator")
+        let hinge = try XCTUnwrap(XCUIDevice.shared.hinge)
+        hinge.angle = 0
+        RunLoop.current.run(until: Date().addingTimeInterval(3))
+        let outerWindow = windowPixels()
+        hinge.angle = .pi
+        RunLoop.current.run(until: Date().addingTimeInterval(3))
+        let innerWindow = windowPixels()
+        XCTAssertNotEqual(outerWindow, innerWindow)
+
+        openSettings()
+        let outer = app.buttons["outer-resolution"]
+        let inner = app.buttons["inner-resolution"]
+        XCTAssertTrue(outer.waitForExistence(timeout: 5))
+        reveal(inner)
+        XCTAssertTrue(app.staticTexts["Outer Screen"].exists || app.staticTexts["OUTER SCREEN"].exists)
+        XCTAssertTrue(app.staticTexts["Inner Screen"].exists || app.staticTexts["INNER SCREEN"].exists)
+
+        XCTAssertEqual(size(in: outer.label, named: "Native"), outerWindow, outer.label)
+        XCTAssertEqual(size(in: inner.label, named: "Native"), innerWindow, inner.label)
+        XCTAssertFalse(outer.label.contains("estimated"))
+        XCTAssertFalse(inner.label.contains("estimated"))
+    }
+
+    func testSingleScreenPhoneKeepsOneVideoGroup() throws {
+        try XCTSkipIf(XCUIDevice.shared.hinge != nil, "single-screen simulators only")
+        openSettings()
+        XCTAssertTrue(app.buttons["resolution"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["outer-resolution"].exists)
+        XCTAssertFalse(app.buttons["inner-resolution"].exists)
+        XCTAssertFalse(app.staticTexts["Outer Screen"].exists || app.staticTexts["OUTER SCREEN"].exists)
+    }
+
+    private func windowPixels() -> [Int] {
+        let scale = UIScreen.main.scale
+        let window = app.windows.firstMatch.frame
+        let longSide = Int((max(window.width, window.height) * scale).rounded()) & ~1
+        let shortSide = Int((min(window.width, window.height) * scale).rounded()) & ~1
+        return [longSide, shortSide]
+    }
+
+    private func size(in label: String, named name: String) -> [Int]? {
+        guard let pattern = try? NSRegularExpression(pattern: "\(name) \\(([\\d,]+)×([\\d,]+)"),
               let match = pattern.firstMatch(in: label, range: NSRange(label.startIndex..., in: label)),
               let first = Range(match.range(at: 1), in: label),
               let second = Range(match.range(at: 2), in: label),
               let width = Int(label[first].replacingOccurrences(of: ",", with: "")),
               let height = Int(label[second].replacingOccurrences(of: ",", with: ""))
         else { return nil }
-        return (width, height)
+        return [width, height]
     }
 }

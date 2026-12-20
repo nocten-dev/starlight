@@ -321,7 +321,7 @@ struct StreamView: View {
                     activeSession.start(
                         host: context.host,
                         app: context.app,
-                        settings: model.settings,
+                        settings: model.settingsForStream(nativePixels: pixelSize),
                         nativeSize: pixelSize,
                         safeAreaSize: safePixelSize,
                         displaySupportsHDR: model.displaySupportsHDR,

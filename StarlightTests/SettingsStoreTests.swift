@@ -179,6 +179,117 @@ final class SettingsStoreTests: XCTestCase {
         XCTAssertEqual(StreamSettings.defaultBitrateKbps(width: 2852, height: 2006, fps: 60), 60_000)
     }
 
+    private func settingsWithDistinctScreens() -> StreamSettings {
+        var settings = StreamSettings.default
+        settings.resolution = .p1080
+        settings.fps = .fps30
+        settings.innerVideo.resolution = .fullNative
+        settings.innerVideo.fps = .fps120
+        settings.innerVideo.bitrateKbps = 70_000
+        settings.innerVideo.hasManualBitrateOverride = true
+        return settings
+    }
+
+    func testEachScreenClassifiesFromItsWindowSizeInEitherOrientation() {
+        XCTAssertEqual(StreamScreen.classify(nativePixels: CGSize(width: 2034, height: 1398)), .outer)
+        XCTAssertEqual(StreamScreen.classify(nativePixels: CGSize(width: 1398, height: 2034)), .outer)
+        XCTAssertEqual(StreamScreen.classify(nativePixels: CGSize(width: 2852, height: 2006)), .inner)
+        XCTAssertEqual(StreamScreen.classify(nativePixels: CGSize(width: 2007, height: 2853)), .inner)
+    }
+
+    func testApplyingAScreenSwapsOnlyTheVideoProfile() {
+        var settings = settingsWithDistinctScreens()
+        settings.codec = .hevc
+        let outer = settings.applying(.outer)
+        let inner = settings.applying(.inner)
+
+        XCTAssertEqual(outer, settings)
+        XCTAssertEqual(inner.resolution, .fullNative)
+        XCTAssertEqual(inner.fps, .fps120)
+        XCTAssertEqual(inner.resolvedBitrateKbps(width: 2852, height: 2006), 70_000)
+        XCTAssertEqual(outer.resolvedBitrateKbps(width: 1920, height: 1080), 10_000)
+        XCTAssertEqual(inner.codec, .hevc)
+        XCTAssertEqual(inner.videoScaling, settings.videoScaling)
+        XCTAssertEqual(inner.innerVideo, settings.innerVideo)
+    }
+
+    @MainActor
+    func testStreamStartPicksTheProfileForTheScreenItStartsOnOnlyOnAHingedDevice() {
+        let (model, identityStore) = makeModel()
+        defer { identityStore.deleteAll() }
+        model.updateSettings(settingsWithDistinctScreens())
+        let outerPixels = CGSize(width: 2034, height: 1398)
+        let innerPixels = CGSize(width: 2852, height: 2006)
+
+        XCTAssertEqual(model.settingsForStream(nativePixels: innerPixels).fps, .fps30)
+        XCTAssertEqual(model.settingsForStream(nativePixels: innerPixels).resolution, .p1080)
+
+        model.hasHinge = true
+        XCTAssertEqual(model.settingsForStream(nativePixels: outerPixels).fps, .fps30)
+        XCTAssertEqual(model.settingsForStream(nativePixels: outerPixels).resolution, .p1080)
+        XCTAssertEqual(model.settingsForStream(nativePixels: innerPixels).fps, .fps120)
+        XCTAssertEqual(model.settingsForStream(nativePixels: innerPixels).resolution, .fullNative)
+    }
+
+    func testSavedSettingsWithoutAnInnerProfileBecomeBothProfiles() throws {
+        var legacy = StreamSettings.default
+        legacy.resolution = .p1440
+        legacy.fps = .fps120
+        legacy.bitrateKbps = 40_000
+        legacy.hasManualBitrateOverride = true
+        let encoded = try JSONEncoder().encode(legacy)
+        var object = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+        XCTAssertNotNil(object.removeValue(forKey: "innerVideo"))
+        defaults.set(try JSONSerialization.data(withJSONObject: object), forKey: SettingsStore.settingsKey)
+
+        let loaded = SettingsStore(defaults: defaults).loadSettings()
+
+        XCTAssertEqual(loaded.resolution, .p1440)
+        XCTAssertEqual(loaded.fps, .fps120)
+        XCTAssertEqual(loaded.innerVideo, loaded.video)
+        XCTAssertEqual(loaded.innerVideo.resolution, .p1440)
+        XCTAssertEqual(loaded.innerVideo.bitrateKbps, 40_000)
+        XCTAssertTrue(loaded.innerVideo.hasManualBitrateOverride)
+    }
+
+    func testBothProfilesSurviveASaveAndLoad() {
+        let store = SettingsStore(defaults: defaults)
+        var settings = settingsWithDistinctScreens()
+        settings.innerVideo.customWidth = 99_999
+        store.saveSettings(settings)
+
+        let loaded = store.loadSettings()
+
+        XCTAssertEqual(loaded.resolution, .p1080)
+        XCTAssertEqual(loaded.innerVideo.resolution, .fullNative)
+        XCTAssertEqual(loaded.innerVideo.bitrateKbps, 70_000)
+        XCTAssertEqual(loaded.innerVideo.customWidth, 7680)
+    }
+
+    @MainActor
+    func testScreenSizesUseTheLastSeenWindowPerScreenAndFallBackToThePanelWithANote() {
+        let (model, identityStore) = makeModel()
+        defer { identityStore.deleteAll() }
+        let insets = EdgeInsets(top: 50, leading: 0, bottom: 34, trailing: 0)
+
+        let unseen = model.screenSizes(for: .inner)
+        XCTAssertTrue(unseen.isEstimated)
+        let estimatedNative = ResolutionPreset.fullNative.dimensions(nativeSize: unseen.native, safeAreaSize: unseen.safeArea)
+        XCTAssertEqual(estimatedNative.width, 2852)
+        XCTAssertEqual(estimatedNative.height, 2006)
+
+        model.updateScene(StreamSceneMetrics(windowSize: CGSize(width: 678, height: 466), safeAreaInsets: insets, scale: 3))
+        let outer = model.screenSizes(for: .outer)
+        XCTAssertFalse(outer.isEstimated)
+        XCTAssertEqual(outer.native, CGSize(width: 2034, height: 1398))
+        XCTAssertEqual(outer.safeArea, CGSize(width: 2034, height: 1146))
+        XCTAssertTrue(model.screenSizes(for: .inner).isEstimated)
+
+        model.updateScene(StreamSceneMetrics(windowSize: CGSize(width: 951, height: 669), safeAreaInsets: insets, scale: 3))
+        XCTAssertEqual(model.screenSizes(for: .inner), StreamScreenSizes(native: CGSize(width: 2853, height: 2007), safeArea: CGSize(width: 2853, height: 1755)))
+        XCTAssertEqual(model.screenSizes(for: .outer).native, CGSize(width: 2034, height: 1398))
+    }
+
     func testHostsAndHiddenAppsPersistence() {
         let store = SettingsStore(defaults: defaults)
         let host = Host(
