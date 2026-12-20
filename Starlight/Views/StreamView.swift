@@ -49,25 +49,6 @@ struct StreamView: View {
         }
     }
 
-    private func refreshOrientation() {
-        let current = UIApplication.shared.connectedScenes
-            .compactMap { ($0 as? UIWindowScene)?.interfaceOrientation }
-            .first
-        switch current {
-        case .landscapeRight: bigCornersOnTop = true
-        case .landscapeLeft: bigCornersOnTop = false
-        default: break
-        }
-    }
-
-    private func refreshOrientationSoon() {
-        refreshOrientation()
-        Task {
-            try? await Task.sleep(for: .milliseconds(600))
-            refreshOrientation()
-        }
-    }
-
     private func disconnect(_ session: MoonlightSession) {
         guard !leaving else { return }
         leaving = true
@@ -335,14 +316,12 @@ struct StreamView: View {
             .onChange(of: deckMode) { _, mode in
                 showSoftwareKeyboard = StreamDeckPolicy.keyboardWanted(for: mode)
             }
-            .onReceive(NotificationCenter.default.publisher(for: UIDevice.orientationDidChangeNotification)) { _ in
-                refreshOrientationSoon()
-            }
-            .onChange(of: proxy.safeAreaInsets) { _, _ in
-                refreshOrientationSoon()
-            }
-            .onChange(of: proxy.size) { _, _ in
-                refreshOrientationSoon()
+            .background {
+                SceneOrientationProbe { orientation in
+                    if let top = StreamOrientationPolicy.bigCornersOnTop(interfaceOrientation: orientation) {
+                        bigCornersOnTop = top
+                    }
+                }
             }
             .onHingeChange { _, new in
                 hinge = new.hinge
@@ -353,8 +332,6 @@ struct StreamView: View {
             }
             .onAppear {
                 UIApplication.shared.isIdleTimerDisabled = true
-                UIDevice.current.beginGeneratingDeviceOrientationNotifications()
-                refreshOrientation()
                 let activeSession: MoonlightSession
                 if let existing = session {
                     activeSession = existing
@@ -400,7 +377,6 @@ struct StreamView: View {
             .onDisappear {
                 railDimTask?.cancel()
                 UIApplication.shared.isIdleTimerDisabled = false
-                UIDevice.current.endGeneratingDeviceOrientationNotifications()
                 StarlightAppDelegate.lockLandscape(false)
                 if let session, session.state != .idle {
                     session.disconnect()

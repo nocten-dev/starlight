@@ -42,6 +42,14 @@ enum StreamOrientationPolicy {
     static func mask(foldPresent: Bool) -> UIInterfaceOrientationMask {
         foldPresent ? [.portrait, .landscapeLeft, .landscapeRight] : [.landscapeLeft, .landscapeRight]
     }
+
+    static func bigCornersOnTop(interfaceOrientation: UIInterfaceOrientation) -> Bool? {
+        switch interfaceOrientation {
+        case .landscapeRight: true
+        case .landscapeLeft: false
+        default: nil
+        }
+    }
 }
 
 /// Top-level presented hosting controller for full-screen game streaming so UIKit
@@ -59,6 +67,14 @@ final class StreamHostingController<Content: View>: UIHostingController<Content>
         setNeedsUpdateOfHomeIndicatorAutoHidden()
         setNeedsUpdateOfScreenEdgesDeferringSystemGestures()
         setNeedsUpdateOfPrefersPointerLocked()
+    }
+
+    override func viewWillTransition(to size: CGSize, with coordinator: any UIViewControllerTransitionCoordinator) {
+        super.viewWillTransition(to: size, with: coordinator)
+        coordinator.animate(alongsideTransition: nil) { [weak self] _ in
+            guard let scene = self?.view.window?.windowScene else { return }
+            NotificationCenter.default.post(name: .streamSceneDidTransition, object: scene)
+        }
     }
 }
 
