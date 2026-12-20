@@ -1,5 +1,10 @@
-#include "Limelight.h"
-#include "PlatformCrypto.h"
+#ifndef CSTARLIGHT_BRIDGE_H
+#define CSTARLIGHT_BRIDGE_H
+
+#include <stdbool.h>
+#include <stdint.h>
+#include "../../../../../ThirdParty/moonlight-common-c/src/Limelight.h"
+#include "../../../../../ThirdParty/moonlight-common-c/src/PlatformCrypto.h"
 
 void starlight_set_log_bridge(void (*callback)(const char* message));
 void starlight_pack_hdr_metadata(const SS_HDR_METADATA* meta,
@@ -15,3 +20,4 @@ void starlight_make_hdr_metadata(uint16_t rx, uint16_t ry,
                                  uint16_t maxCll, uint16_t maxFall,
                                  SS_HDR_METADATA* outMeta);
 
+#endif

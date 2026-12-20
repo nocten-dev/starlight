@@ -18,63 +18,18 @@ settings:
     DEVELOPMENT_TEAM: ""
     ENABLE_USER_SCRIPT_SANDBOXING: YES
 
-targets:
-  MoonlightCommonC:
-    type: library.static
-    platform: iOS
-    sources:
-      - path: ThirdParty/moonlight-common-c/src
-        excludes:
-          - PlatformCrypto.c
-          - Pairing.c
-      - path: ThirdParty/moonlight-common-c/enet
-        includes:
-          - callbacks.c
-          - compress.c
-          - host.c
-          - list.c
-          - packet.c
-          - peer.c
-          - protocol.c
-          - unix.c
-      - path: ThirdParty/moonlight-common-c/nanors
-        includes:
-          - rs.c
-          - deps/obl/oblas_common.c
-          - deps/obl/oblas_lite.c
-    settings:
-      base:
-        CLANG_ENABLE_MODULES: NO
-        GCC_C_LANGUAGE_STANDARD: gnu11
-        HEADER_SEARCH_PATHS:
-          - "$(SRCROOT)/ThirdParty/moonlight-common-c/src"
-          - "$(SRCROOT)/ThirdParty/moonlight-common-c/enet/include"
-          - "$(SRCROOT)/ThirdParty/moonlight-common-c/nanors"
-          - "$(SRCROOT)/ThirdParty/moonlight-common-c/nanors/deps"
-          - "$(SRCROOT)/ThirdParty/moonlight-common-c/nanors/deps/obl"
-        GCC_PREPROCESSOR_DEFINITIONS:
-          - "$(inherited)"
-          - HAS_FCNTL=1
-          - HAS_IOCTL=1
-          - HAS_POLL=1
-          - HAS_GETADDRINFO=1
-          - HAS_GETNAMEINFO=1
-          - HAS_INET_PTON=1
-          - HAS_INET_NTOP=1
-          - HAS_MSGHDR_FLAGS=1
-          - HAS_SOCKLEN_T=1
-          - NDEBUG=1
-        OTHER_CFLAGS:
-          - "$(inherited)"
-          - -w
+packages:
+  StarlightCore:
+    path: .
 
+targets:
   Starlight:
     type: application
     platform: iOS
     sources:
       - path: Starlight
     dependencies:
-      - target: MoonlightCommonC
+      - package: StarlightCore
       - sdk: AVFoundation.framework
       - sdk: AudioToolbox.framework
       - sdk: CoreMedia.framework
@@ -112,10 +67,6 @@ targets:
         MARKETING_VERSION: "0.1.0"
         CURRENT_PROJECT_VERSION: "3"
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
-        SWIFT_OBJC_BRIDGING_HEADER: Starlight/Bridge/Starlight-Bridging-Header.h
-        HEADER_SEARCH_PATHS:
-          - "$(SRCROOT)/ThirdParty/moonlight-common-c/src"
-          - "$(SRCROOT)/Starlight/Bridge"
         SWIFT_STRICT_CONCURRENCY: complete
         CLANG_WARN_DOCUMENTATION_COMMENTS: NO
         GCC_C_LANGUAGE_STANDARD: gnu11
