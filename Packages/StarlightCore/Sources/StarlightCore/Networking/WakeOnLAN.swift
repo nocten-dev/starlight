@@ -1,10 +1,10 @@
 import Darwin
 import Foundation
 
-enum WakeOnLAN {
-    static let targetPorts: [UInt16] = [9, 47009, 47998, 47999, 48000, 48001, 48002, 48010]
+public enum WakeOnLAN {
+    public static let targetPorts: [UInt16] = [9, 47009, 47998, 47999, 48000, 48001, 48002, 48010]
 
-    static func parseMACAddress(_ mac: String) -> [UInt8]? {
+    public static func parseMACAddress(_ mac: String) -> [UInt8]? {
         let cleaned = mac.trimmingCharacters(in: .whitespacesAndNewlines)
         let parts = cleaned.split(whereSeparator: { $0 == ":" || $0 == "-" })
         guard parts.count == 6 else { return nil }
@@ -19,7 +19,7 @@ enum WakeOnLAN {
         return bytes
     }
 
-    static func magicPacket(macAddress: String) -> Data? {
+    public static func magicPacket(macAddress: String) -> Data? {
         guard let macBytes = parseMACAddress(macAddress) else { return nil }
         var packet = Data(capacity: 102)
         packet.append(contentsOf: repeatElement(UInt8(0xFF), count: 6))
@@ -33,7 +33,7 @@ enum WakeOnLAN {
     /// and may also reject subnet broadcasts with `EPERM`/`EACCES`. Always try unicast to
     /// the host's IP first, then best-effort directed subnet broadcasts from active IPv4
     /// interfaces (which work on routers/environments that allow directed broadcast).
-    static func targetAddresses(
+    public static func targetAddresses(
         for hostAddress: String,
         subnetBroadcasts: [String] = localSubnetBroadcastAddresses()
     ) -> [String] {
@@ -53,7 +53,7 @@ enum WakeOnLAN {
         return result
     }
 
-    static func localSubnetBroadcastAddresses() -> [String] {
+    public static func localSubnetBroadcastAddresses() -> [String] {
         var ifaddr: UnsafeMutablePointer<ifaddrs>?
         guard getifaddrs(&ifaddr) == 0, let first = ifaddr else {
             return []
@@ -96,7 +96,7 @@ enum WakeOnLAN {
         return broadcasts
     }
 
-    static func wake(host: Host) async -> Bool {
+    public static func wake(host: Host) async -> Bool {
         guard let mac = host.macAddress, let payload = magicPacket(macAddress: mac) else {
             return false
         }

@@ -1,6 +1,6 @@
 import Foundation
 
-enum StreamError: LocalizedError, Equatable, Sendable {
+public enum StreamError: LocalizedError, Equatable, Sendable {
     case hostOffline(hostName: String)
     case notPaired(hostName: String)
     case portsBlocked(detail: String?)
@@ -13,7 +13,7 @@ enum StreamError: LocalizedError, Equatable, Sendable {
     case serverError(code: Int, message: String)
     case cancelled
 
-    var title: String {
+    public var title: String {
         switch self {
         case .hostOffline:
             return "Host Offline"
@@ -34,7 +34,7 @@ enum StreamError: LocalizedError, Equatable, Sendable {
         }
     }
 
-    var errorDescription: String? {
+    public var errorDescription: String? {
         switch self {
         case .hostOffline(let hostName):
             return "\(hostName) could not be reached. Check that the PC is awake, Sunshine or Moonshine is running, and both devices are on the same network."
@@ -67,7 +67,7 @@ enum StreamError: LocalizedError, Equatable, Sendable {
         }
     }
 
-    static func from(moonlightStage: Int32, errorCode: Int32, hostName: String) -> StreamError {
+    public static func from(moonlightStage: Int32, errorCode: Int32, hostName: String) -> StreamError {
         let stageName = String(cString: LiGetStageName(moonlightStage))
         switch moonlightStage {
         case STAGE_NAME_RESOLUTION:
@@ -85,7 +85,7 @@ enum StreamError: LocalizedError, Equatable, Sendable {
         }
     }
 
-    static func from(terminationCode: Int32) -> StreamError {
+    public static func from(terminationCode: Int32) -> StreamError {
         if terminationCode == ML_ERROR_GRACEFUL_TERMINATION {
             return .streamEnded(reason: "The host closed the session.")
         }

@@ -3,8 +3,8 @@ import CryptoKit
 import Foundation
 import Security
 
-enum PairingCrypto {
-    static func deriveAESKey(salt: Data, pin: String) -> Data {
+public enum PairingCrypto {
+    public static func deriveAESKey(salt: Data, pin: String) -> Data {
         var input = Data(capacity: salt.count + pin.utf8.count)
         input.append(salt)
         input.append(Data(pin.utf8))
@@ -12,15 +12,15 @@ enum PairingCrypto {
         return Data(digest.prefix(16))
     }
 
-    static func aesECBEncrypt(key: Data, plaintext: Data) throws -> Data {
+    public static func aesECBEncrypt(key: Data, plaintext: Data) throws -> Data {
         try aesECB(operation: CCOperation(kCCEncrypt), key: key, input: plaintext)
     }
 
-    static func aesECBDecrypt(key: Data, ciphertext: Data) throws -> Data {
+    public static func aesECBDecrypt(key: Data, ciphertext: Data) throws -> Data {
         try aesECB(operation: CCOperation(kCCDecrypt), key: key, input: ciphertext)
     }
 
-    static func computeChallengeHash(challenge: Data, certSignature: Data, secret: Data) -> Data {
+    public static func computeChallengeHash(challenge: Data, certSignature: Data, secret: Data) -> Data {
         var input = Data(capacity: challenge.count + certSignature.count + secret.count)
         input.append(challenge)
         input.append(certSignature)
@@ -28,7 +28,7 @@ enum PairingCrypto {
         return Data(SHA256.hash(data: input))
     }
 
-    static func constantTimeEqual(_ lhs: Data, _ rhs: Data) -> Bool {
+    public static func constantTimeEqual(_ lhs: Data, _ rhs: Data) -> Bool {
         guard lhs.count == rhs.count else { return false }
         var diff: UInt8 = 0
         for (a, b) in zip(lhs, rhs) {
@@ -37,7 +37,7 @@ enum PairingCrypto {
         return diff == 0
     }
 
-    static func generateRandomBytes(count: Int) throws -> Data {
+    public static func generateRandomBytes(count: Int) throws -> Data {
         guard count > 0 else { return Data() }
         var bytes = Data(count: count)
         let status = bytes.withUnsafeMutableBytes { ptr -> OSStatus in
@@ -50,7 +50,7 @@ enum PairingCrypto {
         return bytes
     }
 
-    static func generatePIN() -> String {
+    public static func generatePIN() -> String {
         var value: UInt32 = 0
         let status = withUnsafeMutableBytes(of: &value) { ptr -> OSStatus in
             guard let base = ptr.baseAddress else { return errSecParam }
@@ -62,7 +62,7 @@ enum PairingCrypto {
         return String(format: "%04u", value % 10_000)
     }
 
-    static func hexEncode(_ data: Data) -> String {
+    public static func hexEncode(_ data: Data) -> String {
         let digits = Array("0123456789abcdef".utf8)
         var out = [UInt8]()
         out.reserveCapacity(data.count * 2)
@@ -73,7 +73,7 @@ enum PairingCrypto {
         return String(decoding: out, as: UTF8.self)
     }
 
-    static func hexDecode(_ string: String) -> Data? {
+    public static func hexDecode(_ string: String) -> Data? {
         let trimmed = string.trimmingCharacters(in: .whitespacesAndNewlines)
         guard trimmed.count % 2 == 0 else { return nil }
         let bytes = Array(trimmed.utf8)
@@ -89,7 +89,7 @@ enum PairingCrypto {
         return result
     }
 
-    static func pemToDER(_ pem: String) throws -> Data {
+    public static func pemToDER(_ pem: String) throws -> Data {
         let base64 = pem
             .split(whereSeparator: \.isNewline)
             .filter { !$0.hasPrefix("-----") }
@@ -100,14 +100,14 @@ enum PairingCrypto {
         return der
     }
 
-    static func derToPEM(_ der: Data, label: String = "CERTIFICATE") -> String {
+    public static func derToPEM(_ der: Data, label: String = "CERTIFICATE") -> String {
         let base64 = der.base64EncodedString(options: [.lineLength64Characters, .endLineWithLineFeed])
         return "-----BEGIN \(label)-----\n\(base64)\n-----END \(label)-----\n"
     }
 
     /// Extracts the raw signature bytes from an X.509 certificate's trailing BIT STRING,
     /// matching OpenSSL's X509_get0_signature / ASN1_STRING_get0_data.
-    static func extractX509Signature(fromDER der: Data) throws -> Data {
+    public static func extractX509Signature(fromDER der: Data) throws -> Data {
         var reader = DERReader(data: der)
         let certSeq = try reader.readTLV(expectedTag: 0x30)
         var inner = DERReader(data: certSeq)
@@ -120,7 +120,7 @@ enum PairingCrypto {
         return Data(bitString.dropFirst())
     }
 
-    static func signSecret(_ secret: Data, with privateKey: SecKey) throws -> Data {
+    public static func signSecret(_ secret: Data, with privateKey: SecKey) throws -> Data {
         var error: Unmanaged<CFError>?
         guard let sig = SecKeyCreateSignature(
             privateKey,
@@ -133,7 +133,7 @@ enum PairingCrypto {
         return sig as Data
     }
 
-    static func verifySignature(
+    public static func verifySignature(
         _ signature: Data,
         over data: Data,
         usingCertificateDER certDER: Data

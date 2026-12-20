@@ -1,30 +1,30 @@
 import Foundation
 
-struct Host: Identifiable, Codable, Hashable, Sendable {
-    var id: UUID
-    var name: String
-    var hasCustomName: Bool
-    var address: String
-    var httpPort: Int
-    var httpsPort: Int
-    var uniqueId: String?
-    var macAddress: String?
-    var serverCertPEM: String?
-    var appVersion: String?
-    var gfeVersion: String?
-    var serverCodecModeSupport: Int
-    var isPaired: Bool
-    var currentGameId: Int
-    var state: HostReachability
-    var alternateAddresses: [HostAddress]
+public struct Host: Identifiable, Codable, Hashable, Sendable {
+    public var id: UUID
+    public var name: String
+    public var hasCustomName: Bool
+    public var address: String
+    public var httpPort: Int
+    public var httpsPort: Int
+    public var uniqueId: String?
+    public var macAddress: String?
+    public var serverCertPEM: String?
+    public var appVersion: String?
+    public var gfeVersion: String?
+    public var serverCodecModeSupport: Int
+    public var isPaired: Bool
+    public var currentGameId: Int
+    public var state: HostReachability
+    public var alternateAddresses: [HostAddress]
 
-    enum HostReachability: String, Codable, Hashable, Sendable {
+    public enum HostReachability: String, Codable, Hashable, Sendable {
         case unknown
         case online
         case offline
     }
 
-    init(
+    public init(
         id: UUID = UUID(),
         name: String,
         hasCustomName: Bool = false,
@@ -60,7 +60,7 @@ struct Host: Identifiable, Codable, Hashable, Sendable {
         self.alternateAddresses = alternateAddresses
     }
 
-    init(from decoder: Decoder) throws {
+    public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(UUID.self, forKey: .id)
         name = try c.decode(String.self, forKey: .name)
@@ -80,7 +80,7 @@ struct Host: Identifiable, Codable, Hashable, Sendable {
         alternateAddresses = try c.decodeIfPresent([HostAddress].self, forKey: .alternateAddresses) ?? []
     }
 
-    var displayAddress: String {
+    public var displayAddress: String {
         if httpPort == 47989 {
             return address
         }
@@ -88,22 +88,34 @@ struct Host: Identifiable, Codable, Hashable, Sendable {
     }
 }
 
-struct DiscoveredHost: Identifiable, Hashable, Sendable {
-    let id: String
-    let name: String
-    let address: String
-    let port: Int
+public struct DiscoveredHost: Identifiable, Hashable, Sendable {
+    public let id: String
+    public let name: String
+    public let address: String
+    public let port: Int
+
+    public init(id: String, name: String, address: String, port: Int) {
+        self.id = id
+        self.name = name
+        self.address = address
+        self.port = port
+    }
 }
 
-struct HostAddress: Codable, Hashable, Sendable {
-    var address: String
-    var port: Int
+public struct HostAddress: Codable, Hashable, Sendable {
+    public var address: String
+    public var port: Int
 
-    var key: String {
+    public init(address: String, port: Int) {
+        self.address = address
+        self.port = port
+    }
+
+    public var key: String {
         "\(address.lowercased()):\(port)"
     }
 
-    var isLocal: Bool {
+    public var isLocal: Bool {
         let value = address.lowercased()
         if value.hasSuffix(".local") || value.hasSuffix(".lan") || value.hasSuffix(".home.arpa") {
             return true
@@ -123,7 +135,7 @@ struct HostAddress: Codable, Hashable, Sendable {
     }
 }
 
-extension Host {
+public extension Host {
     var primaryEndpoint: HostAddress {
         HostAddress(address: address, port: httpPort)
     }

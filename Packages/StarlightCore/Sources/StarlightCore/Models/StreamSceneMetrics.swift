@@ -1,19 +1,20 @@
-import SwiftUI
+import CoreGraphics
+import Foundation
 
-enum StreamScreen: String, CaseIterable, Identifiable, Sendable {
+public enum StreamScreen: String, CaseIterable, Identifiable, Sendable {
     case outer
     case inner
 
-    var id: String { rawValue }
+    public var id: String { rawValue }
 
-    var title: String {
+    public var title: String {
         switch self {
         case .outer: return "Outer Screen"
         case .inner: return "Inner Screen"
         }
     }
 
-    var panelPixels: CGSize {
+    public var panelPixels: CGSize {
         switch self {
         case .outer: return CGSize(width: 1398, height: 2034)
         case .inner: return CGSize(width: 2007, height: 2853)
@@ -21,14 +22,14 @@ enum StreamScreen: String, CaseIterable, Identifiable, Sendable {
     }
 
     // corner radii come from the iPhone Duo device profile in CoreSimulator (capabilities.plist, displays[].cornerRadius*, in points, at 3x): the outer panel has 59 on its two right corners and 8 on its two left corners in native portrait, the inner panel 55 on all four. in a landscape window the two 59pt corners are on the top edge or on the bottom edge depending on how the phone is held (device landscapeLeft puts them on top). the simulator reports an 84pt landscape inset on a short side of the outer panel, but on the hardware the camera is on the same long edge as the two big corners, so the outer panel is laid out from the orientation and its side insets are ignored (0 here). the inner panel has no landscape insets on the simulator either.
-    var cornerRadiusPixels: CGFloat {
+    public var cornerRadiusPixels: CGFloat {
         switch self {
         case .outer: return 59 * 3
         case .inner: return 55 * 3
         }
     }
 
-    func cornerRadiiPixels(bigCornersOnTop: Bool) -> StreamCornerRadii {
+    public func cornerRadiiPixels(bigCornersOnTop: Bool) -> StreamCornerRadii {
         switch self {
         case .outer:
             let big: CGFloat = 59 * 3
@@ -42,13 +43,13 @@ enum StreamScreen: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
-    var landscapeSideInsetsPixels: (camera: CGFloat, opposite: CGFloat) {
+    public var landscapeSideInsetsPixels: (camera: CGFloat, opposite: CGFloat) {
         switch self {
         case .outer, .inner: return (0, 0)
         }
     }
 
-    var tableMetrics: StreamSceneMetrics {
+    public var tableMetrics: StreamSceneMetrics {
         let sides = landscapeSideInsetsPixels
         return StreamSceneMetrics(
             nativePixels: CGSize(width: panelPixels.height, height: panelPixels.width),
@@ -57,76 +58,82 @@ enum StreamScreen: String, CaseIterable, Identifiable, Sendable {
         )
     }
 
-    func accepts(_ metrics: StreamSceneMetrics) -> Bool {
+    public func accepts(_ metrics: StreamSceneMetrics) -> Bool {
         let panel = tableMetrics.nativePixels
         return metrics.isLandscape
             && abs(metrics.nativePixels.width - panel.width) <= 4
             && abs(metrics.nativePixels.height - panel.height) <= 4
     }
 
-    static func classify(nativePixels: CGSize) -> StreamScreen {
+    public static func classify(nativePixels: CGSize) -> StreamScreen {
         let longSide = max(nativePixels.width, nativePixels.height)
         let midpoint = (outer.panelPixels.height + inner.panelPixels.height) / 2
         return longSide >= midpoint ? .inner : .outer
     }
 }
 
-struct StreamScreenSizes: Equatable, Sendable {
-    let native: CGSize
-    let safeArea: CGSize
+public struct StreamScreenSizes: Equatable, Sendable {
+    public let native: CGSize
+    public let safeArea: CGSize
 
-    init(screen: StreamScreen, seen: StreamSceneMetrics?) {
+    public init(screen: StreamScreen, seen: StreamSceneMetrics?) {
         native = screen.panelPixels
         safeArea = (seen ?? screen.tableMetrics).safeRect(screen: screen).rect.size
     }
 
-    init(native: CGSize, safeArea: CGSize) {
+    public init(native: CGSize, safeArea: CGSize) {
         self.native = native
         self.safeArea = safeArea
     }
 }
 
-struct StreamCornerRadii: Equatable, Sendable {
-    var topLeading: CGFloat = 0
-    var topTrailing: CGFloat = 0
-    var bottomLeading: CGFloat = 0
-    var bottomTrailing: CGFloat = 0
+public struct StreamCornerRadii: Equatable, Sendable {
+    public var topLeading: CGFloat = 0
+    public var topTrailing: CGFloat = 0
+    public var bottomLeading: CGFloat = 0
+    public var bottomTrailing: CGFloat = 0
+
+    public init(topLeading: CGFloat = 0, topTrailing: CGFloat = 0, bottomLeading: CGFloat = 0, bottomTrailing: CGFloat = 0) {
+        self.topLeading = topLeading
+        self.topTrailing = topTrailing
+        self.bottomLeading = bottomLeading
+        self.bottomTrailing = bottomTrailing
+    }
 }
 
-enum StreamStripEdge: Equatable, Sendable {
+public enum StreamStripEdge: Equatable, Sendable {
     case leading
     case trailing
     case top
     case bottom
 
-    var isSide: Bool { self == .leading || self == .trailing }
+    public var isSide: Bool { self == .leading || self == .trailing }
 }
 
-struct StreamSafeRect: Equatable, Sendable {
-    var rect: CGRect
-    var strip: CGRect?
-    var edge: StreamStripEdge?
+public struct StreamSafeRect: Equatable, Sendable {
+    public var rect: CGRect
+    public var strip: CGRect?
+    public var edge: StreamStripEdge?
+
+    public init(rect: CGRect, strip: CGRect? = nil, edge: StreamStripEdge? = nil) {
+        self.rect = rect
+        self.strip = strip
+        self.edge = edge
+    }
 }
 
-struct StreamSceneMetrics: Equatable, Sendable, Codable {
-    let nativePixels: CGSize
-    let leadingInsetPixels: CGFloat
-    let trailingInsetPixels: CGFloat
-    let scale: CGFloat
+public struct StreamSceneMetrics: Equatable, Sendable, Codable {
+    public let nativePixels: CGSize
+    public let leadingInsetPixels: CGFloat
+    public let trailingInsetPixels: CGFloat
+    public let scale: CGFloat
 
-    var isLandscape: Bool { nativePixels.width >= nativePixels.height }
+    public var isLandscape: Bool { nativePixels.width >= nativePixels.height }
 
-    init(nativePixels: CGSize, leadingInsetPixels: CGFloat, trailingInsetPixels: CGFloat, scale: CGFloat = 3) {
+    public init(nativePixels: CGSize, leadingInsetPixels: CGFloat, trailingInsetPixels: CGFloat, scale: CGFloat = 3) {
         self.nativePixels = nativePixels
         self.leadingInsetPixels = leadingInsetPixels
         self.trailingInsetPixels = trailingInsetPixels
-        self.scale = scale
-    }
-
-    init(windowSize: CGSize, safeAreaInsets: EdgeInsets, scale: CGFloat) {
-        nativePixels = CGSize(width: windowSize.width * scale, height: windowSize.height * scale)
-        leadingInsetPixels = safeAreaInsets.leading * scale
-        trailingInsetPixels = safeAreaInsets.trailing * scale
         self.scale = scale
     }
 
@@ -134,7 +141,7 @@ struct StreamSceneMetrics: Equatable, Sendable, Codable {
         case nativePixels, leadingInsetPixels, trailingInsetPixels, scale
     }
 
-    init(from decoder: Decoder) throws {
+    public init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         nativePixels = try values.decode(CGSize.self, forKey: .nativePixels)
         leadingInsetPixels = try values.decode(CGFloat.self, forKey: .leadingInsetPixels)
@@ -142,9 +149,9 @@ struct StreamSceneMetrics: Equatable, Sendable, Codable {
         scale = try values.decodeIfPresent(CGFloat.self, forKey: .scale) ?? 3
     }
 
-    var railWidthPixels: CGFloat { StreamRailMetrics.width * scale }
+    public var railWidthPixels: CGFloat { StreamRailMetrics.width * scale }
 
-    func safeRect(screen: StreamScreen?, bigCornersOnTop: Bool = false) -> StreamSafeRect {
+    public func safeRect(screen: StreamScreen?, bigCornersOnTop: Bool = false) -> StreamSafeRect {
         if screen == .outer, isLandscape {
             return barSafeRect(screen: .outer, bigCornersOnTop: bigCornersOnTop)
         }
@@ -196,11 +203,11 @@ struct StreamSceneMetrics: Equatable, Sendable, Codable {
         return StreamSafeRect(rect: rect, strip: strip, edge: bigCornersOnTop ? .top : .bottom)
     }
 
-    static func cornerClearance(radius: CGFloat) -> CGFloat {
+    public static func cornerClearance(radius: CGFloat) -> CGFloat {
         radius * (1 - 1 / 2.0.squareRoot())
     }
 
-    func safeAreaPixels(cornerRadiusPixels radius: CGFloat) -> CGSize {
+    public func safeAreaPixels(cornerRadiusPixels radius: CGFloat) -> CGSize {
         let clearance = Self.cornerClearance(radius: radius)
         let horizontalLoss = isLandscape
             ? max(leadingInsetPixels, clearance) + max(trailingInsetPixels, clearance)
@@ -209,13 +216,5 @@ struct StreamSceneMetrics: Equatable, Sendable, Codable {
             width: max(0, nativePixels.width - horizontalLoss),
             height: max(0, nativePixels.height - 2 * clearance)
         )
-    }
-
-    init(sizeInsideSafeArea size: CGSize, safeAreaInsets: EdgeInsets, scale: CGFloat) {
-        let window = CGSize(
-            width: size.width + safeAreaInsets.leading + safeAreaInsets.trailing,
-            height: size.height + safeAreaInsets.top + safeAreaInsets.bottom
-        )
-        self.init(windowSize: window, safeAreaInsets: safeAreaInsets, scale: scale)
     }
 }

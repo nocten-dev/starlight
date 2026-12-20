@@ -1,15 +1,15 @@
 import Foundation
 
-struct NetworkTestResult: Equatable, Sendable {
-    enum Outcome: Equatable, Sendable {
+public struct NetworkTestResult: Equatable, Sendable {
+    public enum Outcome: Equatable, Sendable {
         case allPortsOpen
         case portsBlocked(portList: String)
         case inconclusive
     }
 
-    let outcome: Outcome
+    public let outcome: Outcome
 
-    var title: String {
+    public var title: String {
         switch outcome {
         case .allPortsOpen:
             return "Network Ready"
@@ -20,7 +20,7 @@ struct NetworkTestResult: Equatable, Sendable {
         }
     }
 
-    var summary: String {
+    public var summary: String {
         switch outcome {
         case .allPortsOpen:
             return "All GameStream and Sunshine ports are reachable on this network."
@@ -31,7 +31,7 @@ struct NetworkTestResult: Equatable, Sendable {
         }
     }
 
-    static func interpret(resultFlags: UInt32) -> NetworkTestResult {
+    public static func interpret(resultFlags: UInt32) -> NetworkTestResult {
         if resultFlags == 0 {
             return NetworkTestResult(outcome: .allPortsOpen)
         }
@@ -46,12 +46,12 @@ struct NetworkTestResult: Equatable, Sendable {
     }
 }
 
-enum NetworkTester {
-    static let testServerHost = "ios.conntest.moonlight-stream.org"
-    static let referencePort: UInt16 = 443
-    static let helpURL = URL(string: "https://github.com/moonlight-stream/moonlight-docs/wiki/Troubleshooting")!
+public enum NetworkTester {
+    public static let testServerHost = "ios.conntest.moonlight-stream.org"
+    public static let referencePort: UInt16 = 443
+    public static let helpURL = URL(string: "https://github.com/moonlight-stream/moonlight-docs/wiki/Troubleshooting")!
 
-    static func run() async -> NetworkTestResult {
+    public static func run() async -> NetworkTestResult {
         await withCheckedContinuation { continuation in
             DispatchQueue.global(qos: .userInitiated).async {
                 let flags = testServerHost.withCString { hostPtr in

@@ -1,15 +1,5 @@
 import SwiftUI
 
-enum OnScreenControlsSlotResolver {
-    static func resolve(physicalMask: UInt16, multiController: Bool) -> (slot: UInt8, activeMask: UInt16) {
-        guard multiController else {
-            return (0, physicalMask | 1)
-        }
-        let freeSlot = (UInt8(0)..<UInt8(16)).first { (physicalMask & (1 << $0)) == 0 } ?? 0
-        return (freeSlot, physicalMask | (1 << freeSlot))
-    }
-}
-
 enum OnScreenControlsStyle: Equatable, Sendable {
     case overlay
     case portraitDeck

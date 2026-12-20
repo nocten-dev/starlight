@@ -4,22 +4,22 @@ import CoreVideo
 import Foundation
 import VideoToolbox
 
-struct VideoMetricsSnapshot: Sendable {
-    let width: Int
-    let height: Int
-    let codecName: String
-    let receivedFPS: Double
-    let renderedFPS: Double
-    let decodeLatencyMs: Double
-    let droppedFrames: Int
-    let totalFrames: Int
-    let isHDRActive: Bool
-    let isSlowConnection: Bool
+public struct VideoMetricsSnapshot: Sendable {
+    public let width: Int
+    public let height: Int
+    public let codecName: String
+    public let receivedFPS: Double
+    public let renderedFPS: Double
+    public let decodeLatencyMs: Double
+    public let droppedFrames: Int
+    public let totalFrames: Int
+    public let isHDRActive: Bool
+    public let isSlowConnection: Bool
 }
 
-enum HDRMetadataPacker {
+public enum HDRMetadataPacker {
     /// Packs SS_HDR_METADATA into big-endian SMPTE ST 2086 MasteringDisplayColorVolume (24 bytes, GBR order).
-    static func masteringDisplayColorVolume(from meta: SS_HDR_METADATA) -> Data? {
+    public static func masteringDisplayColorVolume(from meta: SS_HDR_METADATA) -> Data? {
         var m = meta
         var mdcv = [UInt8](repeating: 0, count: 24)
         var cll = [UInt8](repeating: 0, count: 4)
@@ -30,7 +30,7 @@ enum HDRMetadataPacker {
     }
 
     /// Packs SS_HDR_METADATA into big-endian ContentLightLevelInfo (4 bytes).
-    static func contentLightLevelInfo(from meta: SS_HDR_METADATA) -> Data? {
+    public static func contentLightLevelInfo(from meta: SS_HDR_METADATA) -> Data? {
         var m = meta
         var mdcv = [UInt8](repeating: 0, count: 24)
         var cll = [UInt8](repeating: 0, count: 4)
@@ -41,7 +41,7 @@ enum HDRMetadataPacker {
     }
 }
 
-final class VideoDecoder: @unchecked Sendable {
+public final class VideoDecoder: @unchecked Sendable {
     private let lock = NSLock()
     private var synchronizer: AVSampleBufferRenderSynchronizer?
     private var videoReceiver: AVSampleBufferVideoRenderer.Receiver?
@@ -74,13 +74,15 @@ final class VideoDecoder: @unchecked Sendable {
 
     private var _onMetrics: (@Sendable (VideoMetricsSnapshot) -> Void)?
 
-    var onMetrics: (@Sendable (VideoMetricsSnapshot) -> Void)? {
+    public var onMetrics: (@Sendable (VideoMetricsSnapshot) -> Void)? {
         get { lock.withLock { _onMetrics } }
         set { lock.withLock { _onMetrics = newValue } }
     }
 
+    public init() {}
+
     @MainActor
-    func attach(displayLayer: AVSampleBufferDisplayLayer?) {
+    public func attach(displayLayer: AVSampleBufferDisplayLayer?) {
         lock.lock()
         if attachedLayer === displayLayer {
             let currentHDR = hdrEnabled
@@ -106,7 +108,7 @@ final class VideoDecoder: @unchecked Sendable {
         lock.unlock()
     }
 
-    func setFramePacing(_ mode: FramePacingMode) {
+    public func setFramePacing(_ mode: FramePacingMode) {
         lock.lock()
         if framePacing != mode {
             framePacing = mode
@@ -115,7 +117,7 @@ final class VideoDecoder: @unchecked Sendable {
         lock.unlock()
     }
 
-    func setHDRMode(enabled: Bool) {
+    public func setHDRMode(enabled: Bool) {
         var meta = SS_HDR_METADATA()
         let hasMetadata = enabled && LiGetHdrMetadata(&meta)
         let newMDCV = hasMetadata ? HDRMetadataPacker.masteringDisplayColorVolume(from: meta) : nil
@@ -145,7 +147,7 @@ final class VideoDecoder: @unchecked Sendable {
         }
     }
 
-    func setup(videoFormat: Int32, width: Int32, height: Int32) -> Int32 {
+    public func setup(videoFormat: Int32, width: Int32, height: Int32) -> Int32 {
         let oldSession: VTDecompressionSession? = lock.withLock {
             let previous = teardownLocked()
             self.videoFormat = videoFormat
@@ -167,14 +169,14 @@ final class VideoDecoder: @unchecked Sendable {
         return 0
     }
 
-    func cleanup() {
+    public func cleanup() {
         let oldSession = lock.withLock {
             teardownLocked()
         }
         Self.invalidateSessionUnlocked(oldSession)
     }
 
-    func submitDecodeUnit(_ decodeUnit: UnsafeMutablePointer<DECODE_UNIT>) -> Int32 {
+    public func submitDecodeUnit(_ decodeUnit: UnsafeMutablePointer<DECODE_UNIT>) -> Int32 {
         let du = decodeUnit.pointee
         let isAV1 = (lock.withLock { videoFormat } & VIDEO_FORMAT_MASK_AV1) != 0
 
@@ -760,7 +762,7 @@ final class VideoDecoder: @unchecked Sendable {
         return oldSession
     }
 
-    static func splitAnnexBNALUs(_ data: Data) -> [Data] {
+    public static func splitAnnexBNALUs(_ data: Data) -> [Data] {
         let bytes = Array(data)
         let count = bytes.count
         var nalus: [Data] = []

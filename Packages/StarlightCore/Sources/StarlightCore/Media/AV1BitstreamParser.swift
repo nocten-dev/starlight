@@ -1,25 +1,25 @@
 import CoreMedia
 import Foundation
 
-struct AV1SequenceHeaderInfo: Equatable, Sendable {
-    let seqProfile: UInt8
-    let seqLevelIdx0: UInt8
-    let seqTier0: UInt8
-    let highBitdepth: Bool
-    let twelveBit: Bool
-    let monochrome: Bool
-    let chromaSubsamplingX: UInt8
-    let chromaSubsamplingY: UInt8
-    let chromaSamplePosition: UInt8
-    let bitDepth: Int
-    let colorPrimaries: UInt8
-    let transferCharacteristics: UInt8
-    let matrixCoefficients: UInt8
-    let colorRangeFull: Bool
-    let sequenceHeaderOBU: Data
+public struct AV1SequenceHeaderInfo: Equatable, Sendable {
+    public let seqProfile: UInt8
+    public let seqLevelIdx0: UInt8
+    public let seqTier0: UInt8
+    public let highBitdepth: Bool
+    public let twelveBit: Bool
+    public let monochrome: Bool
+    public let chromaSubsamplingX: UInt8
+    public let chromaSubsamplingY: UInt8
+    public let chromaSamplePosition: UInt8
+    public let bitDepth: Int
+    public let colorPrimaries: UInt8
+    public let transferCharacteristics: UInt8
+    public let matrixCoefficients: UInt8
+    public let colorRangeFull: Bool
+    public let sequenceHeaderOBU: Data
 
     /// Builds an ISO BMFF av1C Codec Configuration Box (4-byte header + raw Sequence Header OBU).
-    func makeAV1CBox() -> Data {
+    public func makeAV1CBox() -> Data {
         var box = Data(capacity: 4 + sequenceHeaderOBU.count)
         // Byte 0: marker (1) = 1, version (7) = 1
         box.append(0x81)
@@ -43,11 +43,11 @@ struct AV1SequenceHeaderInfo: Equatable, Sendable {
     }
 }
 
-enum AV1BitstreamParser {
+public enum AV1BitstreamParser {
     private static let obuTypeSequenceHeader: UInt8 = 1
 
     /// Scans an AV1 frame for an OBU_SEQUENCE_HEADER and parses its profile, bit depth, and color metadata.
-    static func parseSequenceHeader(from frameData: Data) -> AV1SequenceHeaderInfo? {
+    public static func parseSequenceHeader(from frameData: Data) -> AV1SequenceHeaderInfo? {
         let bytes = Array(frameData)
         var offset = 0
 

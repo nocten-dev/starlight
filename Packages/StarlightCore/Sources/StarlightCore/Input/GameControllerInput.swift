@@ -2,11 +2,13 @@ import CoreHaptics
 import Foundation
 import GameController
 
-struct ControllerSlotTable<ID: Hashable> {
-    private(set) var slotById: [ID: UInt8] = [:]
-    private(set) var membersBySlot: [UInt8: [ID]] = [:]
+public struct ControllerSlotTable<ID: Hashable> {
+    public private(set) var slotById: [ID: UInt8] = [:]
+    public private(set) var membersBySlot: [UInt8: [ID]] = [:]
 
-    mutating func attach(_ id: ID, multiController: Bool, reservedSlots: UInt16 = 0) -> (slot: UInt8, isFirstInSlot: Bool)? {
+    public init() {}
+
+    public mutating func attach(_ id: ID, multiController: Bool, reservedSlots: UInt16 = 0) -> (slot: UInt8, isFirstInSlot: Bool)? {
         if let existing = slotById[id] {
             return (existing, false)
         }
@@ -26,7 +28,7 @@ struct ControllerSlotTable<ID: Hashable> {
         return (slot, wasEmpty)
     }
 
-    mutating func detach(_ id: ID) -> (slot: UInt8, slotEmptied: Bool, newPrimary: ID?)? {
+    public mutating func detach(_ id: ID) -> (slot: UInt8, slotEmptied: Bool, newPrimary: ID?)? {
         guard let slot = slotById.removeValue(forKey: id) else { return nil }
         var members = membersBySlot[slot] ?? []
         members.removeAll { $0 == id }
@@ -39,11 +41,11 @@ struct ControllerSlotTable<ID: Hashable> {
         }
     }
 
-    func primaryId(for slot: UInt8) -> ID? {
+    public func primaryId(for slot: UInt8) -> ID? {
         membersBySlot[slot]?.first
     }
 
-    var activeMask: UInt16 {
+    public var activeMask: UInt16 {
         var mask: UInt16 = 0
         for (slot, members) in membersBySlot where !members.isEmpty && slot < 16 {
             mask |= (1 << slot)
@@ -51,17 +53,19 @@ struct ControllerSlotTable<ID: Hashable> {
         return mask
     }
 
-    var connectedCount: Int {
+    public var connectedCount: Int {
         slotById.count
     }
 
-    mutating func removeAll() {
+    public mutating func removeAll() {
         slotById.removeAll()
         membersBySlot.removeAll()
     }
 }
 
-final class GameControllerInput: @unchecked Sendable {
+public final class GameControllerInput: @unchecked Sendable {
+    public init() {}
+
     private enum HapticLocalityKey: Hashable {
         case primary
         case leftTrigger
@@ -195,24 +199,24 @@ final class GameControllerInput: @unchecked Sendable {
     private var swapABXY = false
     private var reservedSlots: UInt16 = 0
 
-    func setReservedSlots(_ mask: UInt16) {
+    public func setReservedSlots(_ mask: UInt16) {
         lock.lock()
         reservedSlots = mask
         lock.unlock()
     }
 
-    var onExitCombo: (@Sendable () -> Void)?
-    var onControllerCountChanged: (@Sendable (Int, UInt16) -> Void)?
-    var onGamepadInputActivity: (@Sendable () -> Void)?
+    public var onExitCombo: (@Sendable () -> Void)?
+    public var onControllerCountChanged: (@Sendable (Int, UInt16) -> Void)?
+    public var onGamepadInputActivity: (@Sendable () -> Void)?
 
-    func configure(multiController: Bool, swapABXY: Bool) {
+    public func configure(multiController: Bool, swapABXY: Bool) {
         lock.lock()
         self.multiController = multiController
         self.swapABXY = swapABXY
         lock.unlock()
     }
 
-    func start() {
+    public func start() {
         lock.lock()
         guard !isActive else {
             lock.unlock()
@@ -260,7 +264,7 @@ final class GameControllerInput: @unchecked Sendable {
         }
     }
 
-    func stop() {
+    public func stop() {
         lock.lock()
         guard isActive else {
             lock.unlock()
@@ -302,7 +306,7 @@ final class GameControllerInput: @unchecked Sendable {
         }
     }
 
-    func rumble(controllerNumber: UInt16, lowFreqMotor: UInt16, highFreqMotor: UInt16) {
+    public func rumble(controllerNumber: UInt16, lowFreqMotor: UInt16, highFreqMotor: UInt16) {
         guard controllerNumber < 16 else { return }
         let slot = UInt8(controllerNumber)
 
@@ -311,7 +315,7 @@ final class GameControllerInput: @unchecked Sendable {
         playHaptic(slot: slot, locality: .primary, intensity: intensity, sharpness: sharpness)
     }
 
-    func rumbleTriggers(controllerNumber: UInt16, leftTriggerMotor: UInt16, rightTriggerMotor: UInt16) {
+    public func rumbleTriggers(controllerNumber: UInt16, leftTriggerMotor: UInt16, rightTriggerMotor: UInt16) {
         guard controllerNumber < 16 else { return }
         let slot = UInt8(controllerNumber)
 
@@ -321,7 +325,7 @@ final class GameControllerInput: @unchecked Sendable {
         playHaptic(slot: slot, locality: .rightTrigger, intensity: rightIntensity, sharpness: 0.6)
     }
 
-    func setMotionEventState(controllerNumber: UInt16, motionType: UInt8, reportRateHz: UInt16) {
+    public func setMotionEventState(controllerNumber: UInt16, motionType: UInt8, reportRateHz: UInt16) {
         guard controllerNumber < 16 else { return }
         let slot = UInt8(controllerNumber)
 
@@ -389,7 +393,7 @@ final class GameControllerInput: @unchecked Sendable {
         }
     }
 
-    func setControllerLED(controllerNumber: UInt16, r: UInt8, g: UInt8, b: UInt8) {
+    public func setControllerLED(controllerNumber: UInt16, r: UInt8, g: UInt8, b: UInt8) {
         guard controllerNumber < 16 else { return }
         let slot = UInt8(controllerNumber)
 

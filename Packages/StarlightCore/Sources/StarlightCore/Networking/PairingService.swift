@@ -1,11 +1,16 @@
 import Foundation
 
-struct PairingOutcome: Equatable, Sendable {
-    let serverInfo: ServerInfo
-    let serverCertPEM: String
+public struct PairingOutcome: Equatable, Sendable {
+    public let serverInfo: ServerInfo
+    public let serverCertPEM: String
+
+    public init(serverInfo: ServerInfo, serverCertPEM: String) {
+        self.serverInfo = serverInfo
+        self.serverCertPEM = serverCertPEM
+    }
 }
 
-final class PairingService: @unchecked Sendable {
+public final class PairingService: @unchecked Sendable {
     private static let defaultDeviceName = "roth"
     private static let placeholderUniqueId = "0123456789ABCDEF"
 
@@ -14,7 +19,7 @@ final class PairingService: @unchecked Sendable {
     private let flightLock = NSLock()
     private var activeHostKeys: Set<String> = []
 
-    init(
+    public init(
         client: HostHTTPClient = HostHTTPClient(),
         identityStore: ClientIdentityStore = ClientIdentityStore()
     ) {
@@ -22,7 +27,7 @@ final class PairingService: @unchecked Sendable {
         self.identityStore = identityStore
     }
 
-    func pair(host: Host, pin: String) async throws -> PairingOutcome {
+    public func pair(host: Host, pin: String) async throws -> PairingOutcome {
         let hostKey = "\(host.address.lowercased()):\(host.httpPort)"
         let acquired = flightLock.withLock { () -> Bool in
             activeHostKeys.insert(hostKey).inserted
@@ -237,7 +242,7 @@ final class PairingService: @unchecked Sendable {
         }
     }
 
-    static func pairingError(from error: Error, hostName: String) -> Error {
+    public static func pairingError(from error: Error, hostName: String) -> Error {
         guard let streamError = error as? StreamError, case .notPaired = streamError else { return error }
         return StreamError.pairingFailed(reason: "\(hostName) rejected the pairing request over a secure connection. Start pairing again.")
     }

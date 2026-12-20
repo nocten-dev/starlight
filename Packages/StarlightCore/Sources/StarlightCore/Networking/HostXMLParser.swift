@@ -1,16 +1,16 @@
 import Foundation
 
-struct PairingXMLResponse: Equatable, Sendable {
-    let statusCode: Int
-    let statusMessage: String?
-    let paired: Int?
-    let plainCertHex: String?
-    let challengeResponseHex: String?
-    let pairingSecretHex: String?
+public struct PairingXMLResponse: Equatable, Sendable {
+    public let statusCode: Int
+    public let statusMessage: String?
+    public let paired: Int?
+    public let plainCertHex: String?
+    public let challengeResponseHex: String?
+    public let pairingSecretHex: String?
 }
 
-enum HostXMLParser {
-    static func parseServerInfo(_ data: Data) throws -> ServerInfo {
+public enum HostXMLParser {
+    public static func parseServerInfo(_ data: Data) throws -> ServerInfo {
         let doc = try parseRootElements(data)
         try validateStatus(doc)
 
@@ -48,7 +48,7 @@ enum HostXMLParser {
         )
     }
 
-    static func parseAppList(_ data: Data) throws -> [StreamApp] {
+    public static func parseAppList(_ data: Data) throws -> [StreamApp] {
         let delegate = AppListParserDelegate()
         let parser = XMLParser(data: data)
         parser.delegate = delegate
@@ -61,7 +61,7 @@ enum HostXMLParser {
         return delegate.apps
     }
 
-    static func parsePairingResponse(_ data: Data) throws -> PairingXMLResponse {
+    public static func parsePairingResponse(_ data: Data) throws -> PairingXMLResponse {
         let doc = try parseRootElements(data)
         try validateStatus(doc)
 
@@ -75,7 +75,7 @@ enum HostXMLParser {
         )
     }
 
-    static func parseLaunchResult(_ data: Data) throws -> LaunchSessionResult {
+    public static func parseLaunchResult(_ data: Data) throws -> LaunchSessionResult {
         let doc = try parseRootElements(data)
         try validateStatus(doc)
 
@@ -84,7 +84,7 @@ enum HostXMLParser {
         return LaunchSessionResult(sessionURL: sessionURL, gameSessionActive: gameSession)
     }
 
-    static func parseCancelResult(_ data: Data) throws -> Bool {
+    public static func parseCancelResult(_ data: Data) throws -> Bool {
         let doc = try parseRootElements(data)
         try validateStatus(doc)
         return doc.fields["cancel"] == "1"

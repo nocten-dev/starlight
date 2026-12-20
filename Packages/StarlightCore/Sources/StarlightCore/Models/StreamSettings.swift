@@ -1,7 +1,7 @@
 import CoreGraphics
 import Foundation
 
-enum ResolutionPreset: String, Codable, CaseIterable, Identifiable, Sendable {
+public enum ResolutionPreset: String, Codable, CaseIterable, Identifiable, Sendable {
     case p360
     case p720
     case p1080
@@ -11,9 +11,9 @@ enum ResolutionPreset: String, Codable, CaseIterable, Identifiable, Sendable {
     case fullNative
     case custom
 
-    var id: String { rawValue }
+    public var id: String { rawValue }
 
-    var title: String {
+    public var title: String {
         switch self {
         case .p360: return "360p"
         case .p720: return "720p"
@@ -26,7 +26,7 @@ enum ResolutionPreset: String, Codable, CaseIterable, Identifiable, Sendable {
         }
     }
 
-    func dimensions(
+    public func dimensions(
         nativeSize: CGSize,
         safeAreaSize: CGSize? = nil,
         customWidth: Int = 1920,
@@ -52,9 +52,9 @@ enum ResolutionPreset: String, Codable, CaseIterable, Identifiable, Sendable {
         }
     }
 
-    static let encoderBlock = 8
+    public static let encoderBlock = 8
 
-    static func alignedDimensions(width: Int, height: Int) -> (width: Int, height: Int) {
+    public static func alignedDimensions(width: Int, height: Int) -> (width: Int, height: Int) {
         let alignedWidth = max(640, min(7680, width)) & ~(encoderBlock - 1)
         let alignedHeight = max(360, min(4320, height)) & ~(encoderBlock - 1)
         return (alignedWidth, alignedHeight)
@@ -67,32 +67,32 @@ enum ResolutionPreset: String, Codable, CaseIterable, Identifiable, Sendable {
     }
 }
 
-enum FrameRateOption: Int, Codable, CaseIterable, Identifiable, Sendable {
+public enum FrameRateOption: Int, Codable, CaseIterable, Identifiable, Sendable {
     case fps30 = 30
     case fps60 = 60
     case fps120 = 120
 
-    var id: Int { rawValue }
+    public var id: Int { rawValue }
 
-    var title: String {
+    public var title: String {
         "\(rawValue) fps"
     }
 
-    static func supported(maxDisplayFPS: Int) -> [FrameRateOption] {
+    public static func supported(maxDisplayFPS: Int) -> [FrameRateOption] {
         let filtered = allCases.filter { $0.rawValue <= max(30, maxDisplayFPS) }
         return filtered.isEmpty ? [.fps30, .fps60] : filtered
     }
 }
 
-enum VideoCodecPreference: String, Codable, CaseIterable, Identifiable, Sendable {
+public enum VideoCodecPreference: String, Codable, CaseIterable, Identifiable, Sendable {
     case auto
     case h264
     case hevc
     case av1
 
-    var id: String { rawValue }
+    public var id: String { rawValue }
 
-    var title: String {
+    public var title: String {
         switch self {
         case .auto: return "Auto"
         case .h264: return "H.264"
@@ -102,13 +102,13 @@ enum VideoCodecPreference: String, Codable, CaseIterable, Identifiable, Sendable
     }
 }
 
-enum FramePacingMode: String, Codable, CaseIterable, Identifiable, Sendable {
+public enum FramePacingMode: String, Codable, CaseIterable, Identifiable, Sendable {
     case lowestLatency
     case smoothest
 
-    var id: String { rawValue }
+    public var id: String { rawValue }
 
-    var title: String {
+    public var title: String {
         switch self {
         case .lowestLatency: return "Lowest Latency"
         case .smoothest: return "Smoothest Video"
@@ -116,14 +116,14 @@ enum FramePacingMode: String, Codable, CaseIterable, Identifiable, Sendable {
     }
 }
 
-enum VideoScalingMode: String, Codable, CaseIterable, Identifiable, Sendable {
+public enum VideoScalingMode: String, Codable, CaseIterable, Identifiable, Sendable {
     case fill
     case fit
     case stretch
 
-    var id: String { rawValue }
+    public var id: String { rawValue }
 
-    var title: String {
+    public var title: String {
         switch self {
         case .fill: return "Fill"
         case .fit: return "Fit"
@@ -132,14 +132,14 @@ enum VideoScalingMode: String, Codable, CaseIterable, Identifiable, Sendable {
     }
 }
 
-enum StreamNetworkMode: String, Codable, CaseIterable, Identifiable, Sendable {
+public enum StreamNetworkMode: String, Codable, CaseIterable, Identifiable, Sendable {
     case automatic
     case localNetwork
     case remote
 
-    var id: String { rawValue }
+    public var id: String { rawValue }
 
-    var title: String {
+    public var title: String {
         switch self {
         case .automatic: return "Automatic"
         case .localNetwork: return "Local Network"
@@ -148,13 +148,13 @@ enum StreamNetworkMode: String, Codable, CaseIterable, Identifiable, Sendable {
     }
 }
 
-enum TouchInputMode: String, Codable, CaseIterable, Identifiable, Sendable {
+public enum TouchInputMode: String, Codable, CaseIterable, Identifiable, Sendable {
     case trackpad
     case direct
 
-    var id: String { rawValue }
+    public var id: String { rawValue }
 
-    var title: String {
+    public var title: String {
         switch self {
         case .trackpad: return "Trackpad"
         case .direct: return "Touchscreen"
@@ -162,15 +162,15 @@ enum TouchInputMode: String, Codable, CaseIterable, Identifiable, Sendable {
     }
 }
 
-enum OnScreenControlsLevel: String, Codable, CaseIterable, Identifiable, Sendable {
+public enum OnScreenControlsLevel: String, Codable, CaseIterable, Identifiable, Sendable {
     case off
     case auto
     case simple
     case full
 
-    var id: String { rawValue }
+    public var id: String { rawValue }
 
-    var title: String {
+    public var title: String {
         switch self {
         case .off: return "Off"
         case .auto: return "Auto"
@@ -180,14 +180,14 @@ enum OnScreenControlsLevel: String, Codable, CaseIterable, Identifiable, Sendabl
     }
 }
 
-enum StreamRailMode: String, Codable, CaseIterable, Identifiable, Sendable {
+public enum StreamRailMode: String, Codable, CaseIterable, Identifiable, Sendable {
     case autoHide
     case always
     case off
 
-    var id: String { rawValue }
+    public var id: String { rawValue }
 
-    var title: String {
+    public var title: String {
         switch self {
         case .autoHide: return "Auto-hide"
         case .always: return "Always"
@@ -196,14 +196,14 @@ enum StreamRailMode: String, Codable, CaseIterable, Identifiable, Sendable {
     }
 }
 
-enum AudioChannelConfiguration: String, Codable, CaseIterable, Identifiable, Sendable {
+public enum AudioChannelConfiguration: String, Codable, CaseIterable, Identifiable, Sendable {
     case stereo
     case surround51
     case surround71
 
-    var id: String { rawValue }
+    public var id: String { rawValue }
 
-    var title: String {
+    public var title: String {
         switch self {
         case .stereo: return "Stereo"
         case .surround51: return "5.1 Surround"
@@ -211,7 +211,7 @@ enum AudioChannelConfiguration: String, Codable, CaseIterable, Identifiable, Sen
         }
     }
 
-    var channelCount: Int {
+    public var channelCount: Int {
         switch self {
         case .stereo: return 2
         case .surround51: return 6
@@ -219,7 +219,7 @@ enum AudioChannelConfiguration: String, Codable, CaseIterable, Identifiable, Sen
         }
     }
 
-    var channelMask: Int32 {
+    public var channelMask: Int32 {
         switch self {
         case .stereo: return 0x3
         case .surround51: return 0x3F
@@ -227,43 +227,43 @@ enum AudioChannelConfiguration: String, Codable, CaseIterable, Identifiable, Sen
         }
     }
 
-    var moonlightAudioConfiguration: Int32 {
+    public var moonlightAudioConfiguration: Int32 {
         (channelMask << 16) | (Int32(channelCount) << 8) | 0xCA
     }
 
-    var surroundAudioInfoParameter: Int32 {
+    public var surroundAudioInfoParameter: Int32 {
         (channelMask << 16) | Int32(channelCount)
     }
 }
 
-struct VideoProfile: Codable, Equatable, Sendable {
-    var resolution: ResolutionPreset
-    var customWidth: Int
-    var customHeight: Int
-    var fps: FrameRateOption
-    var bitrateKbps: Int
-    var hasManualBitrateOverride: Bool
+public struct VideoProfile: Codable, Equatable, Sendable {
+    public var resolution: ResolutionPreset
+    public var customWidth: Int
+    public var customHeight: Int
+    public var fps: FrameRateOption
+    public var bitrateKbps: Int
+    public var hasManualBitrateOverride: Bool
 
-    func resolvedBitrateKbps(width: Int, height: Int) -> Int {
+    public func resolvedBitrateKbps(width: Int, height: Int) -> Int {
         let kbps = hasManualBitrateOverride
             ? bitrateKbps
             : StreamSettings.defaultBitrateKbps(width: width, height: height, fps: fps.rawValue)
         return min(max(kbps, StreamSettings.minBitrateKbps), StreamSettings.maxBitrateKbps)
     }
 
-    mutating func applyBitrateSlider(stepIndex: Int, shownKbps: Int) {
+    public mutating func applyBitrateSlider(stepIndex: Int, shownKbps: Int) {
         let index = max(0, min(StreamSettings.bitrateStepsKbps.count - 1, stepIndex))
         guard index != StreamSettings.bitrateStepIndex(for: shownKbps) else { return }
         bitrateKbps = StreamSettings.bitrateStepsKbps[index]
         hasManualBitrateOverride = true
     }
 
-    mutating func resetBitrateToAutomatic() {
+    public mutating func resetBitrateToAutomatic() {
         hasManualBitrateOverride = false
         bitrateKbps = StreamSettings.default.bitrateKbps
     }
 
-    mutating func clamp() {
+    public mutating func clamp() {
         bitrateKbps = min(max(bitrateKbps, StreamSettings.minBitrateKbps), StreamSettings.maxBitrateKbps)
         let aligned = ResolutionPreset.alignedDimensions(width: customWidth, height: customHeight)
         customWidth = aligned.width
@@ -271,40 +271,40 @@ struct VideoProfile: Codable, Equatable, Sendable {
     }
 }
 
-struct StreamSettings: Codable, Equatable, Sendable {
-    var resolution: ResolutionPreset
-    var customWidth: Int
-    var customHeight: Int
-    var fps: FrameRateOption
-    var bitrateKbps: Int
-    var hasManualBitrateOverride: Bool
-    var innerVideo: VideoProfile
-    var codec: VideoCodecPreference
-    var enableHDR: Bool
-    var framePacing: FramePacingMode
-    var videoScaling: VideoScalingMode
-    var touchMode: TouchInputMode
-    var onScreenControls: OnScreenControlsLevel
-    var railMode: StreamRailMode
-    var multiController: Bool
-    var swapABXYButtons: Bool
-    var optimizeGameSettings: Bool
-    var playAudioOnPC: Bool
-    var audioChannels: AudioChannelConfiguration
-    var showStatsOverlay: Bool
-    var networkMode: StreamNetworkMode
+public struct StreamSettings: Codable, Equatable, Sendable {
+    public var resolution: ResolutionPreset
+    public var customWidth: Int
+    public var customHeight: Int
+    public var fps: FrameRateOption
+    public var bitrateKbps: Int
+    public var hasManualBitrateOverride: Bool
+    public var innerVideo: VideoProfile
+    public var codec: VideoCodecPreference
+    public var enableHDR: Bool
+    public var framePacing: FramePacingMode
+    public var videoScaling: VideoScalingMode
+    public var touchMode: TouchInputMode
+    public var onScreenControls: OnScreenControlsLevel
+    public var railMode: StreamRailMode
+    public var multiController: Bool
+    public var swapABXYButtons: Bool
+    public var optimizeGameSettings: Bool
+    public var playAudioOnPC: Bool
+    public var audioChannels: AudioChannelConfiguration
+    public var showStatsOverlay: Bool
+    public var networkMode: StreamNetworkMode
 
-    static let bitrateStepsKbps: [Int] = [
+    public static let bitrateStepsKbps: [Int] = [
         500, 1_000, 1_500, 2_000, 2_500, 3_000, 4_000, 5_000,
         6_000, 7_000, 8_000, 9_000, 10_000, 12_000, 15_000, 18_000,
         20_000, 30_000, 40_000, 50_000, 60_000, 70_000, 80_000,
         100_000, 120_000, 150_000
     ]
 
-    static let minBitrateKbps = 500
-    static let maxBitrateKbps = 150_000
+    public static let minBitrateKbps = 500
+    public static let maxBitrateKbps = 150_000
 
-    static let `default` = StreamSettings(
+    public static let `default` = StreamSettings(
         resolution: .fullNative,
         customWidth: 1920,
         customHeight: 1080,
@@ -327,7 +327,7 @@ struct StreamSettings: Codable, Equatable, Sendable {
         networkMode: .automatic
     )
 
-    init(
+    public init(
         resolution: ResolutionPreset,
         customWidth: Int,
         customHeight: Int,
@@ -380,7 +380,7 @@ struct StreamSettings: Codable, Equatable, Sendable {
         self.networkMode = networkMode
     }
 
-    init(from decoder: Decoder) throws {
+    public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         resolution = try c.decode(ResolutionPreset.self, forKey: .resolution)
         customWidth = try c.decode(Int.self, forKey: .customWidth)
@@ -412,22 +412,22 @@ struct StreamSettings: Codable, Equatable, Sendable {
         networkMode = try c.decodeIfPresent(StreamNetworkMode.self, forKey: .networkMode) ?? .automatic
     }
 
-    var bitrateMbps: Double {
+    public var bitrateMbps: Double {
         Double(bitrateKbps) / 1000.0
     }
 
-    var formattedBitrate: String {
+    public var formattedBitrate: String {
         Self.formatBitrate(kbps: bitrateKbps)
     }
 
-    static func formatBitrate(kbps: Int) -> String {
+    public static func formatBitrate(kbps: Int) -> String {
         if kbps < 1000 || kbps % 1000 != 0 {
             return String(format: "%.1f Mbps", Double(kbps) / 1000.0)
         }
         return "\(kbps / 1000) Mbps"
     }
 
-    var video: VideoProfile {
+    public var video: VideoProfile {
         get {
             VideoProfile(
                 resolution: resolution,
@@ -448,25 +448,25 @@ struct StreamSettings: Codable, Equatable, Sendable {
         }
     }
 
-    func applying(_ screen: StreamScreen) -> StreamSettings {
+    public func applying(_ screen: StreamScreen) -> StreamSettings {
         var copy = self
         if screen == .inner { copy.video = innerVideo }
         return copy
     }
 
-    func resolvedBitrateKbps(width: Int, height: Int) -> Int {
+    public func resolvedBitrateKbps(width: Int, height: Int) -> Int {
         video.resolvedBitrateKbps(width: width, height: height)
     }
 
-    mutating func applyBitrateSlider(stepIndex: Int, shownKbps: Int) {
+    public mutating func applyBitrateSlider(stepIndex: Int, shownKbps: Int) {
         video.applyBitrateSlider(stepIndex: stepIndex, shownKbps: shownKbps)
     }
 
-    mutating func resetBitrateToAutomatic() {
+    public mutating func resetBitrateToAutomatic() {
         video.resetBitrateToAutomatic()
     }
 
-    static func defaultBitrateKbps(width: Int, height: Int, fps: Int) -> Int {
+    public static func defaultBitrateKbps(width: Int, height: Int, fps: Int) -> Int {
         let pixels = Double(max(1, width * height))
         let anchors: [(pixels: Double, kbpsAt60: Double)] = [
             (640 * 360, 2_000),
@@ -506,18 +506,18 @@ struct StreamSettings: Codable, Equatable, Sendable {
         return nearestBitrateStep(for: scaled)
     }
 
-    static func nearestBitrateStep(for kbps: Int) -> Int {
+    public static func nearestBitrateStep(for kbps: Int) -> Int {
         bitrateStepsKbps.min(by: { abs($0 - kbps) < abs($1 - kbps) }) ?? 20_000
     }
 
-    static func bitrateStepIndex(for kbps: Int) -> Int {
+    public static func bitrateStepIndex(for kbps: Int) -> Int {
         for (index, step) in bitrateStepsKbps.enumerated() where kbps <= step {
             return index
         }
         return bitrateStepsKbps.count - 1
     }
 
-    mutating func clamp() {
+    public mutating func clamp() {
         var primary = video
         primary.clamp()
         video = primary
@@ -525,19 +525,19 @@ struct StreamSettings: Codable, Equatable, Sendable {
     }
 }
 
-final class SettingsStore: @unchecked Sendable {
-    static let settingsKey = "starlight.streamSettings.v2"
-    static let hostsKey = "starlight.hosts.v1"
-    static let hiddenAppsKey = "starlight.hiddenApps.v1"
-    static let scenesKey = "starlight.measuredScenes.v2"
+public final class SettingsStore: @unchecked Sendable {
+    public static let settingsKey = "starlight.streamSettings.v2"
+    public static let hostsKey = "starlight.hosts.v1"
+    public static let hiddenAppsKey = "starlight.hiddenApps.v1"
+    public static let scenesKey = "starlight.measuredScenes.v2"
 
     private let defaults: UserDefaults
 
-    init(defaults: UserDefaults = .standard) {
+    public init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
     }
 
-    func loadSettings() -> StreamSettings {
+    public func loadSettings() -> StreamSettings {
         guard let data = defaults.data(forKey: Self.settingsKey),
               var decoded = try? JSONDecoder().decode(StreamSettings.self, from: data) else {
             return .default
@@ -546,7 +546,7 @@ final class SettingsStore: @unchecked Sendable {
         return decoded
     }
 
-    func saveSettings(_ settings: StreamSettings) {
+    public func saveSettings(_ settings: StreamSettings) {
         var clamped = settings
         clamped.clamp()
         if let data = try? JSONEncoder().encode(clamped) {
@@ -554,7 +554,7 @@ final class SettingsStore: @unchecked Sendable {
         }
     }
 
-    func loadScenes() -> [StreamScreen: StreamSceneMetrics] {
+    public func loadScenes() -> [StreamScreen: StreamSceneMetrics] {
         guard let data = defaults.data(forKey: Self.scenesKey),
               let raw = try? JSONDecoder().decode([String: StreamSceneMetrics].self, from: data) else {
             return [:]
@@ -568,7 +568,7 @@ final class SettingsStore: @unchecked Sendable {
         return scenes
     }
 
-    func saveScenes(_ scenes: [StreamScreen: StreamSceneMetrics]) {
+    public func saveScenes(_ scenes: [StreamScreen: StreamSceneMetrics]) {
         var raw: [String: StreamSceneMetrics] = [:]
         for (screen, metrics) in scenes {
             raw[screen.rawValue] = metrics
@@ -578,7 +578,7 @@ final class SettingsStore: @unchecked Sendable {
         }
     }
 
-    func loadHosts() -> [Host] {
+    public func loadHosts() -> [Host] {
         guard let data = defaults.data(forKey: Self.hostsKey),
               let decoded = try? JSONDecoder().decode([Host].self, from: data) else {
             return []
@@ -586,13 +586,13 @@ final class SettingsStore: @unchecked Sendable {
         return decoded
     }
 
-    func saveHosts(_ hosts: [Host]) {
+    public func saveHosts(_ hosts: [Host]) {
         if let data = try? JSONEncoder().encode(hosts) {
             defaults.set(data, forKey: Self.hostsKey)
         }
     }
 
-    func loadHiddenApps() -> [UUID: Set<Int>] {
+    public func loadHiddenApps() -> [UUID: Set<Int>] {
         guard let data = defaults.data(forKey: Self.hiddenAppsKey),
               let raw = try? JSONDecoder().decode([String: [Int]].self, from: data) else {
             return [:]
@@ -606,7 +606,7 @@ final class SettingsStore: @unchecked Sendable {
         return mapped
     }
 
-    func saveHiddenApps(_ hidden: [UUID: Set<Int>]) {
+    public func saveHiddenApps(_ hidden: [UUID: Set<Int>]) {
         var raw: [String: [Int]] = [:]
         for (uuid, ids) in hidden where !ids.isEmpty {
             raw[uuid.uuidString] = Array(ids).sorted()

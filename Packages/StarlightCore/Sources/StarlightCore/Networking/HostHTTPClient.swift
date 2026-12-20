@@ -4,16 +4,16 @@ import GameController
 import Network
 import Security
 
-struct HostHTTPRequest: @unchecked Sendable {
-    let url: URL
-    let timeout: TimeInterval
-    let pinnedServerCertDER: Data?
-    let clientIdentity: SecIdentity?
-    let hostName: String?
+public struct HostHTTPRequest: @unchecked Sendable {
+    public let url: URL
+    public let timeout: TimeInterval
+    public let pinnedServerCertDER: Data?
+    public let clientIdentity: SecIdentity?
+    public let hostName: String?
 
-    static let waitIndefinitely: TimeInterval = 0
+    public static let waitIndefinitely: TimeInterval = 0
 
-    init(
+    public init(
         url: URL,
         timeout: TimeInterval,
         pinnedServerCertDER: Data?,
@@ -28,12 +28,14 @@ struct HostHTTPRequest: @unchecked Sendable {
     }
 }
 
-protocol HostTransport: Sendable {
+public protocol HostTransport: Sendable {
     func send(_ request: HostHTTPRequest) async throws -> Data
 }
 
-final class NWHostTransport: HostTransport, Sendable {
-    func send(_ request: HostHTTPRequest) async throws -> Data {
+public final class NWHostTransport: HostTransport, Sendable {
+    public init() {}
+
+    public func send(_ request: HostHTTPRequest) async throws -> Data {
         try await SingleShotNWHTTPClient.send(request)
     }
 }
@@ -372,9 +374,9 @@ private enum SingleShotNWHTTPClient {
     }
 }
 
-struct ResolvedServerInfo: Equatable, Sendable {
-    let info: ServerInfo
-    let endpoint: HostAddress
+public struct ResolvedServerInfo: Equatable, Sendable {
+    public let info: ServerInfo
+    public let endpoint: HostAddress
 }
 
 private final class EndpointMemory: @unchecked Sendable {
@@ -390,12 +392,12 @@ private final class EndpointMemory: @unchecked Sendable {
     }
 }
 
-final class HostHTTPClient: Sendable {
+public final class HostHTTPClient: Sendable {
     private let transport: any HostTransport
     private let identityStore: ClientIdentityStore
     private let memory = EndpointMemory()
 
-    init(
+    public init(
         transport: any HostTransport = NWHostTransport(),
         identityStore: ClientIdentityStore = ClientIdentityStore()
     ) {
@@ -403,7 +405,7 @@ final class HostHTTPClient: Sendable {
         self.identityStore = identityStore
     }
 
-    static func shouldTryNextEndpoint(after error: Error) -> Bool {
+    public static func shouldTryNextEndpoint(after error: Error) -> Bool {
         guard let streamError = error as? StreamError else { return false }
         switch streamError {
         case .hostOffline, .invalidAddress: return true
@@ -411,7 +413,7 @@ final class HostHTTPClient: Sendable {
         }
     }
 
-    func rememberedEndpoint(for host: Host) -> HostAddress? {
+    public func rememberedEndpoint(for host: Host) -> HostAddress? {
         memory.endpoint(for: host.id)
     }
 
@@ -443,11 +445,11 @@ final class HostHTTPClient: Sendable {
         throw lastError
     }
 
-    func fetchServerInfo(host: Host, useHTTPS: Bool = false) async throws -> ServerInfo {
+    public func fetchServerInfo(host: Host, useHTTPS: Bool = false) async throws -> ServerInfo {
         try await fetchServerInfoResolved(host: host, useHTTPS: useHTTPS).info
     }
 
-    func fetchServerInfoResolved(host: Host, useHTTPS: Bool = false) async throws -> ResolvedServerInfo {
+    public func fetchServerInfoResolved(host: Host, useHTTPS: Bool = false) async throws -> ResolvedServerInfo {
         let result = try await withEndpoints(host, preferRemembered: false) { candidate in
             try await self.fetchServerInfoOnce(host: candidate, useHTTPS: useHTTPS)
         }
@@ -475,7 +477,7 @@ final class HostHTTPClient: Sendable {
         return try HostXMLParser.parseServerInfo(data)
     }
 
-    func fetchAppList(host: Host) async throws -> [StreamApp] {
+    public func fetchAppList(host: Host) async throws -> [StreamApp] {
         try await withEndpoints(host, preferRemembered: true) { try await self.fetchAppListOnce(host: $0) }.value
     }
 
@@ -500,7 +502,7 @@ final class HostHTTPClient: Sendable {
         return try HostXMLParser.parseAppList(data)
     }
 
-    func fetchAppAsset(host: Host, appId: Int) async throws -> Data {
+    public func fetchAppAsset(host: Host, appId: Int) async throws -> Data {
         try await withEndpoints(host, preferRemembered: true) { try await self.fetchAppAssetOnce(host: $0, appId: appId) }.value
     }
 
@@ -527,7 +529,7 @@ final class HostHTTPClient: Sendable {
         )
     }
 
-    static func controllerMask(connectedPhysicalCount: Int, settings: StreamSettings) -> Int {
+    public static func controllerMask(connectedPhysicalCount: Int, settings: StreamSettings) -> Int {
         let physicalSlots: Int
         if connectedPhysicalCount <= 0 {
             physicalSlots = 0
@@ -554,7 +556,7 @@ final class HostHTTPClient: Sendable {
         return mask
     }
 
-    func launchOrResumeApp(
+    public func launchOrResumeApp(
         host: Host,
         appId: Int,
         settings: StreamSettings,
@@ -659,7 +661,7 @@ final class HostHTTPClient: Sendable {
         return try HostXMLParser.parseLaunchResult(data)
     }
 
-    func cancelApp(host: Host) async throws -> Bool {
+    public func cancelApp(host: Host) async throws -> Bool {
         try await withEndpoints(host, preferRemembered: true) { try await self.cancelAppOnce(host: $0) }.value
     }
 
@@ -684,7 +686,7 @@ final class HostHTTPClient: Sendable {
         return try HostXMLParser.parseCancelResult(data)
     }
 
-    func unpair(host: Host) async {
+    public func unpair(host: Host) async {
         guard let identity = try? identityStore.loadOrCreate() else { return }
         guard let url = try? buildURL(
             host: host,
@@ -706,7 +708,7 @@ final class HostHTTPClient: Sendable {
         _ = try? await transport.send(req)
     }
 
-    func sendRaw(
+    public func sendRaw(
         host: Host,
         useHTTPS: Bool,
         path: String,

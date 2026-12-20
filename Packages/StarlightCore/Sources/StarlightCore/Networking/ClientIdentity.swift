@@ -1,17 +1,33 @@
 import Foundation
 import Security
 
-struct ClientIdentityMaterial: @unchecked Sendable {
-    let uniqueId: String
-    let certificateDER: Data
-    let certificatePEM: String
-    let certificateSignature: Data
-    let privateKey: SecKey
-    let identity: SecIdentity?
+public struct ClientIdentityMaterial: @unchecked Sendable {
+    public let uniqueId: String
+    public let certificateDER: Data
+    public let certificatePEM: String
+    public let certificateSignature: Data
+    public let privateKey: SecKey
+    public let identity: SecIdentity?
+
+    public init(
+        uniqueId: String,
+        certificateDER: Data,
+        certificatePEM: String,
+        certificateSignature: Data,
+        privateKey: SecKey,
+        identity: SecIdentity?
+    ) {
+        self.uniqueId = uniqueId
+        self.certificateDER = certificateDER
+        self.certificatePEM = certificatePEM
+        self.certificateSignature = certificateSignature
+        self.privateKey = privateKey
+        self.identity = identity
+    }
 }
 
-final class ClientIdentityStore: @unchecked Sendable {
-    static let defaultService = "com.patrickhere.starlight.identity"
+public final class ClientIdentityStore: @unchecked Sendable {
+    public static let defaultService = "com.patrickhere.starlight.identity"
     private static let keyTagSuffix = ".clientkey"
     private static let certLabelSuffix = ".clientcert"
     private static let uniqueIdAccountSuffix = ".uniqueid"
@@ -21,11 +37,11 @@ final class ClientIdentityStore: @unchecked Sendable {
     private let lock = NSLock()
     private var cached: ClientIdentityMaterial?
 
-    init(service: String = ClientIdentityStore.defaultService) {
+    public init(service: String = ClientIdentityStore.defaultService) {
         self.service = service
     }
 
-    func loadOrCreate() throws -> ClientIdentityMaterial {
+    public func loadOrCreate() throws -> ClientIdentityMaterial {
         lock.lock()
         defer { lock.unlock() }
 
@@ -59,21 +75,21 @@ final class ClientIdentityStore: @unchecked Sendable {
         return created
     }
 
-    func deleteAll() {
+    public func deleteAll() {
         lock.lock()
         defer { lock.unlock() }
         cached = nil
         deleteStoredKeyAndCert()
-        let uidQuery: [CFString: Any] = [
+        let uidQuery = scopedQuery([
             kSecClass: kSecClassGenericPassword,
             kSecAttrService: service,
             kSecAttrAccount: service + Self.uniqueIdAccountSuffix
-        ]
+        ])
         SecItemDelete(uidQuery as CFDictionary)
     }
 
     /// Generates an in-memory RSA-2048 keypair and self-signed X.509 certificate without touching Keychain.
-    static func generateEphemeral(uniqueId: String = "0123456789ABCDEF") throws -> ClientIdentityMaterial {
+    public static func generateEphemeral(uniqueId: String = "0123456789ABCDEF") throws -> ClientIdentityMaterial {
         let attributes: [CFString: Any] = [
             kSecAttrKeyType: kSecAttrKeyTypeRSA,
             kSecAttrKeySizeInBits: 2048
@@ -107,14 +123,24 @@ final class ClientIdentityStore: @unchecked Sendable {
         service + Self.certLabelSuffix
     }
 
+    private func scopedQuery(_ base: [CFString: Any]) -> [CFString: Any] {
+        #if os(macOS)
+        var query = base
+        query[kSecUseDataProtectionKeychain] = true
+        return query
+        #else
+        return base
+        #endif
+    }
+
     private func loadUniqueId() -> String? {
-        let query: [CFString: Any] = [
+        let query = scopedQuery([
             kSecClass: kSecClassGenericPassword,
             kSecAttrService: service,
             kSecAttrAccount: service + Self.uniqueIdAccountSuffix,
             kSecReturnData: true,
             kSecMatchLimit: kSecMatchLimitOne
-        ]
+        ])
         var item: CFTypeRef?
         let status = SecItemCopyMatching(query as CFDictionary, &item)
         guard status == errSecSuccess, let data = item as? Data else {
@@ -126,13 +152,13 @@ final class ClientIdentityStore: @unchecked Sendable {
     private func createAndStoreUniqueId() throws -> String {
         let raw = try PairingCrypto.generateRandomBytes(count: 8)
         let uid = PairingCrypto.hexEncode(raw).uppercased()
-        let attrs: [CFString: Any] = [
+        let attrs = scopedQuery([
             kSecClass: kSecClassGenericPassword,
             kSecAttrService: service,
             kSecAttrAccount: service + Self.uniqueIdAccountSuffix,
             kSecValueData: Data(uid.utf8),
             kSecAttrAccessible: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-        ]
+        ])
         let status = SecItemAdd(attrs as CFDictionary, nil)
         guard status == errSecSuccess || status == errSecDuplicateItem else {
             throw StreamError.pairingFailed(reason: "Could not save client identifier to the Keychain (status \(status)).")
@@ -141,14 +167,14 @@ final class ClientIdentityStore: @unchecked Sendable {
     }
 
     private func loadPrivateKey() -> SecKey? {
-        let query: [CFString: Any] = [
+        let query = scopedQuery([
             kSecClass: kSecClassKey,
             kSecAttrApplicationTag: keyTag,
             kSecAttrKeyType: kSecAttrKeyTypeRSA,
             kSecAttrKeyClass: kSecAttrKeyClassPrivate,
             kSecReturnRef: true,
             kSecMatchLimit: kSecMatchLimitOne
-        ]
+        ])
         var item: CFTypeRef?
         let status = SecItemCopyMatching(query as CFDictionary, &item)
         guard status == errSecSuccess, let ref = item else { return nil }
@@ -156,12 +182,12 @@ final class ClientIdentityStore: @unchecked Sendable {
     }
 
     private func loadCertificate() -> SecCertificate? {
-        let query: [CFString: Any] = [
+        let query = scopedQuery([
             kSecClass: kSecClassCertificate,
             kSecAttrLabel: certLabel,
             kSecReturnRef: true,
             kSecMatchLimit: kSecMatchLimitOne
-        ]
+        ])
         var item: CFTypeRef?
         let status = SecItemCopyMatching(query as CFDictionary, &item)
         guard status == errSecSuccess, let ref = item else { return nil }
@@ -169,11 +195,11 @@ final class ClientIdentityStore: @unchecked Sendable {
     }
 
     private func loadIdentity(matching certDER: Data) -> SecIdentity? {
-        let query: [CFString: Any] = [
+        let query = scopedQuery([
             kSecClass: kSecClassIdentity,
             kSecReturnRef: true,
             kSecMatchLimit: kSecMatchLimitAll
-        ]
+        ])
         var items: CFTypeRef?
         let status = SecItemCopyMatching(query as CFDictionary, &items)
         guard status == errSecSuccess, let identities = items as? [SecIdentity] else {
@@ -191,16 +217,16 @@ final class ClientIdentityStore: @unchecked Sendable {
     }
 
     private func deleteStoredKeyAndCert() {
-        let keyQuery: [CFString: Any] = [
+        let keyQuery = scopedQuery([
             kSecClass: kSecClassKey,
             kSecAttrApplicationTag: keyTag
-        ]
+        ])
         SecItemDelete(keyQuery as CFDictionary)
 
-        let certQuery: [CFString: Any] = [
+        let certQuery = scopedQuery([
             kSecClass: kSecClassCertificate,
             kSecAttrLabel: certLabel
-        ]
+        ])
         SecItemDelete(certQuery as CFDictionary)
     }
 
@@ -210,11 +236,11 @@ final class ClientIdentityStore: @unchecked Sendable {
             kSecAttrApplicationTag: keyTag,
             kSecAttrAccessible: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
         ]
-        let keyParams: [CFString: Any] = [
+        let keyParams = scopedQuery([
             kSecAttrKeyType: kSecAttrKeyTypeRSA,
             kSecAttrKeySizeInBits: 2048,
             kSecPrivateKeyAttrs: privateKeyAttrs
-        ]
+        ])
 
         var error: Unmanaged<CFError>?
         guard let privateKey = SecKeyCreateRandomKey(keyParams as CFDictionary, &error) else {
@@ -239,12 +265,12 @@ final class ClientIdentityStore: @unchecked Sendable {
             throw StreamError.pairingFailed(reason: "Could not build client certificate.")
         }
 
-        let certAttrs: [CFString: Any] = [
+        let certAttrs = scopedQuery([
             kSecClass: kSecClassCertificate,
             kSecValueRef: secCert,
             kSecAttrLabel: certLabel,
             kSecAttrAccessible: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-        ]
+        ])
         let certStatus = SecItemAdd(certAttrs as CFDictionary, nil)
         guard certStatus == errSecSuccess || certStatus == errSecDuplicateItem else {
             deleteStoredKeyAndCert()
@@ -266,7 +292,7 @@ final class ClientIdentityStore: @unchecked Sendable {
     }
 }
 
-enum SelfSignedX509Builder {
+public enum SelfSignedX509Builder {
     // OID 1.2.840.113549.1.1.11 (sha256WithRSAEncryption)
     private static let oidSHA256WithRSA: [UInt8] = [0x2A, 0x86, 0x48, 0x86, 0xF7, 0x0D, 0x01, 0x01, 0x0B]
     // OID 1.2.840.113549.1.1.1 (rsaEncryption)
@@ -274,7 +300,7 @@ enum SelfSignedX509Builder {
     // OID 2.5.4.3 (commonName)
     private static let oidCommonName: [UInt8] = [0x55, 0x04, 0x03]
 
-    static func buildDER(privateKey: SecKey, commonName: String, validityDays: Int) throws -> Data {
+    public static func buildDER(privateKey: SecKey, commonName: String, validityDays: Int) throws -> Data {
         guard let publicKey = SecKeyCopyPublicKey(privateKey) else {
             throw StreamError.pairingFailed(reason: "Could not derive public key.")
         }

@@ -5,15 +5,17 @@ import Observation
 
 @MainActor
 @Observable
-final class HostDiscovery {
-    private(set) var discoveredHosts: [DiscoveredHost] = []
-    private(set) var isSearching = false
+public final class HostDiscovery {
+    public private(set) var discoveredHosts: [DiscoveredHost] = []
+    public private(set) var isSearching = false
 
     private var browser: NWBrowser?
     private let queue = DispatchQueue(label: "com.patrickhere.starlight.mdns")
     private var resolvedByKey: [String: DiscoveredHost] = [:]
 
-    func start() {
+    public init() {}
+
+    public func start() {
         guard browser == nil else { return }
         let descriptor = NWBrowser.Descriptor.bonjour(type: "_nvstream._tcp", domain: "local.")
         let params = NWParameters()
@@ -45,7 +47,7 @@ final class HostDiscovery {
         newBrowser.start(queue: queue)
     }
 
-    func stop() {
+    public func stop() {
         browser?.cancel()
         browser = nil
         isSearching = false

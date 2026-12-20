@@ -1,16 +1,28 @@
 import Foundation
 
-protocol ControllerEventSink: Sendable {
+public enum OnScreenControlsSlotResolver {
+    public static func resolve(physicalMask: UInt16, multiController: Bool) -> (slot: UInt8, activeMask: UInt16) {
+        guard multiController else {
+            return (0, physicalMask | 1)
+        }
+        let freeSlot = (UInt8(0)..<UInt8(16)).first { (physicalMask & (1 << $0)) == 0 } ?? 0
+        return (freeSlot, physicalMask | (1 << freeSlot))
+    }
+}
+
+public protocol ControllerEventSink: Sendable {
     func arrival(slot: UInt8, activeMask: UInt16, type: UInt8, supportedButtons: UInt32, capabilities: UInt16)
     func state(slot: UInt8, activeMask: UInt16, state: OnScreenGamepadState)
 }
 
-struct LimelightControllerSink: ControllerEventSink {
-    func arrival(slot: UInt8, activeMask: UInt16, type: UInt8, supportedButtons: UInt32, capabilities: UInt16) {
+public struct LimelightControllerSink: ControllerEventSink {
+    public init() {}
+
+    public func arrival(slot: UInt8, activeMask: UInt16, type: UInt8, supportedButtons: UInt32, capabilities: UInt16) {
         LiSendControllerArrivalEvent(slot, activeMask, type, supportedButtons, capabilities)
     }
 
-    func state(slot: UInt8, activeMask: UInt16, state: OnScreenGamepadState) {
+    public func state(slot: UInt8, activeMask: UInt16, state: OnScreenGamepadState) {
         LiSendMultiControllerEvent(
             slot,
             activeMask,
@@ -25,35 +37,53 @@ struct LimelightControllerSink: ControllerEventSink {
     }
 }
 
-struct OnScreenGamepadState: Equatable, Sendable {
-    var buttons: Int32 = 0
-    var leftTrigger: UInt8 = 0
-    var rightTrigger: UInt8 = 0
-    var leftStickX: Int16 = 0
-    var leftStickY: Int16 = 0
-    var rightStickX: Int16 = 0
-    var rightStickY: Int16 = 0
+public struct OnScreenGamepadState: Equatable, Sendable {
+    public var buttons: Int32 = 0
+    public var leftTrigger: UInt8 = 0
+    public var rightTrigger: UInt8 = 0
+    public var leftStickX: Int16 = 0
+    public var leftStickY: Int16 = 0
+    public var rightStickX: Int16 = 0
+    public var rightStickY: Int16 = 0
 
-    static let released = OnScreenGamepadState()
+    public init(
+        buttons: Int32 = 0,
+        leftTrigger: UInt8 = 0,
+        rightTrigger: UInt8 = 0,
+        leftStickX: Int16 = 0,
+        leftStickY: Int16 = 0,
+        rightStickX: Int16 = 0,
+        rightStickY: Int16 = 0
+    ) {
+        self.buttons = buttons
+        self.leftTrigger = leftTrigger
+        self.rightTrigger = rightTrigger
+        self.leftStickX = leftStickX
+        self.leftStickY = leftStickY
+        self.rightStickX = rightStickX
+        self.rightStickY = rightStickY
+    }
+
+    public static let released = OnScreenGamepadState()
 }
 
 @MainActor
-final class OnScreenGamepad {
+public final class OnScreenGamepad {
     private struct Registration: Equatable {
         let slot: UInt8
         let ownsArrival: Bool
     }
 
-    static let controllerType = UInt8(LI_CTYPE_XBOX)
-    static let supportedButtons = UInt32(
+    public static let controllerType = UInt8(LI_CTYPE_XBOX)
+    public static let supportedButtons = UInt32(
         A_FLAG | B_FLAG | X_FLAG | Y_FLAG |
         UP_FLAG | DOWN_FLAG | LEFT_FLAG | RIGHT_FLAG |
         LB_FLAG | RB_FLAG | PLAY_FLAG | BACK_FLAG |
         LS_CLK_FLAG | RS_CLK_FLAG | SPECIAL_FLAG
     )
-    static let capabilities = UInt16(LI_CCAP_ANALOG_TRIGGERS)
+    public static let capabilities = UInt16(LI_CCAP_ANALOG_TRIGGERS)
 
-    var onReservedSlotsChanged: ((UInt16) -> Void)?
+    public var onReservedSlotsChanged: ((UInt16) -> Void)?
 
     private let sink: any ControllerEventSink
     private var presenters = 0
@@ -63,47 +93,47 @@ final class OnScreenGamepad {
     private var registration: Registration?
     private var reportedReservedSlots: UInt16 = 0
 
-    init(sink: any ControllerEventSink = LimelightControllerSink()) {
+    public init(sink: any ControllerEventSink = LimelightControllerSink()) {
         self.sink = sink
     }
 
-    var registeredSlot: UInt8? { registration?.slot }
+    public var registeredSlot: UInt8? { registration?.slot }
 
-    func viewDidAppear() {
+    public func viewDidAppear() {
         presenters += 1
         reconcile()
     }
 
-    func viewDidDisappear() {
+    public func viewDidDisappear() {
         presenters = max(0, presenters - 1)
         reconcile()
     }
 
-    func connectionDidStart() {
+    public func connectionDidStart() {
         registration = nil
         connectionLive = true
         reconcile()
     }
 
-    func connectionDidStop() {
+    public func connectionDidStop() {
         connectionLive = false
         reconcile()
         physicalMask = 0
     }
 
-    func setPhysicalMask(_ mask: UInt16) {
+    public func setPhysicalMask(_ mask: UInt16) {
         guard mask != physicalMask else { return }
         physicalMask = mask
         reconcile()
     }
 
-    func setMultiController(_ enabled: Bool) {
+    public func setMultiController(_ enabled: Bool) {
         guard enabled != multiController else { return }
         multiController = enabled
         reconcile()
     }
 
-    func send(_ state: OnScreenGamepadState) {
+    public func send(_ state: OnScreenGamepadState) {
         guard let registration else { return }
         sink.state(slot: registration.slot, activeMask: physicalMask | Self.bit(registration.slot), state: state)
     }

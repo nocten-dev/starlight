@@ -1,22 +1,22 @@
 import Foundation
 import Network
 
-struct StreamNetworkProfile: Equatable, Sendable {
-    let streamingRemotely: Int32
-    let packetSize: Int32
+public struct StreamNetworkProfile: Equatable, Sendable {
+    public let streamingRemotely: Int32
+    public let packetSize: Int32
 
-    static let lan = StreamNetworkProfile(streamingRemotely: Int32(STREAM_CFG_AUTO), packetSize: 1392)
-    static let tunnel = StreamNetworkProfile(streamingRemotely: Int32(STREAM_CFG_REMOTE), packetSize: 1024)
+    public static let lan = StreamNetworkProfile(streamingRemotely: Int32(STREAM_CFG_AUTO), packetSize: 1392)
+    public static let tunnel = StreamNetworkProfile(streamingRemotely: Int32(STREAM_CFG_REMOTE), packetSize: 1024)
 }
 
-enum StreamNetworkPolicy {
-    static let tunnelInterfacePrefixes = ["utun", "ipsec", "ppp", "tap", "tun"]
+public enum StreamNetworkPolicy {
+    public static let tunnelInterfacePrefixes = ["utun", "ipsec", "ppp", "tap", "tun"]
 
-    static func profile(onVPN: Bool) -> StreamNetworkProfile {
+    public static func profile(onVPN: Bool) -> StreamNetworkProfile {
         onVPN ? .tunnel : .lan
     }
 
-    static func profile(mode: StreamNetworkMode, detectVPN: @Sendable () async -> Bool) async -> StreamNetworkProfile {
+    public static func profile(mode: StreamNetworkMode, detectVPN: @Sendable () async -> Bool) async -> StreamNetworkProfile {
         switch mode {
         case .localNetwork: return .lan
         case .remote: return .tunnel
@@ -24,7 +24,7 @@ enum StreamNetworkPolicy {
         }
     }
 
-    static func isVPN(interfaceNames: [String], usesOtherInterfaceType: Bool) -> Bool {
+    public static func isVPN(interfaceNames: [String], usesOtherInterfaceType: Bool) -> Bool {
         guard usesOtherInterfaceType else { return false }
         return interfaceNames.contains { name in
             tunnelInterfacePrefixes.contains { name.lowercased().hasPrefix($0) }
@@ -32,8 +32,8 @@ enum StreamNetworkPolicy {
     }
 }
 
-enum StreamPathProbe {
-    static func isVPNActive(timeout: TimeInterval = 0.75) async -> Bool {
+public enum StreamPathProbe {
+    public static func isVPNActive(timeout: TimeInterval = 0.75) async -> Bool {
         let monitor = NWPathMonitor()
         let queue = DispatchQueue(label: "com.patrickhere.starlight.pathprobe")
 

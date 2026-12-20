@@ -1,13 +1,15 @@
 import Foundation
 import GameController
 
-final class HardwareKeyboardMouseInput: @unchecked Sendable {
+public final class HardwareKeyboardMouseInput: @unchecked Sendable {
     private let lock = NSLock()
     private var tokens: [NSObjectProtocol] = []
     private var isActive = false
     private var modifiers: CChar = 0
 
-    func start() {
+    public init() {}
+
+    public func start() {
         lock.lock()
         guard !isActive else {
             lock.unlock()
@@ -33,7 +35,7 @@ final class HardwareKeyboardMouseInput: @unchecked Sendable {
         attachMouse()
     }
 
-    func stop() {
+    public func stop() {
         lock.lock()
         guard isActive else {
             lock.unlock()
@@ -148,7 +150,7 @@ final class HardwareKeyboardMouseInput: @unchecked Sendable {
         }
     }
 
-    static func win32VirtualKey(for code: GCKeyCode) -> (UInt16, Bool)? {
+    public static func win32VirtualKey(for code: GCKeyCode) -> (UInt16, Bool)? {
         switch code {
         case .keyA: return (0x41, false)
         case .keyB: return (0x42, false)

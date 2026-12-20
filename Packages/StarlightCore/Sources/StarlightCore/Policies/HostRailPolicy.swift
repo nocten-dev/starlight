@@ -1,14 +1,14 @@
 import Foundation
 
-enum HostListRailItem: String, Identifiable, Equatable, Sendable {
+public enum HostListRailItem: String, Identifiable, Equatable, Sendable {
     case settings
     case refresh
     case addHost
 
-    var id: String { rawValue }
+    public var id: String { rawValue }
 }
 
-enum HostDetailRailItem: String, Identifiable, Equatable, Sendable {
+public enum HostDetailRailItem: String, Identifiable, Equatable, Sendable {
     case wakePC
     case pairHost
     case resumeApp
@@ -16,13 +16,13 @@ enum HostDetailRailItem: String, Identifiable, Equatable, Sendable {
     case toggleHiddenApps
     case refresh
 
-    var id: String { rawValue }
+    public var id: String { rawValue }
 }
 
-enum HostRailPolicy {
-    static let maxButtons = 5
+public enum HostRailPolicy {
+    public static let maxButtons = 5
 
-    static func hostListTrailingItems(hostCount: Int, isRefreshing: Bool) -> [HostListRailItem] {
+    public static func hostListTrailingItems(hostCount: Int, isRefreshing: Bool) -> [HostListRailItem] {
         var items: [HostListRailItem] = []
         if hostCount > 0 && !isRefreshing {
             items.append(.refresh)
@@ -31,7 +31,7 @@ enum HostRailPolicy {
         return Array(items.prefix(maxButtons))
     }
 
-    static func hostDetailItems(
+    public static func hostDetailItems(
         for host: Host,
         hiddenAppCount: Int,
         showingHiddenApps: Bool,

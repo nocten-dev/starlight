@@ -2,12 +2,18 @@ import CoreMedia
 import Foundation
 import VideoToolbox
 
-struct HardwareVideoCapabilities: Equatable, Sendable {
-    let supportsHardwareHEVC: Bool
-    let supportsHardwareAV1: Bool
-    let supportsHDRDisplay: Bool
+public struct HardwareVideoCapabilities: Equatable, Sendable {
+    public let supportsHardwareHEVC: Bool
+    public let supportsHardwareAV1: Bool
+    public let supportsHDRDisplay: Bool
 
-    static func current(displaySupportsHDR: Bool) -> HardwareVideoCapabilities {
+    public init(supportsHardwareHEVC: Bool, supportsHardwareAV1: Bool, supportsHDRDisplay: Bool) {
+        self.supportsHardwareHEVC = supportsHardwareHEVC
+        self.supportsHardwareAV1 = supportsHardwareAV1
+        self.supportsHDRDisplay = supportsHDRDisplay
+    }
+
+    public static func current(displaySupportsHDR: Bool) -> HardwareVideoCapabilities {
         HardwareVideoCapabilities(
             supportsHardwareHEVC: VTIsHardwareDecodeSupported(kCMVideoCodecType_HEVC),
             supportsHardwareAV1: VTIsHardwareDecodeSupported(kCMVideoCodecType_AV1),
@@ -16,15 +22,22 @@ struct HardwareVideoCapabilities: Equatable, Sendable {
     }
 }
 
-struct NegotiatedVideoRequest: Equatable, Sendable {
-    let supportedVideoFormats: Int32
-    let hdrRequested: Bool
-    let colorSpace: Int32
-    let colorRange: Int32
+public struct NegotiatedVideoRequest: Equatable, Sendable {
+    public let supportedVideoFormats: Int32
+    public let hdrRequested: Bool
+    public let colorSpace: Int32
+    public let colorRange: Int32
+
+    public init(supportedVideoFormats: Int32, hdrRequested: Bool, colorSpace: Int32, colorRange: Int32) {
+        self.supportedVideoFormats = supportedVideoFormats
+        self.hdrRequested = hdrRequested
+        self.colorSpace = colorSpace
+        self.colorRange = colorRange
+    }
 }
 
-enum VideoCodecNegotiator {
-    static func negotiate(
+public enum VideoCodecNegotiator {
+    public static func negotiate(
         settings: StreamSettings,
         capabilities: HardwareVideoCapabilities
     ) -> NegotiatedVideoRequest {
