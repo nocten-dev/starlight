@@ -65,6 +65,11 @@ final class StreamPoseUITests: PoseUITestCase {
         XCTAssertGreaterThan(app.buttons["R1"].frame.minX, window.width - column - PoseUITestMetrics.railWidth)
         XCTAssertGreaterThan(app.buttons["Left"].frame.minX, -1)
         XCTAssertFalse(app.buttons["A"].frame.intersects(app.buttons["Show Keyboard"].frame))
+        let keyboard = app.buttons["Show Keyboard"].frame
+        let disconnect = app.buttons["Disconnect"].frame
+        XCTAssertGreaterThanOrEqual(keyboard.minY, video.maxY)
+        XCTAssertGreaterThan(keyboard.minX, window.midX)
+        XCTAssertLessThanOrEqual(disconnect.maxX, window.width - min(152, window.width * 0.16))
     }
 
     func testFlatLandscapeKeepsControlsOverVideo() throws {
