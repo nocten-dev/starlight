@@ -2,10 +2,19 @@ import StarlightCore
 import SwiftUI
 
 struct MacSettingsView: View {
+    private enum SectionTab: String, CaseIterable, Identifiable {
+        case video = "Video"
+        case audioAndInput = "Audio & Input"
+        case networkAndAbout = "Network & About"
+
+        var id: String { rawValue }
+    }
+
     @Bindable var model: AppModel
     var showsDoneButton = false
     @Environment(\.dismiss) private var dismiss
     @State private var draft: StreamSettings
+    @State private var selectedTab: SectionTab = .video
 
     init(model: AppModel, showsDoneButton: Bool = false) {
         self.model = model
@@ -18,6 +27,52 @@ struct MacSettingsView: View {
     }
 
     var body: some View {
+        VStack(spacing: 0) {
+            Picker("Settings Section", selection: $selectedTab) {
+                ForEach(SectionTab.allCases) { tab in
+                    Text(tab.rawValue).tag(tab)
+                }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .padding(.horizontal, 20)
+            .padding(.top, 16)
+            .padding(.bottom, 8)
+
+            Group {
+                switch selectedTab {
+                case .video:
+                    videoTab
+                case .audioAndInput:
+                    audioAndInputTab
+                case .networkAndAbout:
+                    networkAndAboutTab
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+            if showsDoneButton {
+                Divider()
+                HStack {
+                    Spacer()
+                    Button("Done") {
+                        model.updateSettings(draft)
+                        dismiss()
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .keyboardShortcut(.defaultAction)
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
+            }
+        }
+        .frame(width: 540, height: showsDoneButton ? 520 : 470)
+        .onChange(of: draft) { _, updated in
+            model.updateSettings(updated)
+        }
+    }
+
+    private var videoTab: some View {
         let sizes = StreamScreenSizes(native: model.scenePixelSize, safeArea: model.sceneSafeAreaPixelSize)
         let nativeDims = ResolutionPreset.fullNative.dimensions(nativeSize: sizes.native, safeAreaSize: sizes.safeArea)
         let customDims = ResolutionPreset.custom.dimensions(
@@ -35,167 +90,155 @@ struct MacSettingsView: View {
         let shownText = StreamSettings.formatBitrate(kbps: shownKbps)
         let bitrateLabel = draft.video.hasManualBitrateOverride ? shownText : "Auto, \(shownText)"
 
-        VStack(spacing: 0) {
-            Form {
-                Section {
-                    Picker("Resolution", selection: $draft.video.resolution) {
-                        ForEach(ResolutionPreset.allCases.filter { $0 != .safeArea }) { preset in
-                            switch preset {
-                            case .fullNative:
-                                Text("Native (\(nativeDims.width)×\(nativeDims.height))").tag(preset)
-                            case .custom:
-                                Text("Custom (\(customDims.width)×\(customDims.height))").tag(preset)
-                            default:
-                                let d = preset.dimensions(nativeSize: sizes.native)
-                                Text("\(preset.title) (\(d.width)×\(d.height))").tag(preset)
-                            }
+        return Form {
+            Section {
+                Picker("Resolution", selection: $draft.video.resolution) {
+                    ForEach(ResolutionPreset.allCases.filter { $0 != .safeArea }) { preset in
+                        switch preset {
+                        case .fullNative:
+                            Text("Native (\(nativeDims.width)×\(nativeDims.height))").tag(preset)
+                        case .custom:
+                            Text("Custom (\(customDims.width)×\(customDims.height))").tag(preset)
+                        default:
+                            let d = preset.dimensions(nativeSize: sizes.native)
+                            Text("\(preset.title) (\(d.width)×\(d.height))").tag(preset)
                         }
-                    }
-                    .onChange(of: draft.video.resolution) { _, _ in
-                        draft.video.resetBitrateToAutomatic()
-                    }
-
-                    if draft.video.resolution == .custom {
-                        Stepper("Width: \(customDims.width) px", value: $draft.video.customWidth, in: 640...7680, step: 8)
-                        Stepper("Height: \(customDims.height) px", value: $draft.video.customHeight, in: 360...4320, step: 8)
-                    }
-
-                    Picker("Frame Rate", selection: $draft.video.fps) {
-                        ForEach(availableFrameRates) { option in
-                            Text(option.title).tag(option)
-                        }
-                    }
-                    .onChange(of: draft.video.fps) { _, _ in
-                        draft.video.resetBitrateToAutomatic()
-                    }
-
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack {
-                            Text("Video Bitrate")
-                            Spacer()
-                            Text(bitrateLabel)
-                                .foregroundStyle(.secondary)
-                                .monospacedDigit()
-                        }
-
-                        Slider(
-                            value: Binding(
-                                get: { Double(StreamSettings.bitrateStepIndex(for: shownKbps)) },
-                                set: { idx in
-                                    draft.video.applyBitrateSlider(stepIndex: Int(idx.rounded()), shownKbps: shownKbps)
-                                }
-                            ),
-                            in: 0...Double(StreamSettings.bitrateStepsKbps.count - 1),
-                            step: 1
-                        )
-
-                        if draft.video.hasManualBitrateOverride {
-                            Button("Reset to Automatic") {
-                                draft.video.resetBitrateToAutomatic()
-                            }
-                            .font(.footnote)
-                        }
-                    }
-
-                    Picker("Preferred Codec", selection: $draft.codec) {
-                        ForEach(VideoCodecPreference.allCases) { codec in
-                            Text(codec.title).tag(codec)
-                        }
-                    }
-
-                    Toggle("Enable HDR", isOn: $draft.enableHDR)
-                        .disabled(!model.displaySupportsHDR)
-
-                    Picker("Frame Pacing", selection: $draft.framePacing) {
-                        ForEach(FramePacingMode.allCases) { mode in
-                            Text(mode.title).tag(mode)
-                        }
-                    }
-                } header: {
-                    Text("Video")
-                } footer: {
-                    if model.displaySupportsHDR {
-                        Text("HDR requests 10-bit HEVC or AV1 with BT.2020 PQ metadata and falls back to SDR when unsupported by the host.")
-                    } else {
-                        Text("This display does not report EDR headroom, so streams use SDR automatically.")
                     }
                 }
+                .onChange(of: draft.video.resolution) { _, _ in
+                    draft.video.resetBitrateToAutomatic()
+                }
 
-                Section("Audio") {
-                    Picker("Audio Channels", selection: $draft.audioChannels) {
-                        ForEach(AudioChannelConfiguration.allCases) { config in
-                            Text(config.title).tag(config)
-                        }
+                if draft.video.resolution == .custom {
+                    Stepper("Width: \(customDims.width) px", value: $draft.video.customWidth, in: 640...7680, step: 8)
+                    Stepper("Height: \(customDims.height) px", value: $draft.video.customHeight, in: 360...4320, step: 8)
+                }
+
+                Picker("Frame Rate", selection: $draft.video.fps) {
+                    ForEach(availableFrameRates) { option in
+                        Text(option.title).tag(option)
                     }
-
-                    Toggle("Play Audio on PC", isOn: $draft.playAudioOnPC)
+                }
+                .onChange(of: draft.video.fps) { _, _ in
+                    draft.video.resetBitrateToAutomatic()
                 }
 
-                Section {
-                    Toggle("Multi-Controller Mode", isOn: $draft.multiController)
-                    Toggle("Swap A/B and X/Y Buttons", isOn: $draft.swapABXYButtons)
-                } header: {
-                    Text("Input")
-                } footer: {
-                    Text("Press L1 + R1 + Start + Select on a gamepad or use the Stream menu to disconnect.")
-                }
-
-                Section {
-                    Picker("Connection", selection: $draft.networkMode) {
-                        ForEach(StreamNetworkMode.allCases) { mode in
-                            Text(mode.title).tag(mode)
-                        }
-                    }
-                } header: {
-                    Text("Network")
-                } footer: {
-                    Text("Automatic switches to remote mode with smaller packets when a VPN is active.")
-                }
-
-                Section("Host & Diagnostics") {
-                    Toggle("Optimize Game Settings", isOn: $draft.optimizeGameSettings)
-                    Toggle("Show Performance Stats", isOn: $draft.showStatsOverlay)
-
+                VStack(alignment: .leading, spacing: 6) {
                     HStack {
-                        Button("Test Network") {
-                            Task { await model.runNetworkTest() }
-                        }
-                        .disabled(model.isRunningNetworkTest)
-                        if model.isRunningNetworkTest {
-                            ProgressView()
-                                .controlSize(.small)
-                        }
+                        Text("Video Bitrate")
                         Spacer()
-                        Link("Connection Help", destination: NetworkTester.helpURL)
+                        Text(bitrateLabel)
+                            .foregroundStyle(.secondary)
+                            .monospacedDigit()
+                    }
+
+                    Slider(
+                        value: Binding(
+                            get: { Double(StreamSettings.bitrateStepIndex(for: shownKbps)) },
+                            set: { idx in
+                                draft.video.applyBitrateSlider(stepIndex: Int(idx.rounded()), shownKbps: shownKbps)
+                            }
+                        ),
+                        in: 0...Double(StreamSettings.bitrateStepsKbps.count - 1),
+                        step: 1
+                    )
+
+                    if draft.video.hasManualBitrateOverride {
+                        Button("Reset to Automatic") {
+                            draft.video.resetBitrateToAutomatic()
+                        }
+                        .font(.footnote)
                     }
                 }
 
-                Section("About") {
-                    LabeledContent("Client ID", value: model.clientUniqueIdPreview)
-                    LabeledContent("Version", value: appVersionString)
-                    LabeledContent("License", value: "GPL-3.0")
+                Picker("Preferred Codec", selection: $draft.codec) {
+                    ForEach(VideoCodecPreference.allCases) { codec in
+                        Text(codec.title).tag(codec)
+                    }
+                }
+
+                Toggle("Enable HDR", isOn: $draft.enableHDR)
+                    .disabled(!model.displaySupportsHDR)
+
+                Picker("Frame Pacing", selection: $draft.framePacing) {
+                    ForEach(FramePacingMode.allCases) { mode in
+                        Text(mode.title).tag(mode)
+                    }
+                }
+            } footer: {
+                if model.displaySupportsHDR {
+                    Text("HDR requests 10-bit HEVC or AV1 with BT.2020 PQ metadata and falls back to SDR when unsupported by the host.")
+                } else {
+                    Text("This display does not report EDR headroom, so streams use SDR automatically.")
                 }
             }
-            .formStyle(.grouped)
+        }
+        .formStyle(.grouped)
+    }
 
-            if showsDoneButton {
-                Divider()
+    private var audioAndInputTab: some View {
+        Form {
+            Section("Audio") {
+                Picker("Audio Channels", selection: $draft.audioChannels) {
+                    ForEach(AudioChannelConfiguration.allCases) { config in
+                        Text(config.title).tag(config)
+                    }
+                }
+
+                Toggle("Play Audio on PC", isOn: $draft.playAudioOnPC)
+            }
+
+            Section {
+                Toggle("Multi-Controller Mode", isOn: $draft.multiController)
+                Toggle("Swap A/B and X/Y Buttons", isOn: $draft.swapABXYButtons)
+            } header: {
+                Text("Controllers")
+            } footer: {
+                Text("Press L1 + R1 + Start + Select on a gamepad or use the Stream menu to disconnect.")
+            }
+
+            Section("Stream") {
+                Toggle("Optimize Game Settings", isOn: $draft.optimizeGameSettings)
+                Toggle("Show Performance Stats", isOn: $draft.showStatsOverlay)
+            }
+        }
+        .formStyle(.grouped)
+    }
+
+    private var networkAndAboutTab: some View {
+        Form {
+            Section {
+                Picker("Connection", selection: $draft.networkMode) {
+                    ForEach(StreamNetworkMode.allCases) { mode in
+                        Text(mode.title).tag(mode)
+                    }
+                }
+
                 HStack {
-                    Spacer()
-                    Button("Done") {
-                        model.updateSettings(draft)
-                        dismiss()
+                    Button("Test Network") {
+                        Task { await model.runNetworkTest() }
                     }
-                    .buttonStyle(.borderedProminent)
-                    .keyboardShortcut(.defaultAction)
+                    .disabled(model.isRunningNetworkTest)
+                    if model.isRunningNetworkTest {
+                        ProgressView()
+                            .controlSize(.small)
+                    }
+                    Spacer()
+                    Link("Connection Help", destination: NetworkTester.helpURL)
                 }
-                .padding(14)
+            } header: {
+                Text("Network")
+            } footer: {
+                Text("Automatic switches to remote mode with smaller packets when a VPN is active.")
+            }
+
+            Section("About") {
+                LabeledContent("Client ID", value: model.clientUniqueIdPreview)
+                LabeledContent("Version", value: appVersionString)
+                LabeledContent("License", value: "GPL-3.0")
             }
         }
-        .frame(width: 520, height: 600)
-        .onChange(of: draft) { _, updated in
-            model.updateSettings(updated)
-        }
+        .formStyle(.grouped)
     }
 
     private var appVersionString: String {

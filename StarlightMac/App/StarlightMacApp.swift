@@ -327,11 +327,52 @@ private struct MacRootContentView: View {
             }
             try? await Task.sleep(for: .milliseconds(700))
             let targetWindow = NSApp.windows.first(where: { $0.isVisible && $0.isSheet }) ?? mainWindow
-            if let targetView = targetWindow?.contentView {
+            if let targetWindow, let targetView = targetWindow.contentView {
                 targetView.layoutSubtreeIfNeeded()
-                let bounds = targetView.bounds
-                if let rep = targetView.bitmapImageRepForCachingDisplay(in: bounds) {
-                    targetView.cacheDisplay(in: bounds, to: rep)
+
+                if let inspectIndex = args.firstIndex(of: "-ui-inspect-out"),
+                   inspectIndex + 1 < args.count {
+                    let inspectArg = args[inspectIndex + 1]
+                    let inspectURL = inspectArg.contains("/")
+                        ? URL(fileURLWithPath: inspectArg)
+                        : FileManager.default.temporaryDirectory.appendingPathComponent(inspectArg)
+                    let report = Self.inspectWindowTree(targetWindow)
+                    try? report.write(to: inspectURL, atomically: true, encoding: .utf8)
+                }
+
+                let captureView = targetView.superview ?? targetView
+                captureView.layoutSubtreeIfNeeded()
+                let bounds = captureView.bounds
+                let scale: CGFloat = 2.0
+                let pixelW = max(1, Int((bounds.width * scale).rounded()))
+                let pixelH = max(1, Int((bounds.height * scale).rounded()))
+                if let rep = NSBitmapImageRep(
+                    bitmapDataPlanes: nil,
+                    pixelsWide: pixelW,
+                    pixelsHigh: pixelH,
+                    bitsPerSample: 8,
+                    samplesPerPixel: 4,
+                    hasAlpha: true,
+                    isPlanar: false,
+                    colorSpaceName: .deviceRGB,
+                    bytesPerRow: 0,
+                    bitsPerPixel: 0
+                ) {
+                    rep.size = bounds.size
+                    NSGraphicsContext.saveGraphicsState()
+                    if let ctx = NSGraphicsContext(bitmapImageRep: rep) {
+                        NSGraphicsContext.current = ctx
+                        targetWindow.effectiveAppearance.performAsCurrentDrawingAppearance {
+                            NSColor.windowBackgroundColor.setFill()
+                            bounds.fill()
+                        }
+                        if let layer = captureView.layer {
+                            layer.render(in: ctx.cgContext)
+                        } else {
+                            captureView.cacheDisplay(in: bounds, to: rep)
+                        }
+                    }
+                    NSGraphicsContext.restoreGraphicsState()
                     if let png = rep.representation(using: .png, properties: [:]) {
                         try? png.write(to: outURL)
                     }
@@ -339,6 +380,38 @@ private struct MacRootContentView: View {
             }
             exit(0)
         }
+    }
+
+    private static func inspectWindowTree(_ window: NSWindow) -> String {
+        var lines: [String] = []
+        lines.append("window title=\(window.title.debugDescription) subtitle=\(window.subtitle.debugDescription) frame=\(window.frame) isSheet=\(window.isSheet) appearance=\(window.effectiveAppearance.name.rawValue)")
+        if let toolbar = window.toolbar {
+            let items = toolbar.items.map { "\($0.itemIdentifier.rawValue):\($0.label)" }
+            lines.append("toolbar count=\(toolbar.items.count) visible=\(toolbar.isVisible) items=\(items)")
+        } else {
+            lines.append("toolbar=nil")
+        }
+
+        func walkViews(_ view: NSView, depth: Int) {
+            guard depth < 18 else { return }
+            let indent = String(repeating: "  ", count: depth)
+            let cls = String(describing: type(of: view))
+            let frame = NSStringFromRect(view.convert(view.bounds, to: nil))
+            if let table = view as? NSTableView {
+                lines.append("\(indent)\(cls) rows=\(table.numberOfRows) frame=\(frame)")
+            } else if let field = view as? NSTextField, !field.stringValue.isEmpty {
+                lines.append("\(indent)\(cls) text=\(field.stringValue.debugDescription) frame=\(frame)")
+            } else if let button = view as? NSButton, (!button.title.isEmpty || !(button.accessibilityLabel() ?? "").isEmpty) {
+                lines.append("\(indent)\(cls) title=\(button.title.debugDescription) label=\((button.accessibilityLabel() ?? "").debugDescription) frame=\(frame)")
+            }
+            for sub in view.subviews {
+                walkViews(sub, depth: depth + 1)
+            }
+        }
+        if let rootView = window.contentView?.superview ?? window.contentView {
+            walkViews(rootView, depth: 0)
+        }
+        return lines.joined(separator: "\n") + "\n"
     }
     #endif
 }
