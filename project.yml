@@ -113,6 +113,81 @@ targets:
         CODE_SIGN_IDENTITY: "-"
         DEVELOPMENT_TEAM: ""
 
+  StarlightMac:
+    type: application
+    platform: macOS
+    deploymentTarget: "27.0"
+    sources:
+      - path: StarlightMac
+        excludes:
+          - StarlightMac.entitlements
+          - Info.plist
+      - path: Starlight/Resources
+    dependencies:
+      - package: StarlightCore
+      - sdk: AppKit.framework
+      - sdk: AudioToolbox.framework
+      - sdk: AVFoundation.framework
+      - sdk: CoreAudio.framework
+      - sdk: CoreMedia.framework
+      - sdk: GameController.framework
+      - sdk: Network.framework
+      - sdk: QuartzCore.framework
+      - sdk: Security.framework
+      - sdk: VideoToolbox.framework
+    info:
+      path: StarlightMac/Info.plist
+      properties:
+        CFBundleDisplayName: Starlight
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        LSApplicationCategoryType: public.app-category.games
+        NSLocalNetworkUsageDescription: "Starlight discovers and streams games from computers on your local network."
+        NSBonjourServices:
+          - _nvstream._tcp
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+        ITSAppUsesNonExemptEncryption: false
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.patrickhere.starlight
+        PRODUCT_NAME: Starlight
+        MARKETING_VERSION: "0.1.0"
+        CURRENT_PROJECT_VERSION: "3"
+        MACOSX_DEPLOYMENT_TARGET: "27.0"
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        CODE_SIGN_ENTITLEMENTS: StarlightMac/StarlightMac.entitlements
+        SWIFT_STRICT_CONCURRENCY: complete
+        CLANG_WARN_DOCUMENTATION_COMMENTS: NO
+        CODE_SIGNING_ALLOWED: YES
+        CODE_SIGN_IDENTITY: "-"
+        DEVELOPMENT_TEAM: ""
+      configs:
+        Release:
+          ENABLE_HARDENED_RUNTIME: YES
+          CODE_SIGNING_ALLOWED: NO
+          CODE_SIGN_IDENTITY: ""
+
+  StarlightMacTests:
+    type: bundle.unit-test
+    platform: macOS
+    deploymentTarget: "27.0"
+    sources:
+      - path: StarlightMacTests
+    dependencies:
+      - target: StarlightMac
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.patrickhere.starlight.mactests
+        MACOSX_DEPLOYMENT_TARGET: "27.0"
+        GENERATE_INFOPLIST_FILE: YES
+        SWIFT_STRICT_CONCURRENCY: complete
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/Starlight.app/Contents/MacOS/Starlight"
+        BUNDLE_LOADER: "$(TEST_HOST)"
+        CODE_SIGNING_ALLOWED: YES
+        CODE_SIGN_IDENTITY: "-"
+        DEVELOPMENT_TEAM: ""
+
 schemes:
   Starlight:
     build:
@@ -127,5 +202,19 @@ schemes:
       targets:
         - StarlightTests
         - StarlightUITests
+    archive:
+      config: Release
+
+  StarlightMac:
+    build:
+      targets:
+        StarlightMac: all
+        StarlightMacTests: [test]
+    run:
+      config: Debug
+    test:
+      config: Debug
+      targets:
+        - StarlightMacTests
     archive:
       config: Release
