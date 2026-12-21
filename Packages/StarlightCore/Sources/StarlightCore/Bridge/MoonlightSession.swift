@@ -79,6 +79,7 @@ public protocol NativeConnectionDriver: Sendable {
 public struct LimelightConnectionDriver: NativeConnectionDriver {
     public init() {}
     public func startConnection(_ params: NativeStartParameters) -> Int32 {
+        AppleCryptoBridge.register()
         var serverInfo = SERVER_INFORMATION()
         LiInitializeServerInformation(&serverInfo)
 
@@ -320,6 +321,7 @@ public final class MoonlightSession {
         driver: any NativeConnectionDriver = LimelightConnectionDriver(),
         controllerSink: any ControllerEventSink = LimelightControllerSink()
     ) {
+        AppleCryptoBridge.register()
         self.httpClient = httpClient
         self.coordinator = NativeConnectionCoordinator(driver: driver)
         self.onScreenGamepad = OnScreenGamepad(sink: controllerSink)

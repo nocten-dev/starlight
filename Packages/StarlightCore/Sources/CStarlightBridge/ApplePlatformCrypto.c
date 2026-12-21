@@ -1,7 +1,6 @@
 #define __STDC_WANT_LIB_EXT1__ 1
 
-#include "Limelight.h"
-#include "PlatformCrypto.h"
+#include "CStarlightBridge.h"
 
 #include <CommonCrypto/CommonCryptor.h>
 #include <Security/SecRandom.h>
@@ -10,17 +9,14 @@
 #include <stdlib.h>
 #include <string.h>
 
-extern bool starlight_aes_gcm_encrypt(const unsigned char* key, int keyLength,
-                                      const unsigned char* iv, int ivLength,
-                                      const unsigned char* inputData, int inputDataLength,
-                                      unsigned char* outputData,
-                                      unsigned char* tag, int tagLength);
+static starlight_aes_gcm_encrypt_fn gAesGcmEncrypt = NULL;
+static starlight_aes_gcm_decrypt_fn gAesGcmDecrypt = NULL;
 
-extern bool starlight_aes_gcm_decrypt(const unsigned char* key, int keyLength,
-                                      const unsigned char* iv, int ivLength,
-                                      const unsigned char* tag, int tagLength,
-                                      const unsigned char* inputData, int inputDataLength,
-                                      unsigned char* outputData);
+void starlight_set_aes_gcm_bridge(starlight_aes_gcm_encrypt_fn encryptFn,
+                                  starlight_aes_gcm_decrypt_fn decryptFn) {
+    gAesGcmEncrypt = encryptFn;
+    gAesGcmDecrypt = decryptFn;
+}
 
 struct evp_cipher_ctx_st {
     CCCryptorRef cryptor;
@@ -176,9 +172,10 @@ bool PltEncryptMessage(PPLT_CRYPTO_CONTEXT ctx, int algorithm, int flags,
         if (tag == NULL || tagLength <= 0 || inputDataLength < 0) {
             return false;
         }
-        if (!starlight_aes_gcm_encrypt(key, keyLength, iv, ivLength,
-                                       inputData, inputDataLength,
-                                       outputData, tag, tagLength)) {
+        if (gAesGcmEncrypt == NULL ||
+            !gAesGcmEncrypt(key, keyLength, iv, ivLength,
+                            inputData, inputDataLength,
+                            outputData, tag, tagLength)) {
             return false;
         }
         *outputDataLength = inputDataLength;
@@ -276,10 +273,11 @@ bool PltDecryptMessage(PPLT_CRYPTO_CONTEXT ctx, int algorithm, int flags,
         if (tag == NULL || tagLength <= 0 || inputDataLength < 0) {
             return false;
         }
-        if (!starlight_aes_gcm_decrypt(key, keyLength, iv, ivLength,
-                                       tag, tagLength,
-                                       inputData, inputDataLength,
-                                       outputData)) {
+        if (gAesGcmDecrypt == NULL ||
+            !gAesGcmDecrypt(key, keyLength, iv, ivLength,
+                            tag, tagLength,
+                            inputData, inputDataLength,
+                            outputData)) {
             return false;
         }
         *outputDataLength = inputDataLength;

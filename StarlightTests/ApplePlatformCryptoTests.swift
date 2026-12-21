@@ -2,6 +2,11 @@ import XCTest
 @testable import Starlight
 
 final class ApplePlatformCryptoTests: XCTestCase {
+    override func setUp() {
+        super.setUp()
+        AppleCryptoBridge.register()
+    }
+
     func testAESGCMRoundTripTamperAndReplayProtection() throws {
         let encCtx = try XCTUnwrap(PltCreateCryptoContext(0))
         let decCtx = try XCTUnwrap(PltCreateCryptoContext(2))

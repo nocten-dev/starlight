@@ -62,6 +62,7 @@ public final class AppModel {
         identityStore: ClientIdentityStore = ClientIdentityStore(),
         transport: any HostTransport = NWHostTransport()
     ) {
+        AppleCryptoBridge.register()
         self.settingsStore = settingsStore
         self.identityStore = identityStore
         self.httpClient = HostHTTPClient(transport: transport, identityStore: identityStore)

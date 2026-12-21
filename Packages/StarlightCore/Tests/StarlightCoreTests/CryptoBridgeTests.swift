@@ -2,6 +2,11 @@ import XCTest
 @testable import StarlightCore
 
 final class CryptoBridgeTests: XCTestCase {
+    override func setUp() {
+        super.setUp()
+        AppleCryptoBridge.register()
+    }
+
     func testAesGcmRoundTripThroughCBridge() {
         let ctx = PltCreateCryptoContext(1)
         XCTAssertNotNil(ctx)
