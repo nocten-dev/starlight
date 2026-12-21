@@ -31,8 +31,9 @@ final class SettingsBitrateUITests: XCTestCase {
 
     private func reveal(_ element: XCUIElement) {
         var swipes = 0
+        let list = app.collectionViews.firstMatch
         while !element.isHittable && swipes < 8 {
-            app.swipeUp()
+            list.swipeUp()
             swipes += 1
         }
         XCTAssertTrue(element.isHittable)
