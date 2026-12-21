@@ -1,0 +1,419 @@
+import AppKit
+import StarlightCore
+import SwiftUI
+
+struct MacStreamView: View {
+    let context: ActiveStreamContext
+    @Bindable var model: AppModel
+    @Bindable var streamCommands: MacStreamCommandBridge
+    let onClose: () -> Void
+
+    @Environment(\.displayScale) private var displayScale
+    @State private var session: MoonlightSession?
+    @State private var showStatsOverlay: Bool
+    @State private var isFullScreen = false
+    @State private var hasStarted = false
+    @State private var leaving = false
+    @State private var hostWindow: NSWindow?
+    @State private var activityGuard = MacStreamActivityGuard()
+
+    init(
+        context: ActiveStreamContext,
+        model: AppModel,
+        streamCommands: MacStreamCommandBridge,
+        onClose: @escaping () -> Void
+    ) {
+        self.context = context
+        self.model = model
+        self.streamCommands = streamCommands
+        self.onClose = onClose
+        _showStatsOverlay = State(initialValue: model.settings.showStatsOverlay)
+    }
+
+    private func disconnect(_ active: MoonlightSession) {
+        guard !leaving else { return }
+        leaving = true
+        activityGuard.end()
+        streamCommands.reset()
+        active.disconnect()
+        onClose()
+    }
+
+    private func quitAndDisconnect(_ active: MoonlightSession) {
+        guard !leaving else { return }
+        leaving = true
+        activityGuard.end()
+        streamCommands.reset()
+        Task {
+            let err = await active.quitAppAndDisconnect()
+            if let err {
+                model.bannerError = err
+            }
+            await model.refreshHost(context.host.id)
+            onClose()
+        }
+    }
+
+    private func toggleFullScreen() {
+        hostWindow?.toggleFullScreen(nil)
+    }
+
+    private func videoAspect(_ active: MoonlightSession) -> CGFloat {
+        #if DEBUG
+        if model.demoStream { return model.demoVideoAspect }
+        #endif
+        let width = active.stats.width
+        let height = active.stats.height
+        return width > 0 && height > 0 ? CGFloat(width) / CGFloat(height) : 16.0 / 9.0
+    }
+
+    var body: some View {
+        GeometryReader { proxy in
+            ZStack {
+                Color.black
+                    .ignoresSafeArea()
+
+                if let active = session {
+                    MacVideoDisplayView { layer in
+                        active.attach(displayLayer: layer)
+                    }
+                    .ignoresSafeArea()
+
+                    #if DEBUG
+                    if model.demoStream {
+                        let fitted = MacStreamVideoFrame.fittedRect(
+                            in: proxy.size,
+                            videoAspect: videoAspect(active)
+                        )
+                        MacDemoVideoCard()
+                            .frame(width: fitted.width, height: fitted.height)
+                            .position(x: fitted.midX, y: fitted.midY)
+                            .allowsHitTesting(false)
+                    }
+                    #endif
+
+                    MacStreamHUDView(
+                        session: active,
+                        showStatsOverlay: showStatsOverlay,
+                        isFullScreen: isFullScreen,
+                        onToggleFullScreen: toggleFullScreen,
+                        onToggleStats: {
+                            showStatsOverlay.toggle()
+                        },
+                        onSendSpecialKey: { shortcut in
+                            shortcut.send()
+                        },
+                        onDisconnect: {
+                            disconnect(active)
+                        },
+                        onQuitAndDisconnect: {
+                            quitAndDisconnect(active)
+                        }
+                    )
+                }
+            }
+            .background(
+                MacStreamWindowAdapter(
+                    onWindowReady: { window in
+                        hostWindow = window
+                    },
+                    onFullScreenChanged: { fullScreen in
+                        isFullScreen = fullScreen
+                    }
+                )
+                .frame(width: 0, height: 0)
+                .allowsHitTesting(false)
+            )
+            .onAppear {
+                activityGuard.begin()
+                let activeSession: MoonlightSession
+                if let existing = session {
+                    activeSession = existing
+                } else {
+                    let created = MoonlightSession(httpClient: model.httpClient)
+                    session = created
+                    activeSession = created
+                }
+
+                wireCommands(for: activeSession)
+
+                #if DEBUG
+                if model.demoStream {
+                    hasStarted = true
+                    activeSession.enterDemoStreaming()
+                }
+                #endif
+
+                if !hasStarted {
+                    hasStarted = true
+                    let pixelSize = CGSize(
+                        width: max(proxy.size.width * displayScale, 640),
+                        height: max(proxy.size.height * displayScale, 360)
+                    )
+                    let metrics = StreamSceneMetrics(
+                        nativePixels: pixelSize,
+                        leadingInsetPixels: 0,
+                        trailingInsetPixels: 0,
+                        scale: displayScale
+                    )
+                    model.recordStreamScene(metrics)
+                    activeSession.start(
+                        host: context.host,
+                        app: context.app,
+                        settings: model.settingsForStream(nativePixels: pixelSize),
+                        nativeSize: pixelSize,
+                        safeAreaSize: pixelSize,
+                        displaySupportsHDR: model.displaySupportsHDR,
+                        isResume: context.isResume
+                    )
+                }
+            }
+            .onChange(of: showStatsOverlay) { _, shown in
+                streamCommands.showStatsOverlay = shown
+            }
+            .onChange(of: session?.state) { _, newState in
+                if case .ended(nil) = newState {
+                    activityGuard.end()
+                    streamCommands.reset()
+                    onClose()
+                }
+            }
+            .onDisappear {
+                activityGuard.end()
+                streamCommands.reset()
+                if !leaving, let active = session, active.state != .idle {
+                    leaving = true
+                    active.disconnect()
+                }
+            }
+        }
+    }
+
+    private func wireCommands(for active: MoonlightSession) {
+        streamCommands.isStreaming = true
+        streamCommands.showStatsOverlay = showStatsOverlay
+        streamCommands.onToggleFullScreen = {
+            toggleFullScreen()
+        }
+        streamCommands.onToggleStats = {
+            showStatsOverlay.toggle()
+        }
+        streamCommands.onSendSpecialKey = { shortcut in
+            shortcut.send()
+        }
+        streamCommands.onDisconnect = {
+            disconnect(active)
+        }
+        streamCommands.onQuitAndDisconnect = {
+            quitAndDisconnect(active)
+        }
+    }
+}
+
+private struct MacStreamHUDView: View {
+    let session: MoonlightSession
+    let showStatsOverlay: Bool
+    let isFullScreen: Bool
+    let onToggleFullScreen: () -> Void
+    let onToggleStats: () -> Void
+    let onSendSpecialKey: (SpecialKeyShortcut) -> Void
+    let onDisconnect: () -> Void
+    let onQuitAndDisconnect: () -> Void
+
+    var body: some View {
+        ZStack {
+            VStack(spacing: 10) {
+                HStack(alignment: .top, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        if showStatsOverlay && session.state == .streaming {
+                            statsPill
+                        }
+                        if let notice = session.audioState.noticeMessage, session.state == .streaming {
+                            warningPill(notice, symbol: "speaker.slash.fill", tint: .orange)
+                        }
+                        if session.stats.isSlowConnection && session.state == .streaming {
+                            warningPill("Slow connection to PC, reduce your bitrate", symbol: "exclamationmark.triangle.fill", tint: .yellow)
+                        } else if session.isConnectionPoor && session.state == .streaming {
+                            warningPill("Poor network connection", symbol: "wifi.exclamationmark", tint: .yellow)
+                        }
+                    }
+
+                    Spacer(minLength: 0)
+
+                    if session.state == .streaming {
+                        controlsBar
+                    }
+                }
+
+                Spacer(minLength: 0)
+            }
+            .padding(16)
+
+            statusCard
+        }
+    }
+
+    private var controlsBar: some View {
+        HStack(spacing: 6) {
+            Button(action: onToggleStats) {
+                Image(systemName: "gauge.with.dots.needle.67percent")
+                    .foregroundStyle(showStatsOverlay ? Color.accentColor : .primary)
+                    .frame(width: 28, height: 28)
+            }
+            .buttonStyle(.plain)
+            .help(showStatsOverlay ? "Hide Performance Stats" : "Show Performance Stats")
+
+            Button(action: onToggleFullScreen) {
+                Image(systemName: isFullScreen ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+                    .frame(width: 28, height: 28)
+            }
+            .buttonStyle(.plain)
+            .help(isFullScreen ? "Exit Full Screen" : "Enter Full Screen")
+
+            Menu {
+                Button(SpecialKeyShortcut.escape.title) { onSendSpecialKey(.escape) }
+                Button(SpecialKeyShortcut.windows.title) { onSendSpecialKey(.windows) }
+                Button(SpecialKeyShortcut.altTab.title) { onSendSpecialKey(.altTab) }
+                Button(SpecialKeyShortcut.ctrlAltDelete.title) { onSendSpecialKey(.ctrlAltDelete) }
+                Menu("Function Keys") {
+                    ForEach(1...12, id: \.self) { index in
+                        Button("F\(index)") { onSendSpecialKey(.functionKey(index)) }
+                    }
+                }
+            } label: {
+                Image(systemName: "command")
+                    .frame(width: 28, height: 28)
+            }
+            .menuStyle(.borderlessButton)
+            .fixedSize()
+            .help("Special Keys")
+
+            Menu {
+                Button("Disconnect", action: onDisconnect)
+                Button("Quit App on PC", role: .destructive, action: onQuitAndDisconnect)
+            } label: {
+                Image(systemName: "xmark.circle")
+                    .foregroundStyle(.red)
+                    .frame(width: 28, height: 28)
+            } primaryAction: {
+                onDisconnect()
+            }
+            .menuStyle(.borderlessButton)
+            .fixedSize()
+            .help("Disconnect or Quit App")
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 5)
+        .background(.ultraThinMaterial, in: Capsule())
+        .overlay(Capsule().strokeBorder(Color.white.opacity(0.14), lineWidth: 1))
+    }
+
+    private var statsPill: some View {
+        let stats = session.stats
+        let resText = stats.width > 0 ? "\(stats.width)×\(stats.height)" : "-"
+        let codecText = stats.codecName.isEmpty ? "Video" : stats.codecName
+        let fpsText = stats.renderedFPS > 0 ? String(format: "%.0f fps", stats.renderedFPS) : "- fps"
+        let decodeText = stats.decodeLatencyMs > 0 ? String(format: "%.1f ms", stats.decodeLatencyMs) : "- ms"
+        let rttText = stats.networkRTTMs > 0 ? "\(stats.networkRTTMs) ms RTT" : "-"
+        let dropText = stats.droppedFrames > 0 ? String(format: " · %d dropped (%.1f%%)", stats.droppedFrames, stats.droppedPercent) : ""
+
+        return HStack(spacing: 8) {
+            Text("\(resText) · \(codecText) · \(fpsText) · decode \(decodeText) · \(rttText)\(dropText)")
+                .font(.caption.monospacedDigit())
+            if stats.isHDRActive {
+                Text("HDR")
+                    .font(.caption2.bold())
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 2)
+                    .background(Color.accentColor.opacity(0.25), in: Capsule())
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+        .background(.ultraThinMaterial, in: Capsule())
+        .overlay(Capsule().strokeBorder(Color.white.opacity(0.14), lineWidth: 1))
+    }
+
+    private func warningPill(_ message: String, symbol: String, tint: Color) -> some View {
+        Label(message, systemImage: symbol)
+            .font(.caption.weight(.medium))
+            .foregroundStyle(tint)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+            .background(.ultraThinMaterial, in: Capsule())
+            .overlay(Capsule().strokeBorder(tint.opacity(0.3), lineWidth: 1))
+    }
+
+    @ViewBuilder
+    private var statusCard: some View {
+        switch session.state {
+        case .connecting(let stage):
+            VStack(spacing: 14) {
+                ProgressView()
+                Text(stage)
+                    .font(.headline)
+                Button("Cancel", action: onDisconnect)
+                    .buttonStyle(.bordered)
+            }
+            .padding(24)
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
+        case .reconnecting:
+            VStack(spacing: 14) {
+                ProgressView()
+                Text("Reconnecting...")
+                    .font(.headline)
+                Button("Disconnect", action: onDisconnect)
+                    .buttonStyle(.bordered)
+            }
+            .padding(24)
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
+        case .ended(let error):
+            VStack(spacing: 14) {
+                Image(systemName: error == nil ? "checkmark.circle" : "exclamationmark.triangle.fill")
+                    .font(.largeTitle)
+                    .foregroundStyle(error == nil ? Color.accentColor : .orange)
+                Text(error?.title ?? "Stream Ended")
+                    .font(.headline)
+                if let message = error?.localizedDescription {
+                    Text(message)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                }
+                Button("Close", action: onDisconnect)
+                    .buttonStyle(.borderedProminent)
+            }
+            .frame(maxWidth: 360)
+            .padding(24)
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
+        case .idle, .streaming, .pausedForResume:
+            EmptyView()
+        }
+    }
+}
+
+#if DEBUG
+private struct MacDemoVideoCard: View {
+    var body: some View {
+        ZStack {
+            LinearGradient(
+                colors: [
+                    Color(red: 0.44, green: 0.43, blue: 0.96),
+                    Color(red: 0.25, green: 0.67, blue: 0.95),
+                    Color(red: 0.16, green: 0.85, blue: 0.92)
+                ],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+            VStack(spacing: 8) {
+                Image(systemName: "gamecontroller.fill")
+                    .font(.system(size: 38))
+                    .foregroundStyle(.white)
+                Text("game video")
+                    .font(.headline)
+                    .foregroundStyle(.white)
+            }
+        }
+    }
+}
+#endif

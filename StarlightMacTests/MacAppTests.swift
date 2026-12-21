@@ -28,4 +28,60 @@ final class MacAppTests: XCTestCase {
         XCTAssertEqual(MacLibraryGridMetrics.columnCount(forWidth: 1050), 6)
         XCTAssertEqual(MacLibraryGridMetrics.columnCount(forWidth: 2000), 8)
     }
+
+    func testDisplayCapabilitiesReportHDRHeadroomAndClampFPS() {
+        let sdr60 = MacDisplayCapabilities.from(edrHeadroom: 1.0, maxFPS: 60)
+        XCTAssertFalse(sdr60.supportsHDR)
+        XCTAssertEqual(sdr60.maxFPS, 60)
+
+        let xdr120 = MacDisplayCapabilities.from(edrHeadroom: 1.6, maxFPS: 120)
+        XCTAssertTrue(xdr120.supportsHDR)
+        XCTAssertEqual(xdr120.maxFPS, 120)
+
+        let lowFps = MacDisplayCapabilities.from(edrHeadroom: 0.9, maxFPS: 0)
+        XCTAssertFalse(lowFps.supportsHDR)
+        XCTAssertEqual(lowFps.maxFPS, 60)
+    }
+
+    func testStreamVideoFrameFitsAspectInWideAndTallWindows() {
+        let wide = MacStreamVideoFrame.fittedRect(in: CGSize(width: 1600, height: 600), videoAspect: 16.0 / 9.0)
+        XCTAssertEqual(wide.height, 600, accuracy: 0.5)
+        XCTAssertEqual(wide.width, 600 * (16.0 / 9.0), accuracy: 0.5)
+        XCTAssertEqual(wide.midX, 800, accuracy: 0.5)
+
+        let tall = MacStreamVideoFrame.fittedRect(in: CGSize(width: 760, height: 900), videoAspect: 16.0 / 9.0)
+        XCTAssertEqual(tall.width, 760, accuracy: 0.5)
+        XCTAssertEqual(tall.height, 760 / (16.0 / 9.0), accuracy: 0.5)
+        XCTAssertEqual(tall.midY, 450, accuracy: 0.5)
+
+        XCTAssertEqual(MacStreamVideoFrame.fittedRect(in: .zero, videoAspect: 16.0 / 9.0), .zero)
+    }
+
+    @MainActor
+    func testSampleBufferHostViewUsesAspectFitDisplayLayer() {
+        let view = MacSampleBufferHostView(frame: CGRect(x: 0, y: 0, width: 640, height: 360))
+        XCTAssertEqual(view.displayLayer.videoGravity, .resizeAspect)
+    }
+
+    @MainActor
+    func testActivityGuardAndCommandBridgeLifecycle() {
+        let guardToken = MacStreamActivityGuard()
+        XCTAssertFalse(guardToken.isActive)
+        guardToken.begin(reason: "Unit test")
+        XCTAssertTrue(guardToken.isActive)
+        guardToken.end()
+        XCTAssertFalse(guardToken.isActive)
+        guardToken.end()
+        XCTAssertFalse(guardToken.isActive)
+
+        let bridge = MacStreamCommandBridge()
+        var toggled = false
+        bridge.isStreaming = true
+        bridge.onToggleFullScreen = { toggled = true }
+        bridge.onToggleFullScreen?()
+        XCTAssertTrue(toggled)
+        bridge.reset()
+        XCTAssertFalse(bridge.isStreaming)
+        XCTAssertNil(bridge.onToggleFullScreen)
+    }
 }

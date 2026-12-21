@@ -164,7 +164,11 @@ private struct MacRootContentView: View {
         let scale = displayScale
         Group {
             if let streamContext = model.activeStream {
-                MacStreamPlaceholderView(context: streamContext, model: model) {
+                MacStreamView(
+                    context: streamContext,
+                    model: model,
+                    streamCommands: streamCommands
+                ) {
                     model.activeStream = nil
                 }
             } else {
@@ -185,6 +189,18 @@ private struct MacRootContentView: View {
                 .navigationSplitViewStyle(.balanced)
             }
         }
+        .background(
+            MacDisplayCapabilitiesObserver { caps in
+                if model.maxDisplayFPS != caps.maxFPS {
+                    model.maxDisplayFPS = caps.maxFPS
+                }
+                if model.displaySupportsHDR != caps.supportsHDR {
+                    model.displaySupportsHDR = caps.supportsHDR
+                }
+            }
+            .frame(width: 0, height: 0)
+            .allowsHitTesting(false)
+        )
         .onGeometryChange(for: StreamSceneMetrics.self) { proxy in
             StreamSceneMetrics(
                 nativePixels: CGSize(width: proxy.size.width * scale, height: proxy.size.height * scale),
@@ -325,25 +341,4 @@ private struct MacRootContentView: View {
         }
     }
     #endif
-}
-
-private struct MacStreamPlaceholderView: View {
-    let context: ActiveStreamContext
-    @Bindable var model: AppModel
-    let onClose: () -> Void
-
-    var body: some View {
-        ZStack {
-            Color.black
-            VStack(spacing: 14) {
-                Text(context.app.title)
-                    .font(.title2.bold())
-                    .foregroundStyle(.white)
-                Text(context.host.name)
-                    .foregroundStyle(.secondary)
-                Button("Disconnect", action: onClose)
-                    .buttonStyle(.borderedProminent)
-            }
-        }
-    }
 }
