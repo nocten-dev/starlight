@@ -109,8 +109,14 @@ final class AppModel {
         return source.safeRect(screen: screen).rect.size
     }
 
+    func deckPicturePixels(for metrics: StreamSceneMetrics, fold: StreamFold? = nil) -> CGSize? {
+        hasHinge ? metrics.deckPicturePixels(fold: fold) : nil
+    }
+
     func screenSizes(for screen: StreamScreen) -> StreamScreenSizes {
-        StreamScreenSizes(screen: screen, seen: lastSeenScenes[screen])
+        let sizes = StreamScreenSizes(screen: screen, seen: lastSeenScenes[screen])
+        guard screen == .inner, let scene = currentScene, let deck = deckPicturePixels(for: scene) else { return sizes }
+        return StreamScreenSizes(native: deck, safeArea: sizes.safeArea)
     }
 
     func settingsForStream(nativePixels: CGSize) -> StreamSettings {

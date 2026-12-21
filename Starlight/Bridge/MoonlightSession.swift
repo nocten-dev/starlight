@@ -402,6 +402,31 @@ final class MoonlightSession {
         )
     }
 
+    func restart(settings: StreamSettings, nativeSize: CGSize, safeAreaSize: CGSize?) {
+        guard state == .streaming, let host, let app else { return }
+        isStopping = true
+        activeTask?.cancel()
+        activeTask = nil
+        stopStatsTimer()
+        onScreenGamepad.connectionDidStop()
+        controllerInput.stop()
+        hardwareInput.stop()
+        pendingStopTask = Task { [coordinator] in
+            await coordinator.stop {
+                MoonlightCallbackRegistry.shared.clear()
+            }
+        }
+        start(
+            host: host,
+            app: app,
+            settings: settings,
+            nativeSize: nativeSize,
+            safeAreaSize: safeAreaSize,
+            displaySupportsHDR: displaySupportsHDR,
+            isResume: true
+        )
+    }
+
     func retryAudio() {
         _ = audioPipeline.retryAudio()
     }

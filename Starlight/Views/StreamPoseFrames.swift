@@ -32,12 +32,13 @@ extension StreamPoseResolver {
         switch pose {
         case .overlay:
             if let strip = cameraStripFrames(inputs: inputs, hasRail: hasRail) { return strip }
-            let video = CGRect(x: 0, y: 0, width: bounds.width - railWidth, height: bounds.height)
-            return StreamPoseFrames(video: video, controls: video, rail: railFrame(x: video.maxX, height: bounds.height, width: railWidth))
+            let full = CGRect(x: 0, y: 0, width: bounds.width - railWidth, height: bounds.height)
+            let video = clearingPanelCorners(full, in: bounds, camera: inputs.camera)
+            return StreamPoseFrames(video: video, controls: video, rail: railFrame(x: full.maxX, height: bounds.height, width: railWidth))
 
         case .upright, .laptop:
             let (top, bottom) = horizontalHalves(bounds: bounds, fold: inputs.fold)
-            let video = fitted(aspect: videoAspect, in: top, anchoredToTop: true)
+            let video = fitted(aspect: videoAspect, in: deckPictureArea(top: top, camera: inputs.camera), anchoredToTop: true)
             let baseControls = pose == .laptop
                 ? bottom
                 : CGRect(x: 0, y: video.maxY, width: bounds.width, height: bounds.height - video.maxY)
@@ -92,9 +93,50 @@ extension StreamPoseResolver {
 
         case .tent:
             if let strip = cameraStripFrames(inputs: inputs, hasRail: hasRail) { return strip }
-            let controls = CGRect(x: 0, y: 0, width: bounds.width - railWidth, height: bounds.height)
-            return StreamPoseFrames(video: bounds, controls: controls, rail: railFrame(x: controls.maxX, height: bounds.height, width: railWidth))
+            let full = CGRect(x: 0, y: 0, width: bounds.width - railWidth, height: bounds.height)
+            return StreamPoseFrames(
+                video: clearingPanelCorners(bounds, in: bounds, camera: inputs.camera),
+                controls: clearingPanelCorners(full, in: bounds, camera: inputs.camera),
+                rail: railFrame(x: full.maxX, height: bounds.height, width: railWidth)
+            )
         }
+    }
+
+    static func clearingPanelCorners(_ rect: CGRect, in bounds: CGRect, camera: StreamCameraInputs?) -> CGRect {
+        guard let camera, camera.screen == .inner, camera.scale > 0 else { return rect }
+        let inset = StreamSceneMetrics.cornerClearance(radius: StreamScreen.inner.cornerRadiusPixels) / camera.scale
+        var result = rect
+        if rect.minX <= bounds.minX + 0.5 {
+            result.origin.x += inset
+            result.size.width -= inset
+        }
+        if rect.minY <= bounds.minY + 0.5 {
+            result.origin.y += inset
+            result.size.height -= inset
+        }
+        if rect.maxX >= bounds.maxX - 0.5 { result.size.width -= inset }
+        if rect.maxY >= bounds.maxY - 0.5 { result.size.height -= inset }
+        result.size.width = max(0, result.size.width)
+        result.size.height = max(0, result.size.height)
+        return result
+    }
+
+    static func deckPictureArea(top: CGRect, camera: StreamCameraInputs?) -> CGRect {
+        guard let camera, camera.screen == .inner, camera.scale > 0 else { return top }
+        let inset = StreamSceneMetrics.cornerClearance(radius: StreamScreen.inner.cornerRadiusPixels) / camera.scale
+        return CGRect(
+            x: top.minX + inset,
+            y: top.minY + inset,
+            width: max(0, top.width - 2 * inset),
+            height: max(0, top.height - inset)
+        )
+    }
+
+    static func deckPictureArea(for inputs: StreamPoseInputs) -> CGRect? {
+        let pose = resolve(inputs)
+        guard pose == .upright || pose == .laptop, inputs.camera?.screen == .inner else { return nil }
+        let (top, _) = horizontalHalves(bounds: CGRect(origin: .zero, size: inputs.size), fold: inputs.fold)
+        return deckPictureArea(top: top, camera: inputs.camera)
     }
 
     static func safeRect(for inputs: StreamPoseInputs) -> StreamSafeRect? {

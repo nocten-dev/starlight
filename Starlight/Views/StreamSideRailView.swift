@@ -135,6 +135,7 @@ struct StreamSideRailView: View {
     @Binding var showStatsOverlay: Bool
     let onTouchReveal: () -> Void
     let onSendSpecialKey: (SpecialKeyShortcut) -> Void
+    var onRestartAtCurrentSize: (() -> Void)?
     let onDisconnect: () -> Void
     let onQuitAndDisconnect: () -> Void
 
@@ -288,6 +289,12 @@ struct StreamSideRailView: View {
 
     private var disconnectControl: some View {
         Menu {
+            if let onRestartAtCurrentSize {
+                Button("Restart at This Size", systemImage: "arrow.clockwise") {
+                    onTouchReveal()
+                    onRestartAtCurrentSize()
+                }
+            }
             Button("Disconnect") {
                 onDisconnect()
             }
@@ -304,7 +311,11 @@ struct StreamSideRailView: View {
             onDisconnect()
         }
         .accessibilityLabel("Disconnect")
-        .accessibilityHint("Tap to disconnect, or press and hold to quit the app on your PC")
+        .accessibilityHint(
+            onRestartAtCurrentSize == nil
+                ? "Tap to disconnect, or press and hold to quit the app on your PC"
+                : "Tap to disconnect, or press and hold to restart the stream at this size or quit the app on your PC"
+        )
     }
 }
 

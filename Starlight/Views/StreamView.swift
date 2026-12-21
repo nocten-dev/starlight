@@ -49,6 +49,67 @@ struct StreamView: View {
         }
     }
 
+    private struct StreamSizes {
+        var metrics: StreamSceneMetrics
+        var pixelSize: CGSize
+        var nativeForStream: CGSize
+        var safePixelSize: CGSize
+        var usesDeckPicture: Bool
+    }
+
+    private func streamSizes(in proxy: GeometryProxy) -> StreamSizes {
+        let metrics = StreamSceneMetrics(
+            sizeInsideSafeArea: proxy.size,
+            safeAreaInsets: proxy.safeAreaInsets,
+            scale: displayScale
+        )
+        let pixelSize = CGSize(
+            width: max(metrics.nativePixels.width, 320 * displayScale),
+            height: max(metrics.nativePixels.height, 240 * displayScale)
+        )
+        let safeArea = model.safeAreaPixels(for: metrics)
+        let safePixelSize = CGSize(
+            width: max(safeArea.width, 320 * displayScale),
+            height: max(safeArea.height, 240 * displayScale)
+        )
+        let fold = StreamPoseInputs(proxy: proxy, hinge: hinge).fold.map {
+            StreamFold(
+                frame: $0.frame.offsetBy(dx: proxy.safeAreaInsets.leading, dy: proxy.safeAreaInsets.top),
+                isActive: $0.isActive
+            )
+        }
+        let deck = model.deckPicturePixels(for: metrics, fold: fold)
+        return StreamSizes(
+            metrics: metrics,
+            pixelSize: pixelSize,
+            nativeForStream: deck ?? pixelSize,
+            safePixelSize: safePixelSize,
+            usesDeckPicture: deck != nil
+        )
+    }
+
+    private func restartAtCurrentSize(session: MoonlightSession, pose: StreamPose, proxy: GeometryProxy) -> (() -> Void)? {
+        guard pose == .upright || pose == .laptop, session.state == .streaming else { return nil }
+        let sizes = streamSizes(in: proxy)
+        guard sizes.usesDeckPicture else { return nil }
+        let settings = model.settingsForStream(nativePixels: sizes.pixelSize)
+        let target = settings.resolution.dimensions(
+            nativeSize: sizes.nativeForStream,
+            safeAreaSize: sizes.safePixelSize,
+            customWidth: settings.customWidth,
+            customHeight: settings.customHeight
+        )
+        guard StreamRestartPolicy.offersRestart(
+            currentWidth: session.stats.width,
+            currentHeight: session.stats.height,
+            targetWidth: target.width,
+            targetHeight: target.height
+        ) else { return nil }
+        return {
+            session.restart(settings: settings, nativeSize: sizes.nativeForStream, safeAreaSize: sizes.safePixelSize)
+        }
+    }
+
     private func disconnect(_ session: MoonlightSession) {
         guard !leaving else { return }
         leaving = true
@@ -280,6 +341,7 @@ struct StreamView: View {
                                     onSendSpecialKey: { shortcut in
                                         shortcut.send()
                                     },
+                                    onRestartAtCurrentSize: restartAtCurrentSize(session: session, pose: activePose, proxy: proxy),
                                     onDisconnect: {
                                         disconnect(session)
                                     },
@@ -297,6 +359,13 @@ struct StreamView: View {
                                 }
                                 .frame(width: 12)
                                 .frame(maxHeight: .infinity)
+                            } else if activePose != .book, poseFrames.stripEdge == nil, poseFrames.video.minX > 0.5 {
+                                LeftEdgeSwipeZone {
+                                    disconnect(session)
+                                }
+                                .frame(width: 12, height: poseFrames.video.height)
+                                .padding(.top, poseFrames.video.minY)
+                                .frame(maxHeight: .infinity, alignment: .top)
                             }
                         }
                         .onChange(of: activePose, initial: true) { _, newPose in
@@ -348,27 +417,14 @@ struct StreamView: View {
                 #endif
                 if !hasStarted {
                     hasStarted = true
-                    let metrics = StreamSceneMetrics(
-                        sizeInsideSafeArea: proxy.size,
-                        safeAreaInsets: proxy.safeAreaInsets,
-                        scale: displayScale
-                    )
-                    let pixelSize = CGSize(
-                        width: max(metrics.nativePixels.width, 320 * displayScale),
-                        height: max(metrics.nativePixels.height, 240 * displayScale)
-                    )
-                    model.recordStreamScene(metrics)
-                    let safeArea = model.safeAreaPixels(for: metrics)
-                    let safePixelSize = CGSize(
-                        width: max(safeArea.width, 320 * displayScale),
-                        height: max(safeArea.height, 240 * displayScale)
-                    )
+                    let sizes = streamSizes(in: proxy)
+                    model.recordStreamScene(sizes.metrics)
                     activeSession.start(
                         host: context.host,
                         app: context.app,
-                        settings: model.settingsForStream(nativePixels: pixelSize),
-                        nativeSize: pixelSize,
-                        safeAreaSize: safePixelSize,
+                        settings: model.settingsForStream(nativePixels: sizes.pixelSize),
+                        nativeSize: sizes.nativeForStream,
+                        safeAreaSize: sizes.safePixelSize,
                         displaySupportsHDR: model.displaySupportsHDR,
                         isResume: context.isResume
                     )

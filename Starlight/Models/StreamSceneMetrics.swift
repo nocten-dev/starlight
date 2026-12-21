@@ -185,6 +185,16 @@ struct StreamSceneMetrics: Equatable, Sendable, Codable {
         return StreamSafeRect(rect: rect, strip: strip, edge: side)
     }
 
+    func deckPicturePixels(fold: StreamFold? = nil) -> CGSize? {
+        guard scale > 0, !isLandscape else { return nil }
+        let size = CGSize(width: nativePixels.width / scale, height: nativePixels.height / scale)
+        let flatFold = fold ?? StreamFold(frame: CGRect(x: 0, y: size.height / 2, width: size.width, height: 0), isActive: false)
+        let camera = StreamCameraInputs(leading: 0, trailing: 0, scale: scale, screen: StreamScreen.classify(nativePixels: nativePixels))
+        let inputs = StreamPoseInputs(size: size, fold: flatFold, camera: camera)
+        guard let area = StreamPoseResolver.deckPictureArea(for: inputs), area.width > 0, area.height > 0 else { return nil }
+        return CGSize(width: area.width * scale, height: area.height * scale)
+    }
+
     private func barSafeRect(screen: StreamScreen, bigCornersOnTop: Bool) -> StreamSafeRect {
         let radii = screen.cornerRadiiPixels(bigCornersOnTop: bigCornersOnTop)
         let bigRadius = bigCornersOnTop ? max(radii.topLeading, radii.topTrailing) : max(radii.bottomLeading, radii.bottomTrailing)
