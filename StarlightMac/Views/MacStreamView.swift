@@ -16,6 +16,9 @@ struct MacStreamView: View {
     @State private var leaving = false
     @State private var hostWindow: NSWindow?
     @State private var activityGuard = MacStreamActivityGuard()
+    @State private var captureController = MacInputCaptureController()
+    @State private var showCapturedNotice = false
+    @State private var captureNoticeTask: Task<Void, Never>?
 
     init(
         context: ActiveStreamContext,
@@ -33,6 +36,9 @@ struct MacStreamView: View {
     private func disconnect(_ active: MoonlightSession) {
         guard !leaving else { return }
         leaving = true
+        captureNoticeTask?.cancel()
+        captureController.releaseCapture()
+        captureController.isStreamActive = false
         activityGuard.end()
         streamCommands.reset()
         active.disconnect()
@@ -42,6 +48,9 @@ struct MacStreamView: View {
     private func quitAndDisconnect(_ active: MoonlightSession) {
         guard !leaving else { return }
         leaving = true
+        captureNoticeTask?.cancel()
+        captureController.releaseCapture()
+        captureController.isStreamActive = false
         activityGuard.end()
         streamCommands.reset()
         Task {
@@ -52,6 +61,14 @@ struct MacStreamView: View {
             await model.refreshHost(context.host.id)
             onClose()
         }
+    }
+
+    private func toggleCapture() {
+        let warpPoint: CGPoint? = hostWindow.map { window in
+            let mainHeight = CGDisplayBounds(CGMainDisplayID()).height
+            return CGPoint(x: window.frame.midX, y: mainHeight - window.frame.midY)
+        }
+        captureController.toggleCapture(warpTo: warpPoint)
     }
 
     private func toggleFullScreen() {
@@ -92,10 +109,15 @@ struct MacStreamView: View {
                     }
                     #endif
 
+                    MacStreamCaptureView(controller: captureController)
+                        .ignoresSafeArea()
+
                     MacStreamHUDView(
                         session: active,
                         showStatsOverlay: showStatsOverlay,
                         isFullScreen: isFullScreen,
+                        isCaptured: captureController.isCaptured,
+                        showCapturedNotice: showCapturedNotice,
                         onToggleFullScreen: toggleFullScreen,
                         onToggleStats: {
                             showStatsOverlay.toggle()
@@ -141,6 +163,7 @@ struct MacStreamView: View {
                 if model.demoStream {
                     hasStarted = true
                     activeSession.enterDemoStreaming()
+                    captureController.isStreamActive = true
                 }
                 #endif
 
@@ -171,14 +194,34 @@ struct MacStreamView: View {
             .onChange(of: showStatsOverlay) { _, shown in
                 streamCommands.showStatsOverlay = shown
             }
+            .onChange(of: captureController.isCaptured) { _, captured in
+                streamCommands.isCaptured = captured
+                captureNoticeTask?.cancel()
+                if captured {
+                    showCapturedNotice = true
+                    captureNoticeTask = Task { @MainActor in
+                        try? await Task.sleep(for: .milliseconds(2500))
+                        guard !Task.isCancelled else { return }
+                        showCapturedNotice = false
+                    }
+                } else {
+                    showCapturedNotice = false
+                }
+            }
             .onChange(of: session?.state) { _, newState in
+                captureController.isStreamActive = (newState == .streaming)
                 if case .ended(nil) = newState {
+                    captureNoticeTask?.cancel()
+                    captureController.releaseCapture()
                     activityGuard.end()
                     streamCommands.reset()
                     onClose()
                 }
             }
             .onDisappear {
+                captureNoticeTask?.cancel()
+                captureController.releaseCapture()
+                captureController.isStreamActive = false
                 activityGuard.end()
                 streamCommands.reset()
                 if !leaving, let active = session, active.state != .idle {
@@ -191,7 +234,11 @@ struct MacStreamView: View {
 
     private func wireCommands(for active: MoonlightSession) {
         streamCommands.isStreaming = true
+        streamCommands.isCaptured = captureController.isCaptured
         streamCommands.showStatsOverlay = showStatsOverlay
+        streamCommands.onToggleCapture = {
+            toggleCapture()
+        }
         streamCommands.onToggleFullScreen = {
             toggleFullScreen()
         }
@@ -214,6 +261,8 @@ private struct MacStreamHUDView: View {
     let session: MoonlightSession
     let showStatsOverlay: Bool
     let isFullScreen: Bool
+    let isCaptured: Bool
+    let showCapturedNotice: Bool
     let onToggleFullScreen: () -> Void
     let onToggleStats: () -> Void
     let onSendSpecialKey: (SpecialKeyShortcut) -> Void
@@ -240,17 +289,36 @@ private struct MacStreamHUDView: View {
 
                     Spacer(minLength: 0)
 
-                    if session.state == .streaming {
+                    if session.state == .streaming && !isCaptured {
                         controlsBar
                     }
                 }
 
                 Spacer(minLength: 0)
+
+                if session.state == .streaming {
+                    if showCapturedNotice {
+                        captureHintPill("Mouse and keyboard captured · Ctrl+Option+Shift to release")
+                    } else if !isCaptured {
+                        captureHintPill("Click video to capture mouse and keyboard · Ctrl+Option+Shift to release")
+                    }
+                }
             }
             .padding(16)
 
             statusCard
         }
+    }
+
+    private func captureHintPill(_ text: String) -> some View {
+        Text(text)
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+            .background(.ultraThinMaterial, in: Capsule())
+            .overlay(Capsule().strokeBorder(Color.white.opacity(0.12), lineWidth: 1))
+            .allowsHitTesting(false)
     }
 
     private var controlsBar: some View {

@@ -599,7 +599,9 @@ public final class MoonlightSession {
                         self.state = .streaming
                         self.onScreenGamepad.connectionDidStart()
                         self.controllerInput.start()
+                        #if !os(macOS)
                         self.hardwareInput.start()
+                        #endif
                         self.startStatsTimer()
                     }
                 },

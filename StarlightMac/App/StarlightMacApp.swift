@@ -6,7 +6,9 @@ import SwiftUI
 @Observable
 final class MacStreamCommandBridge {
     var isStreaming = false
+    var isCaptured = false
     var showStatsOverlay = false
+    var onToggleCapture: (() -> Void)?
     var onToggleFullScreen: (() -> Void)?
     var onToggleStats: (() -> Void)?
     var onSendSpecialKey: ((SpecialKeyShortcut) -> Void)?
@@ -15,6 +17,8 @@ final class MacStreamCommandBridge {
 
     func reset() {
         isStreaming = false
+        isCaptured = false
+        onToggleCapture = nil
         onToggleFullScreen = nil
         onToggleStats = nil
         onSendSpecialKey = nil
@@ -98,6 +102,13 @@ struct StarlightMacApp: App {
             }
 
             CommandMenu("Stream") {
+                Button(streamCommands.isCaptured ? "Release Mouse & Keyboard" : "Capture Mouse & Keyboard") {
+                    streamCommands.onToggleCapture?()
+                }
+                .disabled(!streamCommands.isStreaming)
+
+                Divider()
+
                 Button("Toggle Full Screen") {
                     streamCommands.onToggleFullScreen?()
                 }

@@ -1,0 +1,180 @@
+import AppKit
+import CoreGraphics
+import SwiftUI
+
+struct MacStreamCaptureView: NSViewRepresentable {
+    let controller: MacInputCaptureController
+
+    func makeNSView(context: Context) -> MacInputCaptureHostView {
+        let view = MacInputCaptureHostView(frame: .zero)
+        view.controller = controller
+        return view
+    }
+
+    func updateNSView(_ nsView: MacInputCaptureHostView, context: Context) {
+        nsView.controller = controller
+    }
+
+    static func dismantleNSView(_ nsView: MacInputCaptureHostView, coordinator: ()) {
+        nsView.tearDown()
+    }
+}
+
+final class MacInputCaptureHostView: NSView {
+    var controller: MacInputCaptureController?
+
+    nonisolated(unsafe) private var eventMonitor: Any?
+    nonisolated(unsafe) private var notificationTokens: [NSObjectProtocol] = []
+
+    override var acceptsFirstResponder: Bool { true }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window != nil {
+            installMonitors()
+        } else {
+            tearDown()
+        }
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        guard let controller, controller.isStreamActive, !controller.isCaptured else {
+            super.mouseDown(with: event)
+            return
+        }
+        window?.makeFirstResponder(self)
+        controller.enterCapture(warpTo: windowCenterInQuartzCoordinates())
+    }
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if let controller, controller.handlePerformKeyEquivalent(modifierFlags: event.modifierFlags) {
+            return true
+        }
+        return super.performKeyEquivalent(with: event)
+    }
+
+    deinit {
+        if let monitor = eventMonitor {
+            NSEvent.removeMonitor(monitor)
+        }
+        for token in notificationTokens {
+            NotificationCenter.default.removeObserver(token)
+        }
+    }
+
+    func tearDown() {
+        controller?.releaseCapture()
+        if let monitor = eventMonitor {
+            NSEvent.removeMonitor(monitor)
+            eventMonitor = nil
+        }
+        let center = NotificationCenter.default
+        for token in notificationTokens {
+            center.removeObserver(token)
+        }
+        notificationTokens.removeAll()
+    }
+
+    func windowCenterInQuartzCoordinates() -> CGPoint? {
+        guard let window else { return nil }
+        let frame = window.frame
+        let mainHeight = CGDisplayBounds(CGMainDisplayID()).height
+        return CGPoint(
+            x: frame.midX,
+            y: mainHeight - frame.midY
+        )
+    }
+
+    private func installMonitors() {
+        tearDown()
+
+        let mask: NSEvent.EventTypeMask = [
+            .keyDown, .keyUp, .flagsChanged,
+            .mouseMoved,
+            .leftMouseDragged, .rightMouseDragged, .otherMouseDragged,
+            .leftMouseDown, .leftMouseUp,
+            .rightMouseDown, .rightMouseUp,
+            .otherMouseDown, .otherMouseUp,
+            .scrollWheel
+        ]
+
+        eventMonitor = NSEvent.addLocalMonitorForEvents(matching: mask) { [weak self] event in
+            guard let self,
+                  let window = self.window,
+                  window.isKeyWindow,
+                  let controller = self.controller,
+                  controller.isCaptured else {
+                return event
+            }
+            return self.dispatch(event, to: controller) ? nil : event
+        }
+
+        let center = NotificationCenter.default
+        let appResign = center.addObserver(
+            forName: NSApplication.didResignActiveNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.controller?.handleAppResignedActive()
+            }
+        }
+        notificationTokens.append(appResign)
+
+        if let window {
+            let winResign = center.addObserver(
+                forName: NSWindow.didResignKeyNotification,
+                object: window,
+                queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.controller?.handleWindowResignedKey()
+                }
+            }
+            notificationTokens.append(winResign)
+        }
+    }
+
+    private func dispatch(_ event: NSEvent, to controller: MacInputCaptureController) -> Bool {
+        switch event.type {
+        case .keyDown:
+            return controller.handleKeyDown(
+                keyCode: event.keyCode,
+                modifierFlags: event.modifierFlags,
+                isRepeat: event.isARepeat
+            )
+        case .keyUp:
+            return controller.handleKeyUp(
+                keyCode: event.keyCode,
+                modifierFlags: event.modifierFlags
+            )
+        case .flagsChanged:
+            return controller.handleFlagsChanged(
+                keyCode: event.keyCode,
+                modifierFlags: event.modifierFlags
+            )
+        case .mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged:
+            return controller.handleMouseMoved(deltaX: event.deltaX, deltaY: event.deltaY)
+        case .leftMouseDown:
+            return controller.handleMouseButton(buttonNumber: 0, pressed: true)
+        case .leftMouseUp:
+            return controller.handleMouseButton(buttonNumber: 0, pressed: false)
+        case .rightMouseDown:
+            return controller.handleMouseButton(buttonNumber: 1, pressed: true)
+        case .rightMouseUp:
+            return controller.handleMouseButton(buttonNumber: 1, pressed: false)
+        case .otherMouseDown:
+            return controller.handleMouseButton(buttonNumber: event.buttonNumber, pressed: true)
+        case .otherMouseUp:
+            return controller.handleMouseButton(buttonNumber: event.buttonNumber, pressed: false)
+        case .scrollWheel:
+            return controller.handleScroll(
+                deltaX: event.scrollingDeltaX,
+                deltaY: event.scrollingDeltaY,
+                precise: event.hasPreciseScrollingDeltas
+            )
+        default:
+            return false
+        }
+    }
+}
