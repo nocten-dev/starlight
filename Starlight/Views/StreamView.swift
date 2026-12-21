@@ -110,6 +110,33 @@ struct StreamView: View {
         }
     }
 
+    @ViewBuilder
+    private func auditProbe(
+        pose: StreamPose,
+        frames: StreamPoseFrames,
+        inputs: StreamPoseInputs,
+        railVisible: Bool,
+        session: MoonlightSession,
+        sent: CGSize,
+        streamScene: StreamSceneMetrics
+    ) -> some View {
+        #if DEBUG
+        if model.demoStream {
+            let sizes = inputs.camera?.screen.map { model.screenSizes(for: $0, scene: streamScene) }
+            let native = sizes?.native ?? model.scenePixelSize
+            let safe = sizes?.safeArea ?? model.sceneSafeAreaPixelSize
+            let fold = inputs.fold.map {
+                "\(Int($0.frame.minX.rounded())),\(Int($0.frame.minY.rounded())),\(Int($0.frame.width.rounded())),\(Int($0.frame.height.rounded())),\($0.isActive ? 1 : 0)"
+            } ?? "none"
+            let screen = inputs.camera?.screen?.rawValue ?? "single"
+            StreamAuditProbe(
+                area: frames.pictureArea,
+                state: "pose=\(pose) screen=\(screen) native=\(Int(native.width))x\(Int(native.height)) safe=\(Int(safe.width))x\(Int(safe.height)) fold=\(fold) sent=\(Int(sent.width))x\(Int(sent.height)) rail=\(railVisible ? 1 : 0) bigTop=\(bigCornersOnTop ? 1 : 0) stream=\(session.stats.width)x\(session.stats.height)"
+            )
+        }
+        #endif
+    }
+
     private func disconnect(_ session: MoonlightSession) {
         guard !leaving else { return }
         leaving = true
@@ -368,6 +395,17 @@ struct StreamView: View {
                                 .frame(maxHeight: .infinity, alignment: .top)
                             }
                         }
+                        .overlay {
+                            auditProbe(
+                                pose: activePose,
+                                frames: poseFrames,
+                                inputs: inputs,
+                                railVisible: railVisible,
+                                session: session,
+                                sent: streamSizes(in: proxy).nativeForStream,
+                                streamScene: streamSizes(in: proxy).metrics
+                            )
+                        }
                         .onChange(of: activePose, initial: true) { _, newPose in
                             pose = newPose
                         }
@@ -412,7 +450,11 @@ struct StreamView: View {
                 #if DEBUG
                 if model.demoStream {
                     hasStarted = true
-                    activeSession.enterDemoStreaming()
+                    railRevealedByTouch = model.demoRailRevealed
+                    activeSession.enterDemoStreaming(
+                        width: Int(model.demoStreamPixels.width),
+                        height: Int(model.demoStreamPixels.height)
+                    )
                 }
                 #endif
                 if !hasStarted {

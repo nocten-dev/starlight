@@ -84,6 +84,15 @@ final class SettingsBitrateUITests: XCTestCase {
         XCTAssertTrue(safe[0] < reported[0] || safe[1] < reported[1], "safe area equals native, insets were not subtracted")
     }
 
+    private func turnTheInnerWindowUpright() {
+        let frame = app.windows.firstMatch.frame
+        guard frame.width > frame.height else { return }
+        XCUIDevice.shared.orientation = .landscapeRight
+        RunLoop.current.run(until: Date().addingTimeInterval(2))
+        app.terminate()
+        app.launch()
+    }
+
     func testEachScreenGroupShowsItsOwnNativeSize() throws {
         try XCTSkipIf(XCUIDevice.shared.hinge == nil, "needs the iPhone Duo simulator")
         let hinge = try XCTUnwrap(XCUIDevice.shared.hinge)
@@ -92,6 +101,7 @@ final class SettingsBitrateUITests: XCTestCase {
         let outerWindow = windowPixels()
         hinge.angle = .pi
         RunLoop.current.run(until: Date().addingTimeInterval(3))
+        turnTheInnerWindowUpright()
         let innerWindow = windowPixels()
         XCTAssertNotEqual(outerWindow, innerWindow)
 
@@ -111,6 +121,7 @@ final class SettingsBitrateUITests: XCTestCase {
 
     func testTheInnerNativeRowIsThePictureAreaWhileTheInnerWindowIsUpright() throws {
         try XCTSkipIf(XCUIDevice.shared.hinge == nil, "needs the iPhone Duo simulator")
+        turnTheInnerWindowUpright()
         openSettings()
         let window = app.windows.firstMatch.frame
         XCTAssertLessThan(window.width, window.height, "the inner window is not upright")

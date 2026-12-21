@@ -50,6 +50,8 @@ final class AppModel {
     private(set) var demoMode = false
     private(set) var demoStream = false
     private(set) var demoVideoAspect: CGFloat = 16.0 / 9.0
+    private(set) var demoStreamPixels = CGSize(width: 1920, height: 1080)
+    private(set) var demoRailRevealed = false
 
     init(
         settingsStore: SettingsStore = SettingsStore(),
@@ -113,9 +115,9 @@ final class AppModel {
         hasHinge ? metrics.deckPicturePixels(fold: fold) : nil
     }
 
-    func screenSizes(for screen: StreamScreen) -> StreamScreenSizes {
+    func screenSizes(for screen: StreamScreen, scene sceneOverride: StreamSceneMetrics? = nil) -> StreamScreenSizes {
         let sizes = StreamScreenSizes(screen: screen, seen: lastSeenScenes[screen])
-        guard screen == .inner, let scene = currentScene, let deck = deckPicturePixels(for: scene) else { return sizes }
+        guard screen == .inner, let scene = sceneOverride ?? currentScene, let deck = deckPicturePixels(for: scene) else { return sizes }
         return StreamScreenSizes(native: deck, safeArea: sizes.safeArea)
     }
 
@@ -477,12 +479,22 @@ final class AppModel {
         discovery.stop()
         if let at = args.firstIndex(of: "-demo-aspect"), at + 1 < args.count {
             let parts = args[at + 1].split(separator: ":").compactMap { Double($0) }
-            if parts.count == 2, parts[1] > 0 { demoVideoAspect = CGFloat(parts[0] / parts[1]) }
+            if parts.count == 2, parts[1] > 0 {
+                demoVideoAspect = CGFloat(parts[0] / parts[1])
+                demoStreamPixels = parts[0] >= 320
+                    ? CGSize(width: parts[0], height: parts[1])
+                    : CGSize(width: (1080 * parts[0] / parts[1]).rounded(), height: 1080)
+            }
+        }
+        if let at = args.firstIndex(of: "-demo-scaling"), at + 1 < args.count,
+           let mode = VideoScalingMode(rawValue: args[at + 1]) {
+            settings.videoScaling = mode
         }
         if let at = args.firstIndex(of: "-demo-controls"), at + 1 < args.count,
            let level = OnScreenControlsLevel(rawValue: args[at + 1]) {
             settings.onScreenControls = level
         }
+        demoRailRevealed = args.contains("-demo-rail-revealed")
         if let at = args.firstIndex(of: "-demo-rail"), at + 1 < args.count,
            let mode = StreamRailMode(rawValue: args[at + 1]) {
             settings.railMode = mode

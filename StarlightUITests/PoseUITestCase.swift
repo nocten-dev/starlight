@@ -45,6 +45,11 @@ class PoseUITestCase: XCTestCase {
     }
 
     private func uprightImage(_ raw: UIImage) -> UIImage? {
+        guard let cg = raw.cgImage, let turns = quarterTurnsToUpright(raw), let turned = rotate(cg, clockwiseQuarterTurns: turns) else { return nil }
+        return UIImage(cgImage: turned)
+    }
+
+    func quarterTurnsToUpright(_ raw: UIImage) -> Int? {
         guard let cg = raw.cgImage else { return nil }
         let frame = window
         let target = frame.width / frame.height
@@ -55,10 +60,14 @@ class PoseUITestCase: XCTestCase {
             let scale = CGFloat(turned.width) / frame.width
             guard let corner = pixel(turned, at: CGPoint(x: 2 * scale, y: 2 * scale)) else { continue }
             if corner.r > 200, corner.b > 200, corner.g < 80 {
-                return UIImage(cgImage: turned)
+                return turns
             }
         }
         return nil
+    }
+
+    func panelQuarterTurns() -> Int? {
+        quarterTurnsToUpright(app.windows.firstMatch.screenshot().image)
     }
 
     private func rotate(_ image: CGImage, clockwiseQuarterTurns turns: Int) -> CGImage? {

@@ -336,7 +336,9 @@ final class MoonlightSession {
     }
 
     #if DEBUG
-    func enterDemoStreaming() {
+    func enterDemoStreaming(width: Int = 0, height: Int = 0) {
+        stats.width = width
+        stats.height = height
         state = .streaming
     }
     #endif
