@@ -208,14 +208,11 @@ each step ends in a clean build and green tests.
 - Wake-on-LAN broadcast under macOS App Sandbox: needs a real LAN check with `com.apple.security.network.client` and macOS Local Network Privacy consent.
 - merge overlap with job 6 on `main`: `StreamSceneMetrics.swift`, `StreamView.swift`, `StreamPoseFrames.swift` and `StreamSideRailView.swift` are in flight right now, so step 1 should wait until job 6 lands on `main`.
 
-### decisions locked in and open questions
+### decisions locked in
 
 decided (12-20-2026):
 - universal App Store listing under `com.patrickhere.starlight` (macOS platform added to the existing iOS app record).
 - `MACOSX_DEPLOYMENT_TARGET` is `27.0`.
 - `Ctrl+Option+Shift` releases mouse and keyboard capture; `Command` maps to the host Windows key.
 - active streams replace the library inside the main window, matching iOS.
-- App Sandbox stays enabled for now (including initial direct builds).
-
-still open:
-- whether later direct-distributed Developer ID builds should ever drop App Sandbox to allow optional global `CGEventTap` capture of `Cmd+Tab` and Spotlight.
+- App Sandbox stays enabled for both TestFlight and later Developer ID direct builds, with no unsandboxed variant.
