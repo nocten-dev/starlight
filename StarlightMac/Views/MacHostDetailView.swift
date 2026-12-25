@@ -226,8 +226,7 @@ struct MacHostDetailView: View {
             }
         }
         .task(id: "status-\(host.id)") {
-            // keep the running state current while the library is open, so a session
-            // left on the host (or started from another device) shows without a manual refresh
+            // picks up a session left on the host or started from another device
             while !Task.isCancelled {
                 try? await Task.sleep(for: MacRunningSessionPolicy.refreshInterval)
                 guard !Task.isCancelled, host.isPaired, model.activeStream == nil else { continue }

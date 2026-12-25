@@ -1,8 +1,7 @@
 import StarlightCore
 
-/// What the Mac shows and does when a host already has a stream running.
-/// The host reports it through `currentgame` in serverinfo; a launch of a
-/// different app while that is set fails on the host, so the library asks first.
+/// Host-busy rules for the Mac library: the host reports its running app in
+/// serverinfo `currentgame` and rejects a new launch while one is held.
 enum MacRunningSessionPolicy {
     enum LaunchDecision: Equatable {
         case launch
@@ -10,8 +9,6 @@ enum MacRunningSessionPolicy {
         case switchApps(runningTitle: String)
     }
 
-    /// How often the library re-reads the host while no stream is open here,
-    /// so a session started elsewhere (or left behind) shows up without a manual refresh.
     static let refreshInterval: Duration = .seconds(10)
 
     static func runningTitle(host: Host, apps: [StreamApp]) -> String? {
@@ -19,7 +16,6 @@ enum MacRunningSessionPolicy {
         return apps.first(where: { $0.id == host.currentGameId })?.title
     }
 
-    /// Sidebar status for an online, paired host.
     static func statusText(host: Host, apps: [StreamApp]) -> String {
         guard host.currentGameId != 0 else { return "Online" }
         if let title = runningTitle(host: host, apps: apps) {
@@ -34,15 +30,11 @@ enum MacRunningSessionPolicy {
         return .switchApps(runningTitle: runningTitle(host: host, apps: apps) ?? "the running app")
     }
 
-    /// A launch that failed on the host while the host reports a running app
-    /// means the old session is still holding it.
-    static func isBlockedByRunningSession(error: StreamError?, host: Host?, wasResume: Bool) -> Bool {
-        guard !wasResume, let host, host.currentGameId != 0, let error else { return false }
-        switch error {
-        case .serverError, .invalidResponse, .streamEnded:
-            return true
-        default:
-            return false
-        }
+    /// Only the host's own rejection of /launch or /resume counts. A stream that
+    /// started and then failed (no video, ports) is a different problem, even
+    /// though the host then reports the app it just started.
+    static func isBlockedByRunningSession(error: StreamError?, host: Host?) -> Bool {
+        guard let host, host.currentGameId != 0, case .serverError? = error else { return false }
+        return true
     }
 }

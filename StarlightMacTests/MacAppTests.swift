@@ -49,13 +49,15 @@ final class MacAppTests: XCTestCase {
     func testFailedLaunchIsBlamedOnRunningSessionOnlyWhenHostIsBusy() {
         let busy = Host(name: "Rig", address: "192.0.2.10", isPaired: true, currentGameId: 101, state: .online)
         let idle = Host(name: "Rig", address: "192.0.2.10", isPaired: true, currentGameId: 0, state: .online)
-        let failed = StreamError.serverError(code: 200, message: "Failed to start session")
+        let rejected = StreamError.serverError(code: 503, message: "Failed to start session")
 
-        XCTAssertTrue(MacRunningSessionPolicy.isBlockedByRunningSession(error: failed, host: busy, wasResume: false))
-        XCTAssertFalse(MacRunningSessionPolicy.isBlockedByRunningSession(error: failed, host: idle, wasResume: false))
-        XCTAssertFalse(MacRunningSessionPolicy.isBlockedByRunningSession(error: failed, host: busy, wasResume: true))
-        XCTAssertFalse(MacRunningSessionPolicy.isBlockedByRunningSession(error: nil, host: busy, wasResume: false))
-        XCTAssertFalse(MacRunningSessionPolicy.isBlockedByRunningSession(error: .portsBlocked(detail: nil), host: busy, wasResume: false))
+        // the host's rejection counts for a launch and for a resume of the stuck app alike
+        XCTAssertTrue(MacRunningSessionPolicy.isBlockedByRunningSession(error: rejected, host: busy))
+        XCTAssertFalse(MacRunningSessionPolicy.isBlockedByRunningSession(error: rejected, host: idle))
+        XCTAssertFalse(MacRunningSessionPolicy.isBlockedByRunningSession(error: nil, host: busy))
+        // a stream that started and then failed is not blamed on a running session
+        XCTAssertFalse(MacRunningSessionPolicy.isBlockedByRunningSession(error: .streamEnded(reason: nil), host: busy))
+        XCTAssertFalse(MacRunningSessionPolicy.isBlockedByRunningSession(error: .portsBlocked(detail: nil), host: busy))
     }
 
     func testLibraryGridColumnsScaleWithWidth() {

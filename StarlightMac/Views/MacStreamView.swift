@@ -63,8 +63,6 @@ struct MacStreamView: View {
         }
     }
 
-    /// The launch failed while the host still holds an older session: quit that
-    /// session on the host and close, so the next launch from the library works.
     private func quitRunningAndClose(_ active: MoonlightSession) {
         guard !leaving else { return }
         leaving = true
@@ -84,7 +82,7 @@ struct MacStreamView: View {
     private var blockedByRunningTitle: String? {
         guard case .ended(let error)? = session?.state else { return nil }
         let host = model.hosts.first(where: { $0.id == context.host.id })
-        guard MacRunningSessionPolicy.isBlockedByRunningSession(error: error, host: host, wasResume: context.isResume),
+        guard MacRunningSessionPolicy.isBlockedByRunningSession(error: error, host: host),
               let host else { return nil }
         return MacRunningSessionPolicy.runningTitle(host: host, apps: model.appsByHostID[host.id] ?? []) ?? "another app"
     }
@@ -242,8 +240,7 @@ struct MacStreamView: View {
             .onChange(of: session?.state) { _, newState in
                 captureController.isStreamActive = (newState == .streaming)
                 if case .ended(let error?) = newState, error != .cancelled {
-                    // learn whether the host still runs an older session, so the
-                    // error card can say so and offer to quit it
+                    // tells the error card whether the host still holds a session
                     Task { await model.refreshHost(context.host.id) }
                 }
                 if case .ended(nil) = newState {
@@ -305,7 +302,6 @@ private struct MacStreamHUDView: View {
     let onDisconnect: () -> Void
     let onQuitAndDisconnect: () -> Void
     var hostName: String = ""
-    /// Set when the launch failed because the host still runs another session.
     var blockedByRunningTitle: String?
     var onQuitRunningAndClose: () -> Void = {}
 
@@ -480,9 +476,9 @@ private struct MacStreamHUDView: View {
                 Image(systemName: "play.circle.fill")
                     .font(.largeTitle)
                     .foregroundStyle(.orange)
-                Text("Already Streaming")
+                Text("Session Still Running")
                     .font(.headline)
-                Text("\(hostName) is already streaming \(blockedByRunningTitle ?? "another app") and runs one stream at a time. Quit it, then start this one again.")
+                Text("\(hostName) still has \(blockedByRunningTitle ?? "another app") running from an earlier stream and won't start a new one until it's quit.")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
