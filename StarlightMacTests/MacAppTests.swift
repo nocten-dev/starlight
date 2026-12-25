@@ -22,6 +22,42 @@ final class MacAppTests: XCTestCase {
         XCTAssertFalse(MacHostMenuPolicy.canQuitRunningApp(offlineWithMac))
     }
 
+    func testRunningSessionStatusNamesTheApp() {
+        let apps = [StreamApp(id: 101, title: "Steam"), StreamApp(id: 202, title: "Desktop")]
+        let idle = Host(name: "Rig", address: "192.0.2.10", isPaired: true, currentGameId: 0, state: .online)
+        let streaming = Host(name: "Rig", address: "192.0.2.10", isPaired: true, currentGameId: 101, state: .online)
+        let unknownApp = Host(name: "Rig", address: "192.0.2.10", isPaired: true, currentGameId: 594305089, state: .online)
+
+        XCTAssertEqual(MacRunningSessionPolicy.statusText(host: idle, apps: apps), "Online")
+        XCTAssertEqual(MacRunningSessionPolicy.statusText(host: streaming, apps: apps), "Streaming Steam")
+        XCTAssertEqual(MacRunningSessionPolicy.statusText(host: unknownApp, apps: apps), "Busy")
+        XCTAssertEqual(MacRunningSessionPolicy.statusText(host: streaming, apps: []), "Busy")
+    }
+
+    func testLaunchWhileAnotherAppRunsAsksFirst() {
+        let apps = [StreamApp(id: 101, title: "Steam"), StreamApp(id: 202, title: "Desktop")]
+        let idle = Host(name: "Rig", address: "192.0.2.10", isPaired: true, currentGameId: 0, state: .online)
+        let streaming = Host(name: "Rig", address: "192.0.2.10", isPaired: true, currentGameId: 101, state: .online)
+        let unknownApp = Host(name: "Rig", address: "192.0.2.10", isPaired: true, currentGameId: 9, state: .online)
+
+        XCTAssertEqual(MacRunningSessionPolicy.decision(host: idle, app: apps[1], apps: apps), .launch)
+        XCTAssertEqual(MacRunningSessionPolicy.decision(host: streaming, app: apps[0], apps: apps), .resume)
+        XCTAssertEqual(MacRunningSessionPolicy.decision(host: streaming, app: apps[1], apps: apps), .switchApps(runningTitle: "Steam"))
+        XCTAssertEqual(MacRunningSessionPolicy.decision(host: unknownApp, app: apps[1], apps: apps), .switchApps(runningTitle: "the running app"))
+    }
+
+    func testFailedLaunchIsBlamedOnRunningSessionOnlyWhenHostIsBusy() {
+        let busy = Host(name: "Rig", address: "192.0.2.10", isPaired: true, currentGameId: 101, state: .online)
+        let idle = Host(name: "Rig", address: "192.0.2.10", isPaired: true, currentGameId: 0, state: .online)
+        let failed = StreamError.serverError(code: 200, message: "Failed to start session")
+
+        XCTAssertTrue(MacRunningSessionPolicy.isBlockedByRunningSession(error: failed, host: busy, wasResume: false))
+        XCTAssertFalse(MacRunningSessionPolicy.isBlockedByRunningSession(error: failed, host: idle, wasResume: false))
+        XCTAssertFalse(MacRunningSessionPolicy.isBlockedByRunningSession(error: failed, host: busy, wasResume: true))
+        XCTAssertFalse(MacRunningSessionPolicy.isBlockedByRunningSession(error: nil, host: busy, wasResume: false))
+        XCTAssertFalse(MacRunningSessionPolicy.isBlockedByRunningSession(error: .portsBlocked(detail: nil), host: busy, wasResume: false))
+    }
+
     func testLibraryGridColumnsScaleWithWidth() {
         XCTAssertEqual(MacLibraryGridMetrics.columnCount(forWidth: 320), 2)
         XCTAssertEqual(MacLibraryGridMetrics.columnCount(forWidth: 700), 4)

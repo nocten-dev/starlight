@@ -21,6 +21,7 @@ struct MacHostDetailView: View {
     @State private var searchText = ""
     @State private var showHiddenApps = false
     @State private var showQuitConfirmation = false
+    @State private var pendingSwitchApp: StreamApp?
     @State private var gridWidth: CGFloat = 0
 
     private var allApps: [StreamApp] {
@@ -136,7 +137,7 @@ struct MacHostDetailView: View {
                                     isHidden: isHidden,
                                     boxArt: model.boxArtCGImage(hostID: host.id, appID: app.id),
                                     onSelect: {
-                                        model.launchOrResume(host: host, app: app)
+                                        select(app)
                                     },
                                     onQuit: {
                                         showQuitConfirmation = true
@@ -224,6 +225,15 @@ struct MacHostDetailView: View {
                 }
             }
         }
+        .task(id: "status-\(host.id)") {
+            // keep the running state current while the library is open, so a session
+            // left on the host (or started from another device) shows without a manual refresh
+            while !Task.isCancelled {
+                try? await Task.sleep(for: MacRunningSessionPolicy.refreshInterval)
+                guard !Task.isCancelled, host.isPaired, model.activeStream == nil else { continue }
+                await model.refreshHost(host.id)
+            }
+        }
         .task(id: host.id) {
             if host.isPaired && (model.appsByHostID[host.id]?.isEmpty ?? true) {
                 await model.loadApps(for: host)
@@ -241,6 +251,48 @@ struct MacHostDetailView: View {
         } message: {
             Text("Quitting closes the current game or desktop session on \(host.name). Any unsaved progress will be lost.")
         }
+        .confirmationDialog(
+            switchDialogTitle,
+            isPresented: Binding(
+                get: { pendingSwitchApp != nil },
+                set: { if !$0 { pendingSwitchApp = nil } }
+            ),
+            titleVisibility: .visible,
+            presenting: pendingSwitchApp
+        ) { app in
+            Button("Quit and Start \(app.title)", role: .destructive) {
+                Task { await quitThenLaunch(app) }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in
+            Text("\(host.name) runs one stream at a time. Quitting closes \(runningTitleText) on \(host.name), and any unsaved progress there will be lost.")
+        }
+    }
+
+    private var runningTitleText: String {
+        MacRunningSessionPolicy.runningTitle(host: host, apps: allApps) ?? "the running app"
+    }
+
+    private var switchDialogTitle: String {
+        guard let app = pendingSwitchApp else { return "" }
+        return "Quit \(runningTitleText) and start \(app.title)?"
+    }
+
+    private func select(_ app: StreamApp) {
+        switch MacRunningSessionPolicy.decision(host: host, app: app, apps: allApps) {
+        case .launch, .resume:
+            model.launchOrResume(host: host, app: app)
+        case .switchApps:
+            pendingSwitchApp = app
+        }
+    }
+
+    private func quitThenLaunch(_ app: StreamApp) async {
+        await model.quitRunningApp(on: host)
+        await model.refreshHost(host.id)
+        guard let updated = model.hosts.first(where: { $0.id == host.id }),
+              updated.currentGameId == 0 else { return }
+        model.launchOrResume(host: updated, app: app)
     }
 
     private var runningSessionBanner: some View {
@@ -251,10 +303,10 @@ struct MacHostDetailView: View {
                 .accessibilityHidden(true)
 
             VStack(alignment: .leading, spacing: 2) {
-                Text("Currently Running")
+                Text("Streaming on \(host.name)")
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                Text(runningApp?.title ?? "App #\(host.currentGameId)")
+                Text(runningApp?.title ?? "An app that isn't in this list")
                     .font(.headline)
             }
 

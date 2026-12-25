@@ -25,7 +25,7 @@ struct MacHostListView: View {
                     if !model.hosts.isEmpty {
                         Section("Hosts") {
                             ForEach(model.hosts) { host in
-                                MacHostRowView(host: host)
+                                MacHostRowView(host: host, apps: model.appsByHostID[host.id] ?? [])
                                     .tag(host.id)
                                     .contextMenu {
                                         Button {
@@ -166,6 +166,7 @@ struct MacHostListView: View {
 
 private struct MacHostRowView: View {
     let host: Host
+    let apps: [StreamApp]
 
     var body: some View {
         HStack(spacing: 10) {
@@ -224,7 +225,7 @@ private struct MacHostRowView: View {
             if !host.isPaired {
                 return "Needs Pairing"
             }
-            return host.currentGameId != 0 ? "Running" : "Online"
+            return MacRunningSessionPolicy.statusText(host: host, apps: apps)
         case .offline:
             return "Offline"
         case .unknown:

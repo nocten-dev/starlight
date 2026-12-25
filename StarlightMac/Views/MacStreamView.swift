@@ -63,6 +63,32 @@ struct MacStreamView: View {
         }
     }
 
+    /// The launch failed while the host still holds an older session: quit that
+    /// session on the host and close, so the next launch from the library works.
+    private func quitRunningAndClose(_ active: MoonlightSession) {
+        guard !leaving else { return }
+        leaving = true
+        captureNoticeTask?.cancel()
+        captureController.releaseCapture()
+        captureController.isStreamActive = false
+        activityGuard.end()
+        streamCommands.reset()
+        active.disconnect()
+        Task {
+            await model.quitRunningApp(on: context.host)
+            await model.refreshHost(context.host.id)
+            onClose()
+        }
+    }
+
+    private var blockedByRunningTitle: String? {
+        guard case .ended(let error)? = session?.state else { return nil }
+        let host = model.hosts.first(where: { $0.id == context.host.id })
+        guard MacRunningSessionPolicy.isBlockedByRunningSession(error: error, host: host, wasResume: context.isResume),
+              let host else { return nil }
+        return MacRunningSessionPolicy.runningTitle(host: host, apps: model.appsByHostID[host.id] ?? []) ?? "another app"
+    }
+
     private func toggleCapture() {
         let warpPoint: CGPoint? = hostWindow.map { window in
             let mainHeight = CGDisplayBounds(CGMainDisplayID()).height
@@ -130,6 +156,11 @@ struct MacStreamView: View {
                         },
                         onQuitAndDisconnect: {
                             quitAndDisconnect(active)
+                        },
+                        hostName: context.host.name,
+                        blockedByRunningTitle: blockedByRunningTitle,
+                        onQuitRunningAndClose: {
+                            quitRunningAndClose(active)
                         }
                     )
                 }
@@ -210,6 +241,11 @@ struct MacStreamView: View {
             }
             .onChange(of: session?.state) { _, newState in
                 captureController.isStreamActive = (newState == .streaming)
+                if case .ended(let error?) = newState, error != .cancelled {
+                    // learn whether the host still runs an older session, so the
+                    // error card can say so and offer to quit it
+                    Task { await model.refreshHost(context.host.id) }
+                }
                 if case .ended(nil) = newState {
                     captureNoticeTask?.cancel()
                     captureController.releaseCapture()
@@ -268,6 +304,10 @@ private struct MacStreamHUDView: View {
     let onSendSpecialKey: (SpecialKeyShortcut) -> Void
     let onDisconnect: () -> Void
     let onQuitAndDisconnect: () -> Void
+    var hostName: String = ""
+    /// Set when the launch failed because the host still runs another session.
+    var blockedByRunningTitle: String?
+    var onQuitRunningAndClose: () -> Void = {}
 
     var body: some View {
         ZStack {
@@ -433,6 +473,27 @@ private struct MacStreamHUDView: View {
                 Button("Disconnect", action: onDisconnect)
                     .buttonStyle(.bordered)
             }
+            .padding(24)
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
+        case .ended where blockedByRunningTitle != nil:
+            VStack(spacing: 14) {
+                Image(systemName: "play.circle.fill")
+                    .font(.largeTitle)
+                    .foregroundStyle(.orange)
+                Text("Already Streaming")
+                    .font(.headline)
+                Text("\(hostName) is already streaming \(blockedByRunningTitle ?? "another app") and runs one stream at a time. Quit it, then start this one again.")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                HStack(spacing: 10) {
+                    Button("Close", action: onDisconnect)
+                        .buttonStyle(.bordered)
+                    Button("Quit \(blockedByRunningTitle ?? "It")", role: .destructive, action: onQuitRunningAndClose)
+                        .buttonStyle(.borderedProminent)
+                }
+            }
+            .frame(maxWidth: 380)
             .padding(24)
             .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
         case .ended(let error):
