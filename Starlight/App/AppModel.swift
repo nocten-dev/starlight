@@ -121,6 +121,53 @@ final class AppModel {
         return StreamScreenSizes(native: deck, safeArea: sizes.safeArea)
     }
 
+    func streamSizes(for metrics: StreamSceneMetrics, fold: StreamFold?) -> StreamSizes {
+        let pixelSize = CGSize(
+            width: max(metrics.nativePixels.width, 320 * metrics.scale),
+            height: max(metrics.nativePixels.height, 240 * metrics.scale)
+        )
+        let safeArea = safeAreaPixels(for: metrics)
+        let safePixelSize = CGSize(
+            width: max(safeArea.width, 320 * metrics.scale),
+            height: max(safeArea.height, 240 * metrics.scale)
+        )
+        let deck = deckPicturePixels(for: metrics, fold: fold)
+        return StreamSizes(
+            metrics: metrics,
+            pixelSize: pixelSize,
+            nativeForStream: deck ?? pixelSize,
+            safePixelSize: safePixelSize,
+            usesDeckPicture: deck != nil
+        )
+    }
+
+    func restartPlan(
+        metrics: StreamSceneMetrics,
+        fold: StreamFold?,
+        pose: StreamPose,
+        streamWidth: Int,
+        streamHeight: Int
+    ) -> StreamRestartPlan? {
+        let sizes = streamSizes(for: metrics, fold: fold)
+        if hasHinge {
+            guard pose == .upright || pose == .laptop, sizes.usesDeckPicture else { return nil }
+        }
+        let settings = settingsForStream(nativePixels: sizes.pixelSize)
+        let target = settings.resolution.dimensions(
+            nativeSize: sizes.nativeForStream,
+            safeAreaSize: sizes.safePixelSize,
+            customWidth: settings.customWidth,
+            customHeight: settings.customHeight
+        )
+        guard StreamRestartPolicy.offersRestart(
+            currentWidth: streamWidth,
+            currentHeight: streamHeight,
+            targetWidth: target.width,
+            targetHeight: target.height
+        ) else { return nil }
+        return StreamRestartPlan(settings: settings, sizes: sizes)
+    }
+
     func settingsForStream(nativePixels: CGSize) -> StreamSettings {
         guard hasHinge else { return settings }
         return settings.applying(StreamScreen.classify(nativePixels: nativePixels))
@@ -619,4 +666,17 @@ private enum BoxArtDiskCache {
         let url = dir.appendingPathComponent("\(key).img")
         try? data.write(to: url, options: .atomic)
     }
+}
+
+struct StreamSizes {
+    var metrics: StreamSceneMetrics
+    var pixelSize: CGSize
+    var nativeForStream: CGSize
+    var safePixelSize: CGSize
+    var usesDeckPicture: Bool
+}
+
+struct StreamRestartPlan {
+    var settings: StreamSettings
+    var sizes: StreamSizes
 }

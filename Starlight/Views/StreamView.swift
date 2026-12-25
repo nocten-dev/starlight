@@ -49,64 +49,40 @@ struct StreamView: View {
         }
     }
 
-    private struct StreamSizes {
-        var metrics: StreamSceneMetrics
-        var pixelSize: CGSize
-        var nativeForStream: CGSize
-        var safePixelSize: CGSize
-        var usesDeckPicture: Bool
-    }
-
     private func streamSizes(in proxy: GeometryProxy) -> StreamSizes {
         let metrics = StreamSceneMetrics(
             sizeInsideSafeArea: proxy.size,
             safeAreaInsets: proxy.safeAreaInsets,
             scale: displayScale
         )
-        let pixelSize = CGSize(
-            width: max(metrics.nativePixels.width, 320 * displayScale),
-            height: max(metrics.nativePixels.height, 240 * displayScale)
-        )
-        let safeArea = model.safeAreaPixels(for: metrics)
-        let safePixelSize = CGSize(
-            width: max(safeArea.width, 320 * displayScale),
-            height: max(safeArea.height, 240 * displayScale)
-        )
-        let fold = StreamPoseInputs(proxy: proxy, hinge: hinge).fold.map {
+        return model.streamSizes(for: metrics, fold: fold(in: proxy))
+    }
+
+    private func fold(in proxy: GeometryProxy) -> StreamFold? {
+        StreamPoseInputs(proxy: proxy, hinge: hinge).fold.map {
             StreamFold(
                 frame: $0.frame.offsetBy(dx: proxy.safeAreaInsets.leading, dy: proxy.safeAreaInsets.top),
                 isActive: $0.isActive
             )
         }
-        let deck = model.deckPicturePixels(for: metrics, fold: fold)
-        return StreamSizes(
-            metrics: metrics,
-            pixelSize: pixelSize,
-            nativeForStream: deck ?? pixelSize,
-            safePixelSize: safePixelSize,
-            usesDeckPicture: deck != nil
-        )
     }
 
     private func restartAtCurrentSize(session: MoonlightSession, pose: StreamPose, proxy: GeometryProxy) -> (() -> Void)? {
-        guard pose == .upright || pose == .laptop, session.state == .streaming else { return nil }
-        let sizes = streamSizes(in: proxy)
-        guard sizes.usesDeckPicture else { return nil }
-        let settings = model.settingsForStream(nativePixels: sizes.pixelSize)
-        let target = settings.resolution.dimensions(
-            nativeSize: sizes.nativeForStream,
-            safeAreaSize: sizes.safePixelSize,
-            customWidth: settings.customWidth,
-            customHeight: settings.customHeight
+        guard session.state == .streaming else { return nil }
+        let metrics = StreamSceneMetrics(
+            sizeInsideSafeArea: proxy.size,
+            safeAreaInsets: proxy.safeAreaInsets,
+            scale: displayScale
         )
-        guard StreamRestartPolicy.offersRestart(
-            currentWidth: session.stats.width,
-            currentHeight: session.stats.height,
-            targetWidth: target.width,
-            targetHeight: target.height
+        guard let plan = model.restartPlan(
+            metrics: metrics,
+            fold: fold(in: proxy),
+            pose: pose,
+            streamWidth: session.stats.width,
+            streamHeight: session.stats.height
         ) else { return nil }
         return {
-            session.restart(settings: settings, nativeSize: sizes.nativeForStream, safeAreaSize: sizes.safePixelSize)
+            session.restart(settings: plan.settings, nativeSize: plan.sizes.nativeForStream, safeAreaSize: plan.sizes.safePixelSize)
         }
     }
 
