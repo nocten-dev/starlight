@@ -87,6 +87,17 @@ struct MacStreamView: View {
         return MacRunningSessionPolicy.runningTitle(host: host, apps: model.appsByHostID[host.id] ?? []) ?? "another app"
     }
 
+    private func restartAt(_ plan: StreamRestartPlan, session active: MoonlightSession) {
+        captureNoticeTask?.cancel()
+        captureController.releaseCapture()
+        model.recordStreamScene(plan.sizes.metrics)
+        active.restart(
+            settings: plan.settings,
+            nativeSize: plan.sizes.nativeForStream,
+            safeAreaSize: plan.sizes.safePixelSize
+        )
+    }
+
     private func toggleCapture() {
         let warpPoint: CGPoint? = hostWindow.map { window in
             let mainHeight = CGDisplayBounds(CGMainDisplayID()).height
@@ -115,6 +126,23 @@ struct MacStreamView: View {
                     .ignoresSafeArea()
 
                 if let active = session {
+                    let windowMetrics = StreamSceneMetrics(
+                        nativePixels: CGSize(
+                            width: proxy.size.width * displayScale,
+                            height: proxy.size.height * displayScale
+                        ),
+                        leadingInsetPixels: 0,
+                        trailingInsetPixels: 0,
+                        scale: displayScale
+                    )
+                    let restartPlan: StreamRestartPlan? = active.state == .streaming
+                        ? model.restartPlan(
+                            metrics: windowMetrics,
+                            streamWidth: active.stats.width,
+                            streamHeight: active.stats.height
+                        )
+                        : nil
+
                     MacVideoDisplayView { layer in
                         active.attach(displayLayer: layer)
                     }
@@ -149,6 +177,9 @@ struct MacStreamView: View {
                         onSendSpecialKey: { shortcut in
                             shortcut.send()
                         },
+                        onRestartAtCurrentSize: restartPlan.map { plan in
+                            { restartAt(plan, session: active) }
+                        },
                         onDisconnect: {
                             disconnect(active)
                         },
@@ -161,6 +192,11 @@ struct MacStreamView: View {
                             quitRunningAndClose(active)
                         }
                     )
+                    .onChange(of: restartPlan, initial: true) { _, plan in
+                        streamCommands.onRestartAtCurrentSize = plan.map { plan in
+                            { restartAt(plan, session: active) }
+                        }
+                    }
                 }
             }
             .background(
@@ -198,23 +234,23 @@ struct MacStreamView: View {
 
                 if !hasStarted {
                     hasStarted = true
-                    let pixelSize = CGSize(
-                        width: max(proxy.size.width * displayScale, 640),
-                        height: max(proxy.size.height * displayScale, 360)
-                    )
                     let metrics = StreamSceneMetrics(
-                        nativePixels: pixelSize,
+                        nativePixels: CGSize(
+                            width: proxy.size.width * displayScale,
+                            height: proxy.size.height * displayScale
+                        ),
                         leadingInsetPixels: 0,
                         trailingInsetPixels: 0,
                         scale: displayScale
                     )
+                    let sizes = model.streamSizes(for: metrics)
                     model.recordStreamScene(metrics)
                     activeSession.start(
                         host: context.host,
                         app: context.app,
-                        settings: model.settingsForStream(nativePixels: pixelSize),
-                        nativeSize: pixelSize,
-                        safeAreaSize: pixelSize,
+                        settings: model.settingsForStream(nativePixels: sizes.pixelSize),
+                        nativeSize: sizes.nativeForStream,
+                        safeAreaSize: sizes.safePixelSize,
                         displaySupportsHDR: model.displaySupportsHDR,
                         isResume: context.isResume
                     )
@@ -299,6 +335,7 @@ private struct MacStreamHUDView: View {
     let onToggleFullScreen: () -> Void
     let onToggleStats: () -> Void
     let onSendSpecialKey: (SpecialKeyShortcut) -> Void
+    var onRestartAtCurrentSize: (() -> Void)?
     let onDisconnect: () -> Void
     let onQuitAndDisconnect: () -> Void
     var hostName: String = ""
@@ -393,6 +430,9 @@ private struct MacStreamHUDView: View {
             .help("Special Keys")
 
             Menu {
+                if let onRestartAtCurrentSize {
+                    Button("Restart at This Size", systemImage: "arrow.clockwise", action: onRestartAtCurrentSize)
+                }
                 Button("Disconnect", action: onDisconnect)
                 Button("Quit App on PC", role: .destructive, action: onQuitAndDisconnect)
             } label: {

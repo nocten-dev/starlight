@@ -12,6 +12,7 @@ final class MacStreamCommandBridge {
     var onToggleFullScreen: (() -> Void)?
     var onToggleStats: (() -> Void)?
     var onSendSpecialKey: ((SpecialKeyShortcut) -> Void)?
+    var onRestartAtCurrentSize: (() -> Void)?
     var onDisconnect: (() -> Void)?
     var onQuitAndDisconnect: (() -> Void)?
 
@@ -22,6 +23,7 @@ final class MacStreamCommandBridge {
         onToggleFullScreen = nil
         onToggleStats = nil
         onSendSpecialKey = nil
+        onRestartAtCurrentSize = nil
         onDisconnect = nil
         onQuitAndDisconnect = nil
     }
@@ -145,6 +147,11 @@ struct StarlightMacApp: App {
                 .disabled(!streamCommands.isStreaming)
 
                 Divider()
+
+                if let onRestart = streamCommands.onRestartAtCurrentSize {
+                    Button("Restart at This Size", action: onRestart)
+                        .disabled(!streamCommands.isStreaming)
+                }
 
                 Button("Disconnect") {
                     streamCommands.onDisconnect?()
