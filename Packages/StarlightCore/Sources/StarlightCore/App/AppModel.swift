@@ -120,6 +120,48 @@ public final class AppModel {
         StreamScreenSizes(screen: screen, seen: lastSeenScenes[screen])
     }
 
+    public func streamSizes(for metrics: StreamSceneMetrics, nativeOverride: CGSize? = nil) -> StreamSizes {
+        let pixelSize = CGSize(
+            width: max(metrics.nativePixels.width, 320 * metrics.scale),
+            height: max(metrics.nativePixels.height, 240 * metrics.scale)
+        )
+        let safeArea = safeAreaPixels(for: metrics)
+        let safePixelSize = CGSize(
+            width: max(safeArea.width, 320 * metrics.scale),
+            height: max(safeArea.height, 240 * metrics.scale)
+        )
+        return StreamSizes(
+            metrics: metrics,
+            pixelSize: pixelSize,
+            nativeForStream: nativeOverride ?? pixelSize,
+            safePixelSize: safePixelSize,
+            usesDeckPicture: nativeOverride != nil
+        )
+    }
+
+    public func restartPlan(
+        metrics: StreamSceneMetrics,
+        streamWidth: Int,
+        streamHeight: Int,
+        nativeOverride: CGSize? = nil
+    ) -> StreamRestartPlan? {
+        let sizes = streamSizes(for: metrics, nativeOverride: nativeOverride)
+        let settings = settingsForStream(nativePixels: sizes.pixelSize)
+        let target = settings.resolution.dimensions(
+            nativeSize: sizes.nativeForStream,
+            safeAreaSize: sizes.safePixelSize,
+            customWidth: settings.customWidth,
+            customHeight: settings.customHeight
+        )
+        guard StreamRestartPolicy.offersRestart(
+            currentWidth: streamWidth,
+            currentHeight: streamHeight,
+            targetWidth: target.width,
+            targetHeight: target.height
+        ) else { return nil }
+        return StreamRestartPlan(settings: settings, sizes: sizes)
+    }
+
     public func settingsForStream(nativePixels: CGSize) -> StreamSettings {
         guard hasHinge else { return settings }
         return settings.applying(StreamScreen.classify(nativePixels: nativePixels))
@@ -614,5 +656,37 @@ private enum BoxArtDiskCache {
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let url = dir.appendingPathComponent("\(key).img")
         try? data.write(to: url, options: .atomic)
+    }
+}
+
+public struct StreamSizes: Equatable, Sendable {
+    public var metrics: StreamSceneMetrics
+    public var pixelSize: CGSize
+    public var nativeForStream: CGSize
+    public var safePixelSize: CGSize
+    public var usesDeckPicture: Bool
+
+    public init(
+        metrics: StreamSceneMetrics,
+        pixelSize: CGSize,
+        nativeForStream: CGSize,
+        safePixelSize: CGSize,
+        usesDeckPicture: Bool
+    ) {
+        self.metrics = metrics
+        self.pixelSize = pixelSize
+        self.nativeForStream = nativeForStream
+        self.safePixelSize = safePixelSize
+        self.usesDeckPicture = usesDeckPicture
+    }
+}
+
+public struct StreamRestartPlan: Equatable, Sendable {
+    public var settings: StreamSettings
+    public var sizes: StreamSizes
+
+    public init(settings: StreamSettings, sizes: StreamSizes) {
+        self.settings = settings
+        self.sizes = sizes
     }
 }
