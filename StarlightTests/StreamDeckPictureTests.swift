@@ -228,6 +228,72 @@ final class StreamDeckPictureTests: XCTestCase {
         XCTAssertTrue(StreamRestartPolicy.offersRestart(currentWidth: 1904, currentHeight: 1376, targetWidth: 2032, targetHeight: 1176))
     }
 
+    private func ipadWindow(_ width: CGFloat, _ height: CGFloat) -> StreamSceneMetrics {
+        StreamSceneMetrics(windowSize: CGSize(width: width, height: height), safeAreaInsets: EdgeInsets(), scale: 2)
+    }
+
+    @MainActor
+    func testAWindowThatShrankOnADeviceWithoutAHingeOffersARestartAtTheNewSize() throws {
+        let (model, identityStore, defaults, suite) = makeModel()
+        defer {
+            identityStore.deleteAll()
+            defaults.removePersistentDomain(forName: suite)
+        }
+        XCTAssertFalse(model.hasHinge)
+        let plan = try XCTUnwrap(model.restartPlan(
+            metrics: ipadWindow(1194, 500), fold: nil, pose: .overlay, streamWidth: 2384, streamHeight: 1664
+        ))
+        XCTAssertEqual(plan.sizes.nativeForStream, CGSize(width: 2388, height: 1000))
+        XCTAssertEqual(plan.sizes.safePixelSize, CGSize(width: 2388, height: 1000))
+        XCTAssertFalse(plan.sizes.usesDeckPicture)
+        let target = plan.settings.resolution.dimensions(nativeSize: plan.sizes.nativeForStream, safeAreaSize: plan.sizes.safePixelSize)
+        XCTAssertEqual(target.width, 2384)
+        XCTAssertEqual(target.height, 1000)
+    }
+
+    @MainActor
+    func testAWindowThatChangedLittleOnADeviceWithoutAHingeOffersNoRestart() {
+        let (model, identityStore, defaults, suite) = makeModel()
+        defer {
+            identityStore.deleteAll()
+            defaults.removePersistentDomain(forName: suite)
+        }
+        XCTAssertNil(model.restartPlan(metrics: ipadWindow(1194, 814), fold: nil, pose: .overlay, streamWidth: 2384, streamHeight: 1664))
+        XCTAssertNil(model.restartPlan(metrics: ipadWindow(1194, 834), fold: nil, pose: .overlay, streamWidth: 2384, streamHeight: 1664))
+        XCTAssertNil(model.restartPlan(metrics: ipadWindow(1194, 500), fold: nil, pose: .overlay, streamWidth: 0, streamHeight: 0))
+    }
+
+    @MainActor
+    func testACustomResolutionIsNeverRestartedByAWindowChange() {
+        let (model, identityStore, defaults, suite) = makeModel()
+        defer {
+            identityStore.deleteAll()
+            defaults.removePersistentDomain(forName: suite)
+        }
+        model.settings.resolution = .custom
+        model.settings.customWidth = 1920
+        model.settings.customHeight = 1080
+        XCTAssertNil(model.restartPlan(metrics: ipadWindow(1194, 500), fold: nil, pose: .overlay, streamWidth: 1920, streamHeight: 1080))
+    }
+
+    @MainActor
+    func testTheDuoKeepsOfferingTheRestartOnlyForTheUprightAndLaptopDeckPicture() throws {
+        let (model, identityStore, defaults, suite) = makeModel()
+        defer {
+            identityStore.deleteAll()
+            defaults.removePersistentDomain(forName: suite)
+        }
+        model.hasHinge = true
+        let portrait = StreamSceneMetrics(windowSize: window, safeAreaInsets: EdgeInsets(), scale: scale)
+        let plan = try XCTUnwrap(model.restartPlan(metrics: portrait, fold: flatFold, pose: .upright, streamWidth: 2032, streamHeight: 1176))
+        XCTAssertEqual(plan.sizes.nativeForStream, try XCTUnwrap(portrait.deckPicturePixels(fold: flatFold)))
+        XCTAssertNotNil(model.restartPlan(metrics: portrait, fold: flatFold, pose: .laptop, streamWidth: 2032, streamHeight: 1176))
+        XCTAssertNil(model.restartPlan(metrics: portrait, fold: flatFold, pose: .overlay, streamWidth: 2032, streamHeight: 1176))
+        XCTAssertNil(model.restartPlan(metrics: portrait, fold: flatFold, pose: .book, streamWidth: 2032, streamHeight: 1176))
+        let landscape = StreamSceneMetrics(windowSize: CGSize(width: 951, height: 669), safeAreaInsets: EdgeInsets(), scale: scale)
+        XCTAssertNil(model.restartPlan(metrics: landscape, fold: nil, pose: .upright, streamWidth: 2032, streamHeight: 1176))
+    }
+
     @MainActor
     func testRestartDoesNothingUnlessTheStreamIsRunning() {
         let session = MoonlightSession()
