@@ -197,14 +197,12 @@ struct StreamSideRailView: View {
                         }
                     } else {
                         railButton(
-                            title: touchMode == .trackpad ? "Touch Mode: Trackpad" : "Touch Mode: Touchscreen",
-                            symbol: touchMode == .trackpad
-                                ? "rectangle.and.hand.point.up.left"
-                                : "hand.point.up.left.fill",
-                            isActive: touchMode == .direct
+                            title: "Touch Mode: \(touchMode.title)",
+                            symbol: touchModeSymbol,
+                            isActive: touchMode != .trackpad
                         ) {
                             onTouchReveal()
-                            touchMode = (touchMode == .trackpad) ? .direct : .trackpad
+                            touchMode = touchMode.nextMode
                         }
                     }
 
@@ -230,6 +228,14 @@ struct StreamSideRailView: View {
                 .padding(.vertical, horizontal ? 6 : 8)
                 .padding(.horizontal, 6)
                 .modifier(RailGlassModifier(reduceTransparency: reduceTransparency))
+        }
+    }
+
+    private var touchModeSymbol: String {
+        switch touchMode {
+        case .trackpad: return "rectangle.and.hand.point.up.left"
+        case .direct: return "hand.point.up.left.fill"
+        case .touch: return "hand.tap.fill"
         }
     }
 

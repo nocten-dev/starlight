@@ -125,7 +125,7 @@ struct SettingsView: View {
                 } header: {
                     Text("Input & Controls")
                 } footer: {
-                    Text("In Trackpad mode, drag moves the cursor relatively. In Touchscreen mode, taps map directly to screen coordinates. Press L1 + R1 + Start + Select on a gamepad or swipe from the left edge to disconnect.")
+                    Text("In Trackpad mode, drag moves the cursor relatively. In Touchscreen mode, taps map directly to screen coordinates. Native Touch sends multi-touch directly to Sunshine and falls back to Touchscreen on hosts without touch support. Press L1 + R1 + Start + Select on a gamepad or swipe from the left edge to disconnect.")
                 }
 
                 Section {

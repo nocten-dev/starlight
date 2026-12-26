@@ -97,6 +97,7 @@ struct TouchMouseInputView: UIViewRepresentable {
             action: #selector(Coordinator.handleLeftEdgeSwipe(_:))
         )
         edgeSwipe.edges = .left
+        context.coordinator.edgeSwipeRecognizer = edgeSwipe
 
         let singleTap = UITapGestureRecognizer(
             target: context.coordinator,
@@ -104,7 +105,6 @@ struct TouchMouseInputView: UIViewRepresentable {
         )
         singleTap.numberOfTapsRequired = 1
         singleTap.numberOfTouchesRequired = 1
-        singleTap.isEnabled = (touchMode == .trackpad)
         context.coordinator.singleTapRecognizer = singleTap
 
         let twoFingerTap = UITapGestureRecognizer(
@@ -113,6 +113,7 @@ struct TouchMouseInputView: UIViewRepresentable {
         )
         twoFingerTap.numberOfTapsRequired = 1
         twoFingerTap.numberOfTouchesRequired = 2
+        context.coordinator.twoFingerTapRecognizer = twoFingerTap
 
         let oneFingerPan = UIPanGestureRecognizer(
             target: context.coordinator,
@@ -120,7 +121,6 @@ struct TouchMouseInputView: UIViewRepresentable {
         )
         oneFingerPan.minimumNumberOfTouches = 1
         oneFingerPan.maximumNumberOfTouches = 1
-        oneFingerPan.isEnabled = (touchMode == .trackpad)
         context.coordinator.oneFingerPanRecognizer = oneFingerPan
 
         let twoFingerScroll = UIPanGestureRecognizer(
@@ -129,6 +129,9 @@ struct TouchMouseInputView: UIViewRepresentable {
         )
         twoFingerScroll.minimumNumberOfTouches = 2
         twoFingerScroll.maximumNumberOfTouches = 2
+        context.coordinator.twoFingerScrollRecognizer = twoFingerScroll
+
+        context.coordinator.syncGestureRecognizers()
 
         // a pencil that draws as a pen must not also pan, tap, scroll or pull the edge swipe
         for recognizer in [edgeSwipe, singleTap, twoFingerTap, oneFingerPan, twoFingerScroll] as [UIGestureRecognizer] {
@@ -163,9 +166,12 @@ struct TouchMouseInputView: UIViewRepresentable {
         context.coordinator.tracksPointer = tracksPointer
         context.coordinator.onEdgeSwipeDisconnect = onEdgeSwipeDisconnect
         context.coordinator.onTouchActivity = onTouchActivity
-        if !isEnabled { context.coordinator.cancelPencil() }
-        context.coordinator.singleTapRecognizer?.isEnabled = (touchMode == .trackpad)
-        context.coordinator.oneFingerPanRecognizer?.isEnabled = (touchMode == .trackpad)
+        if !isEnabled {
+            context.coordinator.cancelAllOpenInputs()
+        } else if context.coordinator.effectiveTouchRoute != .nativeTouch {
+            context.coordinator.cancelAllNativeTouches()
+        }
+        context.coordinator.syncGestureRecognizers()
     }
 
     final class DirectTouchSurfaceView: UIView {
@@ -185,19 +191,31 @@ struct TouchMouseInputView: UIViewRepresentable {
             // a mouse or trackpad click reaches the host through the mouse handlers, never as a finger
             if let pointer = touches.first(where: { $0.type == .indirectPointer }) {
                 coordinator.sendPointerPosition(point: pointer.location(in: self), in: bounds.size)
-                return
             }
-            guard coordinator.touchMode == .direct else {
+            let fingerTouches = touches.filter { $0.type != .indirectPointer }
+            guard !fingerTouches.isEmpty else { return }
+
+            switch coordinator.effectiveTouchRoute {
+            case .nativeTouch:
+                coordinator.nativeTouchesBegan(fingerTouches, in: self)
                 return
+            case .dropped:
+                coordinator.cancelAllNativeTouches()
+                return
+            case .trackpad:
+                return
+            case .direct:
+                break
             }
+
             let activeCount = event?.allTouches?.filter {
                 $0.type != .indirectPointer && !coordinator.isPenTouch($0) && $0.phase != .ended && $0.phase != .cancelled
-            }.count ?? touches.count
+            }.count ?? fingerTouches.count
             if activeCount > 1 {
                 releaseDirectMouseIfNeeded()
                 return
             }
-            guard touches.count == 1, let touch = touches.first else {
+            guard fingerTouches.count == 1, let touch = fingerTouches.first else {
                 return
             }
             let pt = touch.location(in: self)
@@ -219,9 +237,19 @@ struct TouchMouseInputView: UIViewRepresentable {
             // hover stops while a button is down, so a drag with the mouse reports its position here
             if let pointer = touches.first(where: { $0.type == .indirectPointer }) {
                 coordinator.sendPointerPosition(point: pointer.location(in: self), in: bounds.size)
+            }
+            let fingerTouches = touches.filter { $0.type != .indirectPointer }
+            guard !fingerTouches.isEmpty else { return }
+
+            if coordinator.hasActiveNativeTouches {
+                if coordinator.effectiveTouchRoute == .nativeTouch {
+                    coordinator.nativeTouchesMoved(fingerTouches, with: event, in: self)
+                } else {
+                    coordinator.cancelAllNativeTouches()
+                }
                 return
             }
-            guard coordinator.touchMode == .direct, coordinator.directLeftMouseDown, let touch = touches.first else {
+            guard coordinator.effectiveTouchRoute == .direct, coordinator.directLeftMouseDown, let touch = fingerTouches.first else {
                 return
             }
             coordinator.sendAbsolutePosition(point: touch.location(in: self), in: bounds.size)
@@ -246,7 +274,11 @@ struct TouchMouseInputView: UIViewRepresentable {
             if let pencil = pencils.first {
                 coordinator.pencilEnded(pencil, cancelled: cancelled, in: self)
             }
-            if pencils.isEmpty || !others.isEmpty {
+            let fingerTouches = others.filter { $0.type != .indirectPointer }
+            if coordinator.hasActiveNativeTouches && !fingerTouches.isEmpty {
+                coordinator.nativeTouchesEnded(fingerTouches, cancelled: cancelled, in: self)
+            }
+            if pencils.isEmpty || !fingerTouches.isEmpty {
                 releaseDirectMouseIfNeeded()
             }
         }
@@ -259,7 +291,7 @@ struct TouchMouseInputView: UIViewRepresentable {
     }
 
     static func dismantleUIView(_ uiView: DirectTouchSurfaceView, coordinator: Coordinator) {
-        coordinator.cancelPencil()
+        coordinator.tearDown()
     }
 
     @MainActor
@@ -273,12 +305,17 @@ struct TouchMouseInputView: UIViewRepresentable {
         var onTouchActivity: () -> Void
         var directLeftMouseDown = false
         var pointerState: StreamPointerState = .shared
+        weak var edgeSwipeRecognizer: UIScreenEdgePanGestureRecognizer?
         weak var singleTapRecognizer: UITapGestureRecognizer?
+        weak var twoFingerTapRecognizer: UITapGestureRecognizer?
         weak var oneFingerPanRecognizer: UIPanGestureRecognizer?
+        weak var twoFingerScrollRecognizer: UIPanGestureRecognizer?
 
         private var activePencil: UITouch?
         private var lastPencilSample: PencilSample?
         private var pencilHovering = false
+        private var touchTracker = TouchPointerTracker<ObjectIdentifier>()
+        nonisolated(unsafe) private var lifecycleTokens: [NSObjectProtocol] = []
         private var lastPanTranslation: CGPoint = .zero
         private var remainderX: CGFloat = 0
         private var remainderY: CGFloat = 0
@@ -298,6 +335,144 @@ struct TouchMouseInputView: UIViewRepresentable {
             self.tracksPointer = tracksPointer
             self.onEdgeSwipeDisconnect = onEdgeSwipeDisconnect
             self.onTouchActivity = onTouchActivity
+            super.init()
+            installLifecycleObservers()
+        }
+
+        deinit {
+            for token in lifecycleTokens {
+                NotificationCenter.default.removeObserver(token)
+            }
+        }
+
+        private func installLifecycleObservers() {
+            let center = NotificationCenter.default
+            let deactivate = center.addObserver(
+                forName: UIScene.willDeactivateNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.cancelAllOpenInputs()
+                }
+            }
+            let resign = center.addObserver(
+                forName: UIApplication.willResignActiveNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.cancelAllOpenInputs()
+                }
+            }
+            let capture = center.addObserver(
+                forName: .streamInputCaptureDidChange,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self, self.pointerState.mode == .released else { return }
+                    self.cancelAllOpenInputs()
+                }
+            }
+            lifecycleTokens = [deactivate, resign, capture]
+        }
+
+        func tearDown() {
+            cancelAllOpenInputs()
+            let center = NotificationCenter.default
+            for token in lifecycleTokens {
+                center.removeObserver(token)
+            }
+            lifecycleTokens.removeAll()
+        }
+
+        var effectiveTouchRoute: TouchSurfaceRoute {
+            NativeTouchPolicy.route(
+                mode: touchMode,
+                featureFlags: LiGetHostFeatureFlags(),
+                isPictureSurface: tracksPointer,
+                pointerMode: pointerState.mode
+            )
+        }
+
+        var hasActiveNativeTouches: Bool {
+            !touchTracker.isEmpty
+        }
+
+        func syncGestureRecognizers() {
+            let route = effectiveTouchRoute
+            singleTapRecognizer?.isEnabled = (route == .trackpad)
+            oneFingerPanRecognizer?.isEnabled = (route == .trackpad)
+            let allowsTwoFingerMouse = (route == .trackpad || route == .direct)
+            twoFingerTapRecognizer?.isEnabled = allowsTwoFingerMouse
+            twoFingerScrollRecognizer?.isEnabled = allowsTwoFingerMouse
+        }
+
+        func nativeTouchesBegan(_ touches: Set<UITouch>, in view: UIView) {
+            for touch in touches {
+                let pointerId = touchTracker.begin(ObjectIdentifier(touch))
+                if let sample = nativeSample(touch, phase: .began, pointerId: pointerId, in: view) {
+                    NativeTouchSender.send(sample)
+                }
+            }
+        }
+
+        func nativeTouchesMoved(_ touches: Set<UITouch>, with event: UIEvent?, in view: UIView) {
+            for touch in touches {
+                guard let pointerId = touchTracker.pointerID(for: ObjectIdentifier(touch)) else { continue }
+                for sampleTouch in event?.coalescedTouches(for: touch) ?? [touch] {
+                    if let sample = nativeSample(sampleTouch, phase: .moved, pointerId: pointerId, in: view) {
+                        NativeTouchSender.send(sample)
+                    }
+                }
+            }
+        }
+
+        func nativeTouchesEnded(_ touches: Set<UITouch>, cancelled: Bool, in view: UIView) {
+            let phase: UITouch.Phase = cancelled ? .cancelled : .ended
+            for touch in touches {
+                guard let pointerId = touchTracker.end(ObjectIdentifier(touch)) else { continue }
+                if let sample = nativeSample(touch, phase: phase, pointerId: pointerId, in: view) {
+                    NativeTouchSender.send(sample)
+                } else {
+                    NativeTouchSender.send(NativeTouchEventMapper.cancelSample(pointerId: pointerId))
+                }
+            }
+        }
+
+        func cancelAllNativeTouches() {
+            for pointerId in touchTracker.cancelAll() {
+                NativeTouchSender.send(NativeTouchEventMapper.cancelSample(pointerId: pointerId))
+            }
+        }
+
+        func cancelAllOpenInputs() {
+            cancelAllNativeTouches()
+            cancelPencil()
+            if directLeftMouseDown {
+                directLeftMouseDown = false
+                LiSendMouseButtonEvent(CChar(BUTTON_ACTION_RELEASE), BUTTON_LEFT)
+            }
+        }
+
+        private func nativeSample(
+            _ touch: UITouch,
+            phase: UITouch.Phase,
+            pointerId: UInt32,
+            in view: UIView
+        ) -> NativeTouchSample? {
+            NativeTouchEventMapper.sample(
+                phase: phase,
+                pointerId: pointerId,
+                point: touch.location(in: view),
+                in: view.bounds.size,
+                videoSize: videoSize,
+                scalingMode: scalingMode,
+                force: touch.force,
+                maximumPossibleForce: touch.maximumPossibleForce,
+                majorRadius: touch.majorRadius
+            )
         }
 
         func sendAbsolutePosition(point: CGPoint, in size: CGSize) {
@@ -445,33 +620,42 @@ struct TouchMouseInputView: UIViewRepresentable {
         }
 
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
-            !isPenTouch(touch)
+            if isPenTouch(touch) { return false }
+            if gestureRecognizer === edgeSwipeRecognizer { return true }
+            let route = effectiveTouchRoute
+            if route == .nativeTouch || route == .dropped { return false }
+            if gestureRecognizer === singleTapRecognizer || gestureRecognizer === oneFingerPanRecognizer {
+                return route == .trackpad
+            }
+            return true
         }
 
         @objc func handleLeftEdgeSwipe(_ gesture: UIScreenEdgePanGestureRecognizer) {
             guard isEnabled, gesture.state == .ended else { return }
             let translation = gesture.translation(in: gesture.view)
             if translation.x > 80 {
+                cancelAllOpenInputs()
                 onEdgeSwipeDisconnect()
             }
         }
 
         @objc func handleSingleTap(_ gesture: UITapGestureRecognizer) {
             // Direct mode already sends press on touchesBegan and release on touchesEnded.
-            guard isEnabled, touchMode == .trackpad, gesture.state == .ended else { return }
+            guard isEnabled, effectiveTouchRoute == .trackpad, gesture.state == .ended else { return }
             sendClick(button: BUTTON_LEFT)
         }
 
         @objc func handleTwoFingerTap(_ gesture: UITapGestureRecognizer) {
-            guard isEnabled, gesture.state == .ended else { return }
-            if touchMode == .direct, let view = gesture.view {
+            let route = effectiveTouchRoute
+            guard isEnabled, route == .trackpad || route == .direct, gesture.state == .ended else { return }
+            if route == .direct, let view = gesture.view {
                 sendAbsolutePosition(point: gesture.location(in: view), in: view.bounds.size)
             }
             sendClick(button: BUTTON_RIGHT)
         }
 
         @objc func handleOneFingerPan(_ gesture: UIPanGestureRecognizer) {
-            guard isEnabled, touchMode == .trackpad else { return }
+            guard isEnabled, effectiveTouchRoute == .trackpad else { return }
             switch gesture.state {
             case .began:
                 lastPanTranslation = .zero
@@ -502,7 +686,8 @@ struct TouchMouseInputView: UIViewRepresentable {
         }
 
         @objc func handleTwoFingerScroll(_ gesture: UIPanGestureRecognizer) {
-            guard isEnabled else { return }
+            let route = effectiveTouchRoute
+            guard isEnabled, route == .trackpad || route == .direct else { return }
             switch gesture.state {
             case .began:
                 lastScrollTranslation = .zero
