@@ -77,6 +77,7 @@ targets:
       - target: MoonlightCommonC
       - sdk: AppIntents.framework
       - sdk: AVFoundation.framework
+      - sdk: AVKit.framework
       - sdk: AudioToolbox.framework
       - sdk: CoreMedia.framework
       - sdk: GameController.framework
@@ -111,6 +112,8 @@ targets:
           - UIInterfaceOrientationLandscapeRight
         UIApplicationSceneManifest~ipad:
           UIApplicationSupportsMultipleScenes: true
+        UIBackgroundModes:
+          - audio
         NSLocalNetworkUsageDescription: "Starlight discovers and streams games from computers on your local network."
         NSBonjourServices:
           - _nvstream._tcp
