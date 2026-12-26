@@ -83,6 +83,10 @@ targets:
       - sdk: Network.framework
       - sdk: Security.framework
       - sdk: VideoToolbox.framework
+    entitlements:
+      path: Starlight/Starlight.entitlements
+      properties:
+        com.apple.developer.ubiquity-kvstore-identifier: $(TeamIdentifierPrefix)$(CFBundleIdentifier)
     info:
       path: Starlight/Info.plist
       properties:
