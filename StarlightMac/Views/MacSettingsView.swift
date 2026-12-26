@@ -221,6 +221,8 @@ struct MacSettingsView: View {
                 Toggle("Enable HDR", isOn: $draft.enableHDR)
                     .disabled(!model.displaySupportsHDR)
 
+                Toggle("Full Color Range", isOn: $draft.fullColorRange)
+
                 Picker("Frame Pacing", selection: $draft.framePacing) {
                     ForEach(FramePacingMode.allCases) { mode in
                         Text(mode.title).tag(mode)
@@ -234,9 +236,9 @@ struct MacSettingsView: View {
                 }
             } footer: {
                 if model.displaySupportsHDR {
-                    Text("HDR requests 10-bit HEVC or AV1 with BT.2020 PQ metadata and falls back to SDR when unsupported by the host.")
+                    Text("HDR requests 10-bit HEVC or AV1 with BT.2020 PQ metadata and falls back to SDR when unsupported by the host. Full color range uses 0-255 levels instead of 16-235 when supported by the host.")
                 } else {
-                    Text("This display does not report EDR headroom, so streams use SDR automatically.")
+                    Text("This display does not report EDR headroom, so streams use SDR automatically. Full color range uses 0-255 levels instead of 16-235 when supported by the host.")
                 }
             }
         }
