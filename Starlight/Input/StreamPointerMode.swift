@@ -16,6 +16,17 @@ enum StreamPointerPolicy {
         return isLocked ? .relative : .absolute
     }
 
+    /// nil unless the pointer is absolute; a point on a bar or past the crop lands on the nearest edge of the picture.
+    static func position(
+        of point: CGPoint,
+        in viewSize: CGSize,
+        videoSize: CGSize,
+        scalingMode: VideoScalingMode,
+        mode: StreamPointerMode
+    ) -> MappedTouchPosition? {
+        guard mode == .absolute else { return nil }
+        return TouchCoordinateMapper.map(point: point, in: viewSize, videoSize: videoSize, scalingMode: scalingMode)
+    }
 }
 
 /// One answer for the keyboard/mouse input and the touch surface about who owns the pointer.

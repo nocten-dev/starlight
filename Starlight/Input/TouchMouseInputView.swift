@@ -9,6 +9,25 @@ struct MappedTouchPosition: Equatable {
 }
 
 enum TouchCoordinateMapper {
+    /// Where the picture is drawn in the view: the letterbox and pillarbox bars are outside it, a fill crop reaches past the view.
+    static func drawnVideoRect(in viewSize: CGSize, videoSize: CGSize, scalingMode: VideoScalingMode) -> CGRect {
+        let whole = CGRect(origin: .zero, size: viewSize)
+        guard videoSize.width > 1, videoSize.height > 1 else { return whole }
+        let scale: CGFloat
+        switch scalingMode {
+        case .stretch: return whole
+        case .fit: scale = min(viewSize.width / videoSize.width, viewSize.height / videoSize.height)
+        case .fill: scale = max(viewSize.width / videoSize.width, viewSize.height / videoSize.height)
+        }
+        let size = CGSize(width: videoSize.width * scale, height: videoSize.height * scale)
+        return CGRect(
+            x: (viewSize.width - size.width) * 0.5,
+            y: (viewSize.height - size.height) * 0.5,
+            width: size.width,
+            height: size.height
+        )
+    }
+
     /// Maps a point in the display view's bounds to stream coordinates accounting for `AVLayerVideoGravity`.
     static func map(
         point: CGPoint,
@@ -29,33 +48,9 @@ enum TouchCoordinateMapper {
             )
         }
 
-        let normalizedX: CGFloat
-        let normalizedY: CGFloat
-
-        switch scalingMode {
-        case .stretch:
-            normalizedX = point.x / viewSize.width
-            normalizedY = point.y / viewSize.height
-        case .fit:
-            let scale = min(viewSize.width / videoSize.width, viewSize.height / videoSize.height)
-            let renderedW = videoSize.width * scale
-            let renderedH = videoSize.height * scale
-            let originX = (viewSize.width - renderedW) * 0.5
-            let originY = (viewSize.height - renderedH) * 0.5
-            normalizedX = (point.x - originX) / renderedW
-            normalizedY = (point.y - originY) / renderedH
-        case .fill:
-            let scale = max(viewSize.width / videoSize.width, viewSize.height / videoSize.height)
-            let renderedW = videoSize.width * scale
-            let renderedH = videoSize.height * scale
-            let originX = (viewSize.width - renderedW) * 0.5
-            let originY = (viewSize.height - renderedH) * 0.5
-            normalizedX = (point.x - originX) / renderedW
-            normalizedY = (point.y - originY) / renderedH
-        }
-
-        let clampedNormX = max(0, min(1, normalizedX))
-        let clampedNormY = max(0, min(1, normalizedY))
+        let drawn = drawnVideoRect(in: viewSize, videoSize: videoSize, scalingMode: scalingMode)
+        let clampedNormX = max(0, min(1, (point.x - drawn.minX) / drawn.width))
+        let clampedNormY = max(0, min(1, (point.y - drawn.minY) / drawn.height))
         let refW = max(1, Int(videoSize.width.rounded()))
         let refH = max(1, Int(videoSize.height.rounded()))
         let mappedX = Int((clampedNormX * CGFloat(refW)).rounded())
@@ -75,6 +70,8 @@ struct TouchMouseInputView: UIViewRepresentable {
     var touchMode: TouchInputMode
     var scalingMode: VideoScalingMode
     var videoSize: CGSize
+    /// true only for the surface that sits exactly over the picture
+    var tracksPointer = false
     var onEdgeSwipeDisconnect: () -> Void
     var onTouchActivity: () -> Void = {}
 
@@ -83,6 +80,7 @@ struct TouchMouseInputView: UIViewRepresentable {
             touchMode: touchMode,
             scalingMode: scalingMode,
             videoSize: videoSize,
+            tracksPointer: tracksPointer,
             onEdgeSwipeDisconnect: onEdgeSwipeDisconnect,
             onTouchActivity: onTouchActivity
         )
@@ -137,6 +135,12 @@ struct TouchMouseInputView: UIViewRepresentable {
         singleTap.require(toFail: oneFingerPan)
         singleTap.require(toFail: edgeSwipe)
 
+        let hover = UIHoverGestureRecognizer(
+            target: context.coordinator,
+            action: #selector(Coordinator.handleHover(_:))
+        )
+
+        view.addGestureRecognizer(hover)
         view.addGestureRecognizer(edgeSwipe)
         view.addGestureRecognizer(singleTap)
         view.addGestureRecognizer(twoFingerTap)
@@ -151,6 +155,7 @@ struct TouchMouseInputView: UIViewRepresentable {
         context.coordinator.touchMode = touchMode
         context.coordinator.scalingMode = scalingMode
         context.coordinator.videoSize = videoSize
+        context.coordinator.tracksPointer = tracksPointer
         context.coordinator.onEdgeSwipeDisconnect = onEdgeSwipeDisconnect
         context.coordinator.onTouchActivity = onTouchActivity
         context.coordinator.singleTapRecognizer?.isEnabled = (touchMode == .trackpad)
@@ -166,11 +171,16 @@ struct TouchMouseInputView: UIViewRepresentable {
                 return
             }
             coordinator.onTouchActivity()
+            // a mouse or trackpad click reaches the host through the mouse handlers, never as a finger
+            if let pointer = touches.first(where: { $0.type == .indirectPointer }) {
+                coordinator.sendPointerPosition(point: pointer.location(in: self), in: bounds.size)
+                return
+            }
             guard coordinator.touchMode == .direct else {
                 return
             }
             let activeCount = event?.allTouches?.filter {
-                $0.phase != .ended && $0.phase != .cancelled
+                $0.type != .indirectPointer && $0.phase != .ended && $0.phase != .cancelled
             }.count ?? touches.count
             if activeCount > 1 {
                 releaseDirectMouseIfNeeded()
@@ -189,8 +199,13 @@ struct TouchMouseInputView: UIViewRepresentable {
 
         override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
             super.touchesMoved(touches, with: event)
-            guard let coordinator, coordinator.isEnabled, coordinator.touchMode == .direct,
-                  coordinator.directLeftMouseDown, let touch = touches.first else {
+            guard let coordinator, coordinator.isEnabled else { return }
+            // hover stops while a button is down, so a drag with the mouse reports its position here
+            if let pointer = touches.first(where: { $0.type == .indirectPointer }) {
+                coordinator.sendPointerPosition(point: pointer.location(in: self), in: bounds.size)
+                return
+            }
+            guard coordinator.touchMode == .direct, coordinator.directLeftMouseDown, let touch = touches.first else {
                 return
             }
             coordinator.sendAbsolutePosition(point: touch.location(in: self), in: bounds.size)
@@ -219,9 +234,11 @@ struct TouchMouseInputView: UIViewRepresentable {
         var touchMode: TouchInputMode
         var scalingMode: VideoScalingMode
         var videoSize: CGSize
+        var tracksPointer: Bool
         var onEdgeSwipeDisconnect: () -> Void
         var onTouchActivity: () -> Void
         var directLeftMouseDown = false
+        var pointerState: StreamPointerState = .shared
         weak var singleTapRecognizer: UITapGestureRecognizer?
         weak var oneFingerPanRecognizer: UIPanGestureRecognizer?
 
@@ -234,12 +251,14 @@ struct TouchMouseInputView: UIViewRepresentable {
             touchMode: TouchInputMode,
             scalingMode: VideoScalingMode,
             videoSize: CGSize,
+            tracksPointer: Bool,
             onEdgeSwipeDisconnect: @escaping () -> Void,
             onTouchActivity: @escaping () -> Void
         ) {
             self.touchMode = touchMode
             self.scalingMode = scalingMode
             self.videoSize = videoSize
+            self.tracksPointer = tracksPointer
             self.onEdgeSwipeDisconnect = onEdgeSwipeDisconnect
             self.onTouchActivity = onTouchActivity
         }
@@ -254,6 +273,23 @@ struct TouchMouseInputView: UIViewRepresentable {
                 return
             }
             LiSendMousePositionEvent(mapped.x, mapped.y, mapped.referenceWidth, mapped.referenceHeight)
+        }
+
+        /// The ipad's own pointer over the picture, when the lock is not in effect. Moves go to the host only while input is captured.
+        func sendPointerPosition(point: CGPoint, in size: CGSize) {
+            guard isEnabled, tracksPointer, let mapped = StreamPointerPolicy.position(
+                of: point,
+                in: size,
+                videoSize: videoSize,
+                scalingMode: scalingMode,
+                mode: pointerState.mode
+            ) else { return }
+            LiSendMousePositionEvent(mapped.x, mapped.y, mapped.referenceWidth, mapped.referenceHeight)
+        }
+
+        @objc func handleHover(_ gesture: UIHoverGestureRecognizer) {
+            guard gesture.state == .began || gesture.state == .changed, let view = gesture.view else { return }
+            sendPointerPosition(point: gesture.location(in: view), in: view.bounds.size)
         }
 
         @objc func handleLeftEdgeSwipe(_ gesture: UIScreenEdgePanGestureRecognizer) {
