@@ -129,7 +129,11 @@ struct ExternalDisplayStreamPanel: View {
             }
             return parts.joined(separator: " · ")
         case .ended(let error):
-            return error?.localizedDescription ?? context.host.name
+            guard let error else { return context.host.name }
+            if !error.blockedPorts.isEmpty {
+                return "\(error.summaryMessage) (\(error.blockedPorts.formattedList))"
+            }
+            return error.summaryMessage
         }
     }
 

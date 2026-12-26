@@ -219,7 +219,7 @@ struct StreamOverlayView: View {
 
         case .ended(let error):
             if let error {
-                VStack(spacing: 14) {
+                VStack(spacing: 12) {
                     Image(systemName: "exclamationmark.triangle.fill")
                         .font(.title)
                         .foregroundStyle(.orange)
@@ -228,10 +228,24 @@ struct StreamOverlayView: View {
                     Text(error.title)
                         .font(.headline)
 
-                    Text(error.localizedDescription)
+                    Text(error.summaryMessage)
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
+
+                    if let firewallHint = error.portFirewallHint(isRemoteOrTunnel: session.isRemoteOrTunnel) {
+                        VStack(spacing: 4) {
+                            Text(error.blockedPorts.formattedList)
+                                .font(.subheadline.weight(.semibold).monospacedDigit())
+                                .foregroundStyle(.primary)
+                                .multilineTextAlignment(.center)
+
+                            Text(firewallHint)
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                                .multilineTextAlignment(.center)
+                        }
+                    }
 
                     Button("Close") {
                         onDisconnect()

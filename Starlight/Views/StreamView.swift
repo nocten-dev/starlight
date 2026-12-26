@@ -451,6 +451,11 @@ struct StreamView: View {
                         railRevealedByTouch = model.demoRailRevealed
                         if model.demoRefused {
                             activeSession.enterDemoEnded(.serverError(code: 599, message: "MOONSHINE_SERVER_BUSY"))
+                        } else if model.demoPortsBlocked {
+                            activeSession.enterDemoEnded(
+                                StreamError.from(terminationCode: ML_ERROR_NO_VIDEO_TRAFFIC),
+                                isRemoteOrTunnel: model.settings.networkMode == .remote
+                            )
                         } else {
                             activeSession.enterDemoStreaming(
                                 width: Int(model.demoStreamPixels.width),

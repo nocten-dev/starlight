@@ -98,6 +98,7 @@ final class AppModel {
     private(set) var demoMode = false
     private(set) var demoStream = false
     private(set) var demoRefused = false
+    private(set) var demoPortsBlocked = false
     private(set) var demoVideoAspect: CGFloat = 16.0 / 9.0
     private(set) var demoStreamPixels = CGSize(width: 1920, height: 1080)
     private(set) var demoRailRevealed = false
@@ -682,6 +683,11 @@ final class AppModel {
         if demoStream {
             if demoRefused {
                 session.enterDemoEnded(.serverError(code: 599, message: "MOONSHINE_SERVER_BUSY"))
+            } else if demoPortsBlocked {
+                session.enterDemoEnded(
+                    StreamError.from(terminationCode: ML_ERROR_NO_VIDEO_TRAFFIC),
+                    isRemoteOrTunnel: settings.networkMode == .remote
+                )
             } else {
                 let width = Int(externalDisplay?.pixelSize.width ?? demoStreamPixels.width)
                 let height = Int(externalDisplay?.pixelSize.height ?? demoStreamPixels.height)
@@ -897,6 +903,11 @@ final class AppModel {
         }
         demoRailRevealed = args.contains("-demo-rail-revealed")
         demoRefused = args.contains("-demo-refused")
+        demoPortsBlocked = args.contains("-demo-ports-blocked")
+        if let at = args.firstIndex(of: "-demo-network"), at + 1 < args.count,
+           let mode = StreamNetworkMode(rawValue: args[at + 1]) {
+            settings.networkMode = mode
+        }
         if let at = args.firstIndex(of: "-demo-rail"), at + 1 < args.count,
            let mode = StreamRailMode(rawValue: args[at + 1]) {
             settings.railMode = mode
