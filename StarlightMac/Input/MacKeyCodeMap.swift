@@ -5,11 +5,13 @@ struct MacMappedKey: Equatable, Sendable {
     let vk: Int16
     let isExtended: Bool
     let modifierBit: CChar
+    let flags: CChar
 
-    init(vk: Int16, isExtended: Bool = false, modifierBit: CChar = 0) {
+    init(vk: Int16, isExtended: Bool = false, modifierBit: CChar = 0, flags: CChar = 0) {
         self.vk = vk
         self.isExtended = isExtended
         self.modifierBit = modifierBit
+        self.flags = flags
     }
 }
 
@@ -110,6 +112,13 @@ enum MacKeyCodeMap {
         0x2F: MacMappedKey(vk: 0xBE), // Period
         0x2C: MacMappedKey(vk: 0xBF), // Slash
         0x0A: MacMappedKey(vk: 0xE2), // ISO Section -> VK_OEM_102
+
+        // JIS keys (Yen and Ro have no US scancode, so pass SS_KBE_FLAG_NON_NORMALIZED)
+        0x5D: MacMappedKey(vk: 0xDC, flags: CChar(SS_KBE_FLAG_NON_NORMALIZED)), // kVK_JIS_Yen -> VK_OEM_5
+        0x5E: MacMappedKey(vk: 0xE2, flags: CChar(SS_KBE_FLAG_NON_NORMALIZED)), // JIS Ro (0x5E) -> VK_OEM_102
+        0x5F: MacMappedKey(vk: 0x6C), // kVK_JIS_KeypadComma -> VK_SEPARATOR
+        0x66: MacMappedKey(vk: 0x1D), // kVK_JIS_Eisu -> VK_NONCONVERT
+        0x68: MacMappedKey(vk: 0x1C), // kVK_JIS_Kana -> VK_CONVERT
 
         // Control and navigation
         0x24: MacMappedKey(vk: 0x0D), // Return

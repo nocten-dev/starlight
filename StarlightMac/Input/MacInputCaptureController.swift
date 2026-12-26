@@ -4,7 +4,7 @@ import Observation
 import StarlightCore
 
 protocol MacInputEventSink: Sendable {
-    func sendKey(vk: Int16, action: CChar, modifiers: CChar)
+    func sendKey(vk: Int16, action: CChar, modifiers: CChar, flags: CChar)
     func sendMouseMove(dx: Int16, dy: Int16)
     func sendMousePosition(x: Int16, y: Int16, referenceWidth: Int16, referenceHeight: Int16)
     func sendMouseButton(action: CChar, button: Int32)
@@ -12,8 +12,8 @@ protocol MacInputEventSink: Sendable {
 }
 
 struct LimelightMacInputSink: MacInputEventSink {
-    func sendKey(vk: Int16, action: CChar, modifiers: CChar) {
-        LiSendKeyboardEvent(vk, action, modifiers)
+    func sendKey(vk: Int16, action: CChar, modifiers: CChar, flags: CChar) {
+        LiSendKeyboardEvent2(vk, action, modifiers, flags)
     }
 
     func sendMouseMove(dx: Int16, dy: Int16) {
@@ -171,7 +171,7 @@ final class MacInputCaptureController {
         }
         heldKeys[keyCode] = mapped
         let mods = activeModifiers | (mapped.isExtended ? CChar(MODIFIER_EXTENDED) : 0)
-        sink.sendKey(vk: mapped.vk, action: CChar(KEY_ACTION_DOWN), modifiers: mods)
+        sink.sendKey(vk: mapped.vk, action: CChar(KEY_ACTION_DOWN), modifiers: mods, flags: mapped.flags)
         return true
     }
 
@@ -183,7 +183,7 @@ final class MacInputCaptureController {
         }
         heldKeys.removeValue(forKey: keyCode)
         let mods = activeModifiers | (mapped.isExtended ? CChar(MODIFIER_EXTENDED) : 0)
-        sink.sendKey(vk: mapped.vk, action: CChar(KEY_ACTION_UP), modifiers: mods)
+        sink.sendKey(vk: mapped.vk, action: CChar(KEY_ACTION_UP), modifiers: mods, flags: mapped.flags)
         return true
     }
 
@@ -216,7 +216,7 @@ final class MacInputCaptureController {
 
         let action = CChar(isDown ? KEY_ACTION_DOWN : KEY_ACTION_UP)
         let mods = activeModifiers | (mapped.isExtended ? CChar(MODIFIER_EXTENDED) : 0)
-        sink.sendKey(vk: mapped.vk, action: action, modifiers: mods)
+        sink.sendKey(vk: mapped.vk, action: action, modifiers: mods, flags: mapped.flags)
         return true
     }
 
@@ -386,7 +386,7 @@ final class MacInputCaptureController {
         activeModifiers = 0
         for (_, mapped) in keysToRelease {
             let mods: CChar = mapped.isExtended ? CChar(MODIFIER_EXTENDED) : 0
-            sink.sendKey(vk: mapped.vk, action: CChar(KEY_ACTION_UP), modifiers: mods)
+            sink.sendKey(vk: mapped.vk, action: CChar(KEY_ACTION_UP), modifiers: mods, flags: mapped.flags)
         }
 
         let buttonsToRelease = heldMouseButtons.sorted()

@@ -8,6 +8,14 @@ private final class RecordingInputSink: MacInputEventSink, @unchecked Sendable {
         let vk: Int16
         let action: CChar
         let modifiers: CChar
+        let flags: CChar
+
+        init(vk: Int16, action: CChar, modifiers: CChar, flags: CChar = 0) {
+            self.vk = vk
+            self.action = action
+            self.modifiers = modifiers
+            self.flags = flags
+        }
     }
 
     struct MouseButtonEvent: Equatable {
@@ -21,8 +29,8 @@ private final class RecordingInputSink: MacInputEventSink, @unchecked Sendable {
     var buttons: [MouseButtonEvent] = []
     var scrolls: [(Int16, Int16)] = []
 
-    func sendKey(vk: Int16, action: CChar, modifiers: CChar) {
-        keys.append(KeyEvent(vk: vk, action: action, modifiers: modifiers))
+    func sendKey(vk: Int16, action: CChar, modifiers: CChar, flags: CChar) {
+        keys.append(KeyEvent(vk: vk, action: action, modifiers: modifiers, flags: flags))
     }
 
     func sendMouseMove(dx: Int16, dy: Int16) {
@@ -79,6 +87,40 @@ final class MacInputCaptureTests: XCTestCase {
         XCTAssertEqual(MacKeyCodeMap.map(keyCode: 0x4B), MacMappedKey(vk: 0x6F, isExtended: true)) // KeypadDivide
 
         XCTAssertNil(MacKeyCodeMap.map(keyCode: 0xFF))
+    }
+
+    func testKeyCodeMapCoversJISKeysAndNonNormalizedFlags() {
+        let nonNormalized = CChar(SS_KBE_FLAG_NON_NORMALIZED)
+        XCTAssertEqual(MacKeyCodeMap.map(keyCode: 0x5D), MacMappedKey(vk: 0xDC, flags: nonNormalized)) // kVK_JIS_Yen
+        XCTAssertEqual(MacKeyCodeMap.map(keyCode: 0x5E), MacMappedKey(vk: 0xE2, flags: nonNormalized)) // JIS Ro (0x5E)
+        XCTAssertEqual(MacKeyCodeMap.map(keyCode: 0x5F), MacMappedKey(vk: 0x6C, flags: 0)) // kVK_JIS_KeypadComma
+        XCTAssertEqual(MacKeyCodeMap.map(keyCode: 0x66), MacMappedKey(vk: 0x1D, flags: 0)) // kVK_JIS_Eisu
+        XCTAssertEqual(MacKeyCodeMap.map(keyCode: 0x68), MacMappedKey(vk: 0x1C, flags: 0)) // kVK_JIS_Kana
+    }
+
+    @MainActor
+    func testCaptureControllerForwardsAndFlushesNonNormalizedJISFlags() {
+        let nonNormalized = CChar(SS_KBE_FLAG_NON_NORMALIZED)
+        let sink = RecordingInputSink()
+        let cursor = RecordingCursorDriver()
+        let controller = MacInputCaptureController(sink: sink, cursorDriver: cursor)
+        controller.isStreamActive = true
+        controller.enterCapture()
+
+        XCTAssertTrue(controller.handleKeyDown(keyCode: 0x5D, modifierFlags: []))
+        XCTAssertTrue(controller.handleKeyUp(keyCode: 0x5D, modifierFlags: []))
+        XCTAssertTrue(controller.handleKeyDown(keyCode: 0x5E, modifierFlags: []))
+        XCTAssertTrue(controller.handleKeyDown(keyCode: 0x68, modifierFlags: []))
+        controller.releaseCapture()
+
+        XCTAssertEqual(sink.keys, [
+            .init(vk: 0xDC, action: CChar(KEY_ACTION_DOWN), modifiers: 0, flags: nonNormalized),
+            .init(vk: 0xDC, action: CChar(KEY_ACTION_UP), modifiers: 0, flags: nonNormalized),
+            .init(vk: 0xE2, action: CChar(KEY_ACTION_DOWN), modifiers: 0, flags: nonNormalized),
+            .init(vk: 0x1C, action: CChar(KEY_ACTION_DOWN), modifiers: 0, flags: 0),
+            .init(vk: 0xE2, action: CChar(KEY_ACTION_UP), modifiers: 0, flags: nonNormalized),
+            .init(vk: 0x1C, action: CChar(KEY_ACTION_UP), modifiers: 0, flags: 0)
+        ])
     }
 
     func testCommandMapsToHostWindowsKeyAndReleaseChordRequiresCtrlOptionShift() {
