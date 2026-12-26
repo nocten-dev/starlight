@@ -25,54 +25,70 @@ final class ClientIdentityStore: @unchecked Sendable {
         self.service = service
     }
 
+    func invalidateCache() {
+        lock.withLock {
+            cached = nil
+        }
+    }
+
+    func loadExistingUniqueId() -> String? {
+        lock.withLock {
+            if let cached {
+                return cached.uniqueId
+            }
+            return loadUniqueId(synchronizable: true) ?? loadUniqueId(synchronizable: false)
+        }
+    }
+
     func loadOrCreate() throws -> ClientIdentityMaterial {
-        lock.lock()
-        defer { lock.unlock() }
+        try lock.withLock {
+            if let cached {
+                return cached
+            }
 
-        if let cached {
-            return cached
+            let uniqueId = try loadOrMigrateUniqueId()
+
+            if let privateKey = loadPrivateKey(synchronizable: true),
+               let cert = loadCertificate(synchronizable: true),
+               let certDER = SecCertificateCopyData(cert) as Data? {
+                let material = try makeMaterial(uniqueId: uniqueId, privateKey: privateKey, certDER: certDER)
+                cached = material
+                return material
+            }
+
+            if let legacyKey = loadPrivateKey(synchronizable: false),
+               let legacyCert = loadCertificate(synchronizable: false),
+               let legacyCertDER = SecCertificateCopyData(legacyCert) as Data? {
+                let migrated = migrateLegacyKeyAndCert(legacyKey: legacyKey, legacyCert: legacyCert)
+                let finalKey = migrated ? (loadPrivateKey(synchronizable: true) ?? legacyKey) : legacyKey
+                let finalCert = migrated ? (loadCertificate(synchronizable: true) ?? legacyCert) : legacyCert
+                let finalDER = (SecCertificateCopyData(finalCert) as Data?) ?? legacyCertDER
+                let material = try makeMaterial(uniqueId: uniqueId, privateKey: finalKey, certDER: finalDER)
+                cached = material
+                return material
+            }
+
+            deleteStoredKeyAndCert(synchronizable: nil)
+            let created = try generateAndPersistKeyAndCert(uniqueId: uniqueId)
+            cached = created
+            return created
         }
-
-        let uniqueId = try loadUniqueId() ?? createAndStoreUniqueId()
-
-        if let privateKey = loadPrivateKey(),
-           let cert = loadCertificate(),
-           let certDER = SecCertificateCopyData(cert) as Data? {
-            let certPEM = PairingCrypto.derToPEM(certDER)
-            let sig = try PairingCrypto.extractX509Signature(fromDER: certDER)
-            let identity = loadIdentity(matching: certDER)
-            let material = ClientIdentityMaterial(
-                uniqueId: uniqueId,
-                certificateDER: certDER,
-                certificatePEM: certPEM,
-                certificateSignature: sig,
-                privateKey: privateKey,
-                identity: identity
-            )
-            cached = material
-            return material
-        }
-
-        deleteStoredKeyAndCert()
-        let created = try generateAndPersistKeyAndCert(uniqueId: uniqueId)
-        cached = created
-        return created
     }
 
     func deleteAll() {
-        lock.lock()
-        defer { lock.unlock() }
-        cached = nil
-        deleteStoredKeyAndCert()
-        let uidQuery: [CFString: Any] = [
-            kSecClass: kSecClassGenericPassword,
-            kSecAttrService: service,
-            kSecAttrAccount: service + Self.uniqueIdAccountSuffix
-        ]
-        SecItemDelete(uidQuery as CFDictionary)
+        lock.withLock {
+            cached = nil
+            deleteStoredKeyAndCert(synchronizable: nil)
+            let uidQuery: [CFString: Any] = [
+                kSecClass: kSecClassGenericPassword,
+                kSecAttrService: service,
+                kSecAttrAccount: service + Self.uniqueIdAccountSuffix,
+                kSecAttrSynchronizable: kSecAttrSynchronizableAny
+            ]
+            SecItemDelete(uidQuery as CFDictionary)
+        }
     }
 
-    /// Generates an in-memory RSA-2048 keypair and self-signed X.509 certificate without touching Keychain.
     static func generateEphemeral(uniqueId: String = "0123456789ABCDEF") throws -> ClientIdentityMaterial {
         let attributes: [CFString: Any] = [
             kSecAttrKeyType: kSecAttrKeyTypeRSA,
@@ -99,19 +115,121 @@ final class ClientIdentityStore: @unchecked Sendable {
         )
     }
 
-    private var keyTag: Data {
-        Data((service + Self.keyTagSuffix).utf8)
+    static func keyTag(for service: String) -> Data {
+        Data((service + keyTagSuffix).utf8)
     }
 
-    private var certLabel: String {
-        service + Self.certLabelSuffix
+    static func certLabel(for service: String) -> String {
+        service + certLabelSuffix
     }
 
-    private func loadUniqueId() -> String? {
+    static func uniqueIdAccount(for service: String) -> String {
+        service + uniqueIdAccountSuffix
+    }
+
+    static func uniqueIdAddAttributes(service: String, uniqueId: String, synchronizable: Bool = true) -> [CFString: Any] {
+        [
+            kSecClass: kSecClassGenericPassword,
+            kSecAttrService: service,
+            kSecAttrAccount: uniqueIdAccount(for: service),
+            kSecValueData: Data(uniqueId.utf8),
+            kSecAttrAccessible: synchronizable
+                ? kSecAttrAccessibleAfterFirstUnlock
+                : kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
+            kSecAttrSynchronizable: synchronizable ? kCFBooleanTrue! : kCFBooleanFalse!
+        ]
+    }
+
+    static func privateKeyGenerationParameters(service: String, synchronizable: Bool = true) -> [CFString: Any] {
+        let privateKeyAttrs: [CFString: Any] = [
+            kSecAttrIsPermanent: true,
+            kSecAttrApplicationTag: keyTag(for: service),
+            kSecAttrAccessible: synchronizable
+                ? kSecAttrAccessibleAfterFirstUnlock
+                : kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
+            kSecAttrSynchronizable: synchronizable ? kCFBooleanTrue! : kCFBooleanFalse!
+        ]
+        return [
+            kSecAttrKeyType: kSecAttrKeyTypeRSA,
+            kSecAttrKeySizeInBits: 2048,
+            kSecPrivateKeyAttrs: privateKeyAttrs
+        ]
+    }
+
+    static func privateKeyImportAttributes(service: String, keyData: Data, synchronizable: Bool = true) -> [CFString: Any] {
+        [
+            kSecClass: kSecClassKey,
+            kSecAttrKeyType: kSecAttrKeyTypeRSA,
+            kSecAttrKeyClass: kSecAttrKeyClassPrivate,
+            kSecAttrKeySizeInBits: 2048,
+            kSecAttrApplicationTag: keyTag(for: service),
+            kSecAttrIsPermanent: true,
+            kSecValueData: keyData,
+            kSecAttrAccessible: synchronizable
+                ? kSecAttrAccessibleAfterFirstUnlock
+                : kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
+            kSecAttrSynchronizable: synchronizable ? kCFBooleanTrue! : kCFBooleanFalse!
+        ]
+    }
+
+    static func certificateAddAttributes(service: String, certificate: SecCertificate, synchronizable: Bool = true) -> [CFString: Any] {
+        [
+            kSecClass: kSecClassCertificate,
+            kSecValueRef: certificate,
+            kSecAttrLabel: certLabel(for: service),
+            kSecAttrAccessible: synchronizable
+                ? kSecAttrAccessibleAfterFirstUnlock
+                : kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
+            kSecAttrSynchronizable: synchronizable ? kCFBooleanTrue! : kCFBooleanFalse!
+        ]
+    }
+
+    static func identityQueryAttributes() -> [CFString: Any] {
+        [
+            kSecClass: kSecClassIdentity,
+            kSecAttrSynchronizable: kSecAttrSynchronizableAny,
+            kSecReturnRef: true,
+            kSecMatchLimit: kSecMatchLimitAll
+        ]
+    }
+
+    private func makeMaterial(uniqueId: String, privateKey: SecKey, certDER: Data) throws -> ClientIdentityMaterial {
+        let certPEM = PairingCrypto.derToPEM(certDER)
+        let sig = try PairingCrypto.extractX509Signature(fromDER: certDER)
+        let identity = loadIdentity(matching: certDER)
+        return ClientIdentityMaterial(
+            uniqueId: uniqueId,
+            certificateDER: certDER,
+            certificatePEM: certPEM,
+            certificateSignature: sig,
+            privateKey: privateKey,
+            identity: identity
+        )
+    }
+
+    private func loadOrMigrateUniqueId() throws -> String {
+        if let synced = loadUniqueId(synchronizable: true) {
+            return synced
+        }
+        if let legacy = loadUniqueId(synchronizable: false) {
+            let addStatus = SecItemAdd(
+                Self.uniqueIdAddAttributes(service: service, uniqueId: legacy, synchronizable: true) as CFDictionary,
+                nil
+            )
+            if addStatus == errSecSuccess || addStatus == errSecDuplicateItem {
+                deleteUniqueId(synchronizable: false)
+            }
+            return legacy
+        }
+        return try createAndStoreUniqueId()
+    }
+
+    private func loadUniqueId(synchronizable: Bool) -> String? {
         let query: [CFString: Any] = [
             kSecClass: kSecClassGenericPassword,
             kSecAttrService: service,
-            kSecAttrAccount: service + Self.uniqueIdAccountSuffix,
+            kSecAttrAccount: Self.uniqueIdAccount(for: service),
+            kSecAttrSynchronizable: synchronizable ? kCFBooleanTrue! : kCFBooleanFalse!,
             kSecReturnData: true,
             kSecMatchLimit: kSecMatchLimitOne
         ]
@@ -123,29 +241,45 @@ final class ClientIdentityStore: @unchecked Sendable {
         return String(data: data, encoding: .utf8)
     }
 
+    private func deleteUniqueId(synchronizable: Bool) {
+        let query: [CFString: Any] = [
+            kSecClass: kSecClassGenericPassword,
+            kSecAttrService: service,
+            kSecAttrAccount: Self.uniqueIdAccount(for: service),
+            kSecAttrSynchronizable: synchronizable ? kCFBooleanTrue! : kCFBooleanFalse!
+        ]
+        SecItemDelete(query as CFDictionary)
+    }
+
     private func createAndStoreUniqueId() throws -> String {
         let raw = try PairingCrypto.generateRandomBytes(count: 8)
         let uid = PairingCrypto.hexEncode(raw).uppercased()
-        let attrs: [CFString: Any] = [
-            kSecClass: kSecClassGenericPassword,
-            kSecAttrService: service,
-            kSecAttrAccount: service + Self.uniqueIdAccountSuffix,
-            kSecValueData: Data(uid.utf8),
-            kSecAttrAccessible: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-        ]
-        let status = SecItemAdd(attrs as CFDictionary, nil)
-        guard status == errSecSuccess || status == errSecDuplicateItem else {
-            throw StreamError.pairingFailed(reason: "Could not save client identifier to the Keychain (status \(status)).")
+        let syncStatus = SecItemAdd(
+            Self.uniqueIdAddAttributes(service: service, uniqueId: uid, synchronizable: true) as CFDictionary,
+            nil
+        )
+        if syncStatus == errSecSuccess || syncStatus == errSecDuplicateItem {
+            return uid
         }
-        return uid
+        if syncStatus == errSecMissingEntitlement {
+            let localStatus = SecItemAdd(
+                Self.uniqueIdAddAttributes(service: service, uniqueId: uid, synchronizable: false) as CFDictionary,
+                nil
+            )
+            if localStatus == errSecSuccess || localStatus == errSecDuplicateItem {
+                return uid
+            }
+        }
+        throw StreamError.pairingFailed(reason: "Could not save client identifier to the Keychain (status \(syncStatus)).")
     }
 
-    private func loadPrivateKey() -> SecKey? {
+    private func loadPrivateKey(synchronizable: Bool) -> SecKey? {
         let query: [CFString: Any] = [
             kSecClass: kSecClassKey,
-            kSecAttrApplicationTag: keyTag,
+            kSecAttrApplicationTag: Self.keyTag(for: service),
             kSecAttrKeyType: kSecAttrKeyTypeRSA,
             kSecAttrKeyClass: kSecAttrKeyClassPrivate,
+            kSecAttrSynchronizable: synchronizable ? kCFBooleanTrue! : kCFBooleanFalse!,
             kSecReturnRef: true,
             kSecMatchLimit: kSecMatchLimitOne
         ]
@@ -155,10 +289,11 @@ final class ClientIdentityStore: @unchecked Sendable {
         return (ref as! SecKey)
     }
 
-    private func loadCertificate() -> SecCertificate? {
+    private func loadCertificate(synchronizable: Bool) -> SecCertificate? {
         let query: [CFString: Any] = [
             kSecClass: kSecClassCertificate,
-            kSecAttrLabel: certLabel,
+            kSecAttrLabel: Self.certLabel(for: service),
+            kSecAttrSynchronizable: synchronizable ? kCFBooleanTrue! : kCFBooleanFalse!,
             kSecReturnRef: true,
             kSecMatchLimit: kSecMatchLimitOne
         ]
@@ -169,13 +304,8 @@ final class ClientIdentityStore: @unchecked Sendable {
     }
 
     private func loadIdentity(matching certDER: Data) -> SecIdentity? {
-        let query: [CFString: Any] = [
-            kSecClass: kSecClassIdentity,
-            kSecReturnRef: true,
-            kSecMatchLimit: kSecMatchLimitAll
-        ]
         var items: CFTypeRef?
-        let status = SecItemCopyMatching(query as CFDictionary, &items)
+        let status = SecItemCopyMatching(Self.identityQueryAttributes() as CFDictionary, &items)
         guard status == errSecSuccess, let identities = items as? [SecIdentity] else {
             return nil
         }
@@ -190,37 +320,54 @@ final class ClientIdentityStore: @unchecked Sendable {
         return nil
     }
 
-    private func deleteStoredKeyAndCert() {
+    private func deleteStoredKeyAndCert(synchronizable: Bool?) {
+        let syncAttr: CFTypeRef
+        if let synchronizable {
+            syncAttr = synchronizable ? kCFBooleanTrue! : kCFBooleanFalse!
+        } else {
+            syncAttr = kSecAttrSynchronizableAny
+        }
+
         let keyQuery: [CFString: Any] = [
             kSecClass: kSecClassKey,
-            kSecAttrApplicationTag: keyTag
+            kSecAttrApplicationTag: Self.keyTag(for: service),
+            kSecAttrSynchronizable: syncAttr
         ]
         SecItemDelete(keyQuery as CFDictionary)
 
         let certQuery: [CFString: Any] = [
             kSecClass: kSecClassCertificate,
-            kSecAttrLabel: certLabel
+            kSecAttrLabel: Self.certLabel(for: service),
+            kSecAttrSynchronizable: syncAttr
         ]
         SecItemDelete(certQuery as CFDictionary)
     }
 
-    private func generateAndPersistKeyAndCert(uniqueId: String) throws -> ClientIdentityMaterial {
-        let privateKeyAttrs: [CFString: Any] = [
-            kSecAttrIsPermanent: true,
-            kSecAttrApplicationTag: keyTag,
-            kSecAttrAccessible: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-        ]
-        let keyParams: [CFString: Any] = [
-            kSecAttrKeyType: kSecAttrKeyTypeRSA,
-            kSecAttrKeySizeInBits: 2048,
-            kSecPrivateKeyAttrs: privateKeyAttrs
-        ]
-
-        var error: Unmanaged<CFError>?
-        guard let privateKey = SecKeyCreateRandomKey(keyParams as CFDictionary, &error) else {
-            let detail = (error?.takeRetainedValue() as Error?)?.localizedDescription ?? "Keychain error"
-            throw StreamError.pairingFailed(reason: "Could not save client private key to the Keychain (\(detail)).")
+    private func migrateLegacyKeyAndCert(legacyKey: SecKey, legacyCert: SecCertificate) -> Bool {
+        var exportError: Unmanaged<CFError>?
+        guard let keyData = SecKeyCopyExternalRepresentation(legacyKey, &exportError) as Data? else {
+            return false
         }
+
+        let keyAttrs = Self.privateKeyImportAttributes(service: service, keyData: keyData, synchronizable: true)
+        let keyStatus = SecItemAdd(keyAttrs as CFDictionary, nil)
+        guard keyStatus == errSecSuccess || keyStatus == errSecDuplicateItem else {
+            return false
+        }
+
+        let certAttrs = Self.certificateAddAttributes(service: service, certificate: legacyCert, synchronizable: true)
+        let certStatus = SecItemAdd(certAttrs as CFDictionary, nil)
+        guard certStatus == errSecSuccess || certStatus == errSecDuplicateItem else {
+            deleteStoredKeyAndCert(synchronizable: true)
+            return false
+        }
+
+        deleteStoredKeyAndCert(synchronizable: false)
+        return true
+    }
+
+    private func generateAndPersistKeyAndCert(uniqueId: String) throws -> ClientIdentityMaterial {
+        let (privateKey, usedSynchronizable) = try createStoredPrivateKey()
 
         let certDER: Data
         do {
@@ -230,39 +377,50 @@ final class ClientIdentityStore: @unchecked Sendable {
                 validityDays: 365 * 20
             )
         } catch {
-            deleteStoredKeyAndCert()
+            deleteStoredKeyAndCert(synchronizable: usedSynchronizable)
             throw error
         }
 
         guard let secCert = SecCertificateCreateWithData(nil, certDER as CFData) else {
-            deleteStoredKeyAndCert()
+            deleteStoredKeyAndCert(synchronizable: usedSynchronizable)
             throw StreamError.pairingFailed(reason: "Could not build client certificate.")
         }
 
-        let certAttrs: [CFString: Any] = [
-            kSecClass: kSecClassCertificate,
-            kSecValueRef: secCert,
-            kSecAttrLabel: certLabel,
-            kSecAttrAccessible: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-        ]
+        let certAttrs = Self.certificateAddAttributes(
+            service: service,
+            certificate: secCert,
+            synchronizable: usedSynchronizable
+        )
         let certStatus = SecItemAdd(certAttrs as CFDictionary, nil)
         guard certStatus == errSecSuccess || certStatus == errSecDuplicateItem else {
-            deleteStoredKeyAndCert()
+            deleteStoredKeyAndCert(synchronizable: usedSynchronizable)
             throw StreamError.pairingFailed(reason: "Could not save client certificate to the Keychain (status \(certStatus)).")
         }
 
-        let certPEM = PairingCrypto.derToPEM(certDER)
-        let sig = try PairingCrypto.extractX509Signature(fromDER: certDER)
-        let identity = loadIdentity(matching: certDER)
+        return try makeMaterial(uniqueId: uniqueId, privateKey: privateKey, certDER: certDER)
+    }
 
-        return ClientIdentityMaterial(
-            uniqueId: uniqueId,
-            certificateDER: certDER,
-            certificatePEM: certPEM,
-            certificateSignature: sig,
-            privateKey: privateKey,
-            identity: identity
-        )
+    private func createStoredPrivateKey() throws -> (SecKey, Bool) {
+        var syncError: Unmanaged<CFError>?
+        if let key = SecKeyCreateRandomKey(
+            Self.privateKeyGenerationParameters(service: service, synchronizable: true) as CFDictionary,
+            &syncError
+        ) {
+            return (key, true)
+        }
+        let err = syncError?.takeRetainedValue() as Error?
+        let nsErr = err as NSError?
+        if nsErr?.code == Int(errSecMissingEntitlement) {
+            var localError: Unmanaged<CFError>?
+            if let localKey = SecKeyCreateRandomKey(
+                Self.privateKeyGenerationParameters(service: service, synchronizable: false) as CFDictionary,
+                &localError
+            ) {
+                return (localKey, false)
+            }
+        }
+        let detail = err?.localizedDescription ?? "Keychain error"
+        throw StreamError.pairingFailed(reason: "Could not save client private key to the Keychain (\(detail)).")
     }
 }
 
