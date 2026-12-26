@@ -131,6 +131,24 @@ struct StreamView: View {
         }
     }
 
+    private func quitRunningAndClose(_ session: MoonlightSession) {
+        guard !leaving else { return }
+        leaving = true
+        session.disconnect()
+        Task {
+            await model.quitRunningApp(on: context.host)
+            await model.refreshHost(context.host.id)
+            closeStream()
+        }
+    }
+
+    private func blockedByRunningTitle(_ session: MoonlightSession) -> String? {
+        guard case .ended(let error) = session.state else { return nil }
+        let host = model.hosts.first(where: { $0.id == context.host.id })
+        guard RunningSessionPolicy.isBlockedByRunningSession(error: error, host: host), let host else { return nil }
+        return RunningSessionPolicy.runningTitle(host: host, apps: model.appsByHostID[host.id] ?? []) ?? "another app"
+    }
+
     @ViewBuilder
     private func gamepadControls(_ session: MoonlightSession, pose: StreamPose, width: CGFloat) -> some View {
         let style = padStyle(pose: pose, width: width)
@@ -325,6 +343,10 @@ struct StreamView: View {
                                 },
                                 onQuitAndDisconnect: {
                                     quitAndDisconnect(session)
+                                },
+                                blockedByRunningTitle: blockedByRunningTitle(session),
+                                onQuitRunningAndClose: {
+                                    quitRunningAndClose(session)
                                 }
                             )
                             .streamRole(.hud)
@@ -462,6 +484,10 @@ struct StreamView: View {
                 }
             }
             .onChange(of: session?.state) { _, newState in
+                if case .ended(let error?) = newState, error != .cancelled {
+                    // tells the error card whether the host still holds a session
+                    Task { await model.refreshHost(context.host.id) }
+                }
                 if case .ended(nil) = newState {
                     closeStream()
                 }

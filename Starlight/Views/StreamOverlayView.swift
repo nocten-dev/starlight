@@ -6,6 +6,9 @@ struct StreamOverlayView: View {
     let onResumeAfterBackground: () -> Void
     let onDisconnect: () -> Void
     let onQuitAndDisconnect: () -> Void
+    /// Set when the host refused the launch because it still runs another session.
+    var blockedByRunningTitle: String?
+    var onQuitRunningAndClose: () -> Void = {}
 
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
@@ -176,6 +179,39 @@ struct StreamOverlayView: View {
                 }
                 .font(.subheadline)
                 .frame(minHeight: 44)
+            }
+            .padding(20)
+            .frame(maxWidth: 420)
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 20))
+
+        case .ended where blockedByRunningTitle != nil:
+            VStack(spacing: 14) {
+                Image(systemName: "play.circle.fill")
+                    .font(.title)
+                    .foregroundStyle(.orange)
+                    .accessibilityHidden(true)
+
+                Text("Session Still Running")
+                    .font(.headline)
+
+                Text("\(session.host?.name ?? "Your PC") still has \(blockedByRunningTitle ?? "another app") running from an earlier stream and won't start a new one until it's quit.")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+
+                HStack(spacing: 12) {
+                    Button("Close") {
+                        onDisconnect()
+                    }
+                    .buttonStyle(.bordered)
+                    .frame(minHeight: 44)
+
+                    Button("Quit \(blockedByRunningTitle ?? "It")", role: .destructive) {
+                        onQuitRunningAndClose()
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .frame(minHeight: 44)
+                }
             }
             .padding(20)
             .frame(maxWidth: 420)
