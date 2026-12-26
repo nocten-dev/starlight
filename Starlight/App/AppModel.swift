@@ -147,6 +147,15 @@ final class AppModel {
         settingsStore.saveSettings(clamped)
     }
 
+    func updateControlLayoutConfig(_ config: OnScreenControlsConfiguration) {
+        var clamped = config
+        clamped.clamp()
+        settings.controlLayoutConfig = clamped
+        var persisted = settingsStore.loadSettings()
+        persisted.controlLayoutConfig = clamped
+        settingsStore.saveSettings(persisted)
+    }
+
     func updateScene(_ metrics: StreamSceneMetrics) {
         guard metrics.nativePixels.width > 0, metrics.nativePixels.height > 0 else { return }
         if currentScene != metrics { currentScene = metrics }

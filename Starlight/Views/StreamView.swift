@@ -460,9 +460,7 @@ struct StreamView: View {
                                         endEditingControls(session)
                                     },
                                     onSave: { updatedConfig in
-                                        var next = model.settings
-                                        next.controlLayoutConfig = updatedConfig
-                                        model.updateSettings(next)
+                                        model.updateControlLayoutConfig(updatedConfig)
                                         endEditingControls(session)
                                     }
                                 )

@@ -243,4 +243,27 @@ final class OnScreenControlsLayoutTests: XCTestCase {
         XCTAssertNil(config.layout(for: .iPhoneLandscape))
         XCTAssertEqual(config.layout(for: .duoUpright), movedA)
     }
+
+    @MainActor
+    func testUpdateControlLayoutConfigDoesNotOverwriteUnrelatedPersistedSettings() {
+        let suite = "starlight.test.controlLayout.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let store = SettingsStore(defaults: defaults)
+        var initial = StreamSettings.default
+        initial.railMode = .autoHide
+        store.saveSettings(initial)
+
+        let model = AppModel(settingsStore: store)
+        model.settings.railMode = .always
+
+        var updated = OnScreenControlsConfiguration.default
+        updated.opacity = 0.65
+        model.updateControlLayoutConfig(updated)
+
+        let reloaded = store.loadSettings()
+        XCTAssertEqual(reloaded.railMode, .autoHide)
+        XCTAssertEqual(reloaded.controlLayoutConfig.opacity, 0.65, accuracy: 0.0001)
+    }
 }
