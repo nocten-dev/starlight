@@ -569,6 +569,7 @@ final class MoonlightSession {
 
             let capabilities = HardwareVideoCapabilities.current(displaySupportsHDR: displaySupportsHDR)
             let negotiated = VideoCodecNegotiator.negotiate(settings: settings, capabilities: capabilities)
+            videoDecoder.setColorRange(fullRange: negotiated.colorRange == Int32(COLOR_RANGE_FULL))
 
             let riKey = try PairingCrypto.generateRandomBytes(count: 16)
             let riKeyHex = PairingCrypto.hexEncode(riKey).uppercased()

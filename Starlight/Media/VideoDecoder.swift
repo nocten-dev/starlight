@@ -55,6 +55,8 @@ final class VideoDecoder: @unchecked Sendable {
     private var formatDescription: CMVideoFormatDescription?
     private var decompressionSession: VTDecompressionSession?
     private var sessionIs10Bit = false
+    private var sessionIsFullRange = false
+    private var requestedFullRange = false
     private var parameterSets: [Int32: Data] = [:]
     private var needsIDR = true
     private var recoveryPolicy = VideoDecodeRecoveryPolicy(rfiEnabled: false)
@@ -117,6 +119,12 @@ final class VideoDecoder: @unchecked Sendable {
             timebaseAligned = false
         }
         lock.unlock()
+    }
+
+    func setColorRange(fullRange: Bool) {
+        lock.withLock {
+            requestedFullRange = fullRange
+        }
     }
 
     func setHDRMode(enabled: Bool) {
@@ -373,6 +381,7 @@ final class VideoDecoder: @unchecked Sendable {
                     let previous = decompressionSession
                     decompressionSession = nil
                     sessionIs10Bit = false
+                    sessionIsFullRange = false
                     needsIDR = true
                     return (decision, previous)
                 }
@@ -456,29 +465,45 @@ final class VideoDecoder: @unchecked Sendable {
                 extensions[kCMFormatDescriptionExtension_ContentLightLevelInfo] = cll
             }
 
-            let status: OSStatus = vps.withUnsafeBytes { (vpsBuf: UnsafeRawBufferPointer) -> OSStatus in
-                sps.withUnsafeBytes { (spsBuf: UnsafeRawBufferPointer) -> OSStatus in
-                    pps.withUnsafeBytes { (ppsBuf: UnsafeRawBufferPointer) -> OSStatus in
-                        guard let vpsPtr = vpsBuf.bindMemory(to: UInt8.self).baseAddress,
-                              let spsPtr = spsBuf.bindMemory(to: UInt8.self).baseAddress,
-                              let ppsPtr = ppsBuf.bindMemory(to: UInt8.self).baseAddress else {
-                            return kCMFormatDescriptionError_InvalidParameter
+            let createHEVCFormatDesc: ([CFString: Any]) -> (OSStatus, CMVideoFormatDescription?) = { ext in
+                var created: CMVideoFormatDescription?
+                let status: OSStatus = vps.withUnsafeBytes { (vpsBuf: UnsafeRawBufferPointer) -> OSStatus in
+                    sps.withUnsafeBytes { (spsBuf: UnsafeRawBufferPointer) -> OSStatus in
+                        pps.withUnsafeBytes { (ppsBuf: UnsafeRawBufferPointer) -> OSStatus in
+                            guard let vpsPtr = vpsBuf.bindMemory(to: UInt8.self).baseAddress,
+                                  let spsPtr = spsBuf.bindMemory(to: UInt8.self).baseAddress,
+                                  let ppsPtr = ppsBuf.bindMemory(to: UInt8.self).baseAddress else {
+                                return kCMFormatDescriptionError_InvalidParameter
+                            }
+                            let ptrs: [UnsafePointer<UInt8>] = [vpsPtr, spsPtr, ppsPtr]
+                            let sizes: [Int] = [vps.count, sps.count, pps.count]
+                            return CMVideoFormatDescriptionCreateFromHEVCParameterSets(
+                                allocator: kCFAllocatorDefault,
+                                parameterSetCount: 3,
+                                parameterSetPointers: ptrs,
+                                parameterSetSizes: sizes,
+                                nalUnitHeaderLength: 4,
+                                extensions: ext.isEmpty ? nil : (ext as CFDictionary),
+                                formatDescriptionOut: &created
+                            )
                         }
-                        let ptrs: [UnsafePointer<UInt8>] = [vpsPtr, spsPtr, ppsPtr]
-                        let sizes: [Int] = [vps.count, sps.count, pps.count]
-                        return CMVideoFormatDescriptionCreateFromHEVCParameterSets(
-                            allocator: kCFAllocatorDefault,
-                            parameterSetCount: 3,
-                            parameterSetPointers: ptrs,
-                            parameterSetSizes: sizes,
-                            nalUnitHeaderLength: 4,
-                            extensions: extensions.isEmpty ? nil : (extensions as CFDictionary),
-                            formatDescriptionOut: &newFormatDesc
-                        )
                     }
                 }
+                return (status, created)
             }
-            guard status == noErr else { return (false, nil) }
+
+            let (status, initialDesc) = createHEVCFormatDesc(extensions)
+            guard status == noErr, var createdDesc = initialDesc else { return (false, nil) }
+            // Tag full range when the SPS omitted VUI range so VideoToolbox does not rescale.
+            if requestedFullRange && VideoColorRangePolicy.bitstreamFullRange(from: createdDesc) == nil {
+                var fullExt = extensions
+                fullExt[kCMFormatDescriptionExtension_FullRangeVideo] = true
+                let (fullStatus, taggedDesc) = createHEVCFormatDesc(fullExt)
+                if fullStatus == noErr, let taggedDesc {
+                    createdDesc = taggedDesc
+                }
+            }
+            newFormatDesc = createdDesc
         } else {
             guard let sps = parameterSets[BUFFER_TYPE_SPS],
                   let pps = parameterSets[BUFFER_TYPE_PPS] else {
@@ -513,8 +538,13 @@ final class VideoDecoder: @unchecked Sendable {
         formatDescription = formatDesc
 
         let is10Bit = (videoFormat & VIDEO_FORMAT_MASK_10BIT) != 0 || hdrEnabled
+        let isFullRange = VideoColorRangePolicy.effectiveFullRange(
+            bitstreamFullRange: VideoColorRangePolicy.bitstreamFullRange(from: formatDesc),
+            requestedFullRange: requestedFullRange
+        )
         if let existing = decompressionSession,
            sessionIs10Bit == is10Bit,
+           sessionIsFullRange == isFullRange,
            VTDecompressionSessionCanAcceptFormatDescription(existing, formatDescription: formatDesc) {
             return (true, nil)
         }
@@ -522,10 +552,9 @@ final class VideoDecoder: @unchecked Sendable {
         let oldSession = decompressionSession
         decompressionSession = nil
         sessionIs10Bit = false
+        sessionIsFullRange = false
 
-        let pixelFormat: OSType = is10Bit
-            ? kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange
-            : kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
+        let pixelFormat = VideoColorRangePolicy.pixelFormat(is10Bit: is10Bit, isFullRange: isFullRange)
 
         let decoderSpec: [CFString: Any] = [
             kVTVideoDecoderSpecification_EnableHardwareAcceleratedVideoDecoder: true
@@ -553,6 +582,7 @@ final class VideoDecoder: @unchecked Sendable {
         VTSessionSetProperty(session, key: kVTDecompressionPropertyKey_RealTime, value: kCFBooleanTrue)
         decompressionSession = session
         sessionIs10Bit = is10Bit
+        sessionIsFullRange = isFullRange
         return (true, oldSession)
     }
 
@@ -585,25 +615,26 @@ final class VideoDecoder: @unchecked Sendable {
         smoothedDecodeMs = smoothedDecodeMs == 0 ? decodeMs : (smoothedDecodeMs * 0.8 + decodeMs * 0.2)
         lock.unlock()
 
+        let colorProfile = VideoColorRangePolicy.colorProfile(isHDR: isHDR)
+        CVBufferSetAttachment(
+            imageBuffer,
+            kCVImageBufferColorPrimariesKey,
+            colorProfile.colorPrimaries,
+            .shouldPropagate
+        )
+        CVBufferSetAttachment(
+            imageBuffer,
+            kCVImageBufferTransferFunctionKey,
+            colorProfile.transferFunction,
+            .shouldPropagate
+        )
+        CVBufferSetAttachment(
+            imageBuffer,
+            kCVImageBufferYCbCrMatrixKey,
+            colorProfile.yCbCrMatrix,
+            .shouldPropagate
+        )
         if isHDR {
-            CVBufferSetAttachment(
-                imageBuffer,
-                kCVImageBufferColorPrimariesKey,
-                kCVImageBufferColorPrimaries_ITU_R_2020,
-                .shouldPropagate
-            )
-            CVBufferSetAttachment(
-                imageBuffer,
-                kCVImageBufferTransferFunctionKey,
-                kCVImageBufferTransferFunction_SMPTE_ST_2084_PQ,
-                .shouldPropagate
-            )
-            CVBufferSetAttachment(
-                imageBuffer,
-                kCVImageBufferYCbCrMatrixKey,
-                kCVImageBufferYCbCrMatrix_ITU_R_2020,
-                .shouldPropagate
-            )
             if let mdcv {
                 CVBufferSetAttachment(
                     imageBuffer,
@@ -620,25 +651,6 @@ final class VideoDecoder: @unchecked Sendable {
                     .shouldPropagate
                 )
             }
-        } else {
-            CVBufferSetAttachment(
-                imageBuffer,
-                kCVImageBufferColorPrimariesKey,
-                kCVImageBufferColorPrimaries_ITU_R_709_2,
-                .shouldPropagate
-            )
-            CVBufferSetAttachment(
-                imageBuffer,
-                kCVImageBufferTransferFunctionKey,
-                kCVImageBufferTransferFunction_ITU_R_709_2,
-                .shouldPropagate
-            )
-            CVBufferSetAttachment(
-                imageBuffer,
-                kCVImageBufferYCbCrMatrixKey,
-                kCVImageBufferYCbCrMatrix_ITU_R_709_2,
-                .shouldPropagate
-            )
         }
 
         if shouldAlignTimebase, let activeSync, presentationTimeStamp.isValid {
@@ -807,6 +819,7 @@ final class VideoDecoder: @unchecked Sendable {
         let oldSession = decompressionSession
         decompressionSession = nil
         sessionIs10Bit = false
+        sessionIsFullRange = false
         formatDescription = nil
         parameterSets.removeAll()
         needsIDR = true
