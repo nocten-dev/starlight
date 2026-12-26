@@ -12,6 +12,10 @@ final class RunningSessionPolicyTests: XCTestCase {
         Host(name: "Desk PC", address: "192.0.2.10", isPaired: true, currentGameId: gameId, state: .online)
     }
 
+    func testTheLibraryReReadsTheHostEveryTenSeconds() {
+        XCTAssertEqual(RunningSessionPolicy.refreshInterval, .seconds(10))
+    }
+
     func testStatusIsOnlineWhenNothingRuns() {
         XCTAssertEqual(RunningSessionPolicy.statusText(host: host(running: 0), apps: apps), "Online")
         XCTAssertEqual(RunningSessionPolicy.statusText(host: host(running: 0), apps: []), "Online")

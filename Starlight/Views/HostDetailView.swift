@@ -247,6 +247,17 @@ struct HostDetailView: View {
         } message: { pending in
             Text("\(pending.host.name) runs one stream at a time. Quitting closes \(pending.runningTitle) on \(pending.host.name), and any unsaved progress there will be lost.")
         }
+        .task(id: "status-\(host.id)") {
+            // picks up a session left on the host or started from another device
+            let hostID = host.id
+            while !Task.isCancelled {
+                try? await Task.sleep(for: RunningSessionPolicy.refreshInterval)
+                guard !Task.isCancelled,
+                      model.hosts.first(where: { $0.id == hostID })?.isPaired == true,
+                      model.activeStream == nil else { continue }
+                await model.refreshHost(hostID)
+            }
+        }
         .task(id: host.id) {
             if host.isPaired && (model.appsByHostID[host.id]?.isEmpty ?? true) {
                 await model.refreshHost(host.id)
