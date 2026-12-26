@@ -635,22 +635,34 @@ private struct MacStreamHUDView: View {
             .padding(24)
             .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
         case .ended(let error):
-            VStack(spacing: 14) {
+            VStack(spacing: 12) {
                 Image(systemName: error == nil ? "checkmark.circle" : "exclamationmark.triangle.fill")
                     .font(.largeTitle)
                     .foregroundStyle(error == nil ? Color.accentColor : .orange)
                 Text(error?.title ?? "Stream Ended")
                     .font(.headline)
-                if let message = error?.localizedDescription {
-                    Text(message)
+                if let error {
+                    Text(error.summaryMessage)
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
+                    if let firewallHint = error.portFirewallHint(isRemoteOrTunnel: session.isRemoteOrTunnel) {
+                        VStack(spacing: 4) {
+                            Text(error.blockedPorts.formattedList)
+                                .font(.subheadline.weight(.semibold).monospacedDigit())
+                                .foregroundStyle(.primary)
+                                .multilineTextAlignment(.center)
+                            Text(firewallHint)
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                                .multilineTextAlignment(.center)
+                        }
+                    }
                 }
                 Button("Close", action: onDisconnect)
                     .buttonStyle(.borderedProminent)
             }
-            .frame(maxWidth: 360)
+            .frame(maxWidth: 380)
             .padding(24)
             .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
         case .idle, .streaming, .pausedForResume:

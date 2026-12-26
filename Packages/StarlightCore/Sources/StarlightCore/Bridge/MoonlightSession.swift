@@ -305,6 +305,7 @@ public final class MoonlightSession {
     public private(set) var stats = StreamStats()
     public private(set) var audioState: AudioPipelineState = .idle
     public private(set) var isConnectionPoor = false
+    public private(set) var isRemoteOrTunnel = false
     public private(set) var connectedControllerCount = 0
     public private(set) var activePhysicalGamepadMask: UInt16 = 0
     public private(set) var lastControllerInputDate: Date?
@@ -415,6 +416,7 @@ public final class MoonlightSession {
         self.displaySupportsHDR = displaySupportsHDR
         self.isStopping = false
         self.isConnectionPoor = false
+        self.isRemoteOrTunnel = settings.networkMode == .remote || !HostAddress(address: host.address, port: 0).isLocal
         self.stats = StreamStats()
         self.state = isResume ? .reconnecting : .connecting(stage: "Starting \(app.title)…")
 
@@ -675,6 +677,12 @@ public final class MoonlightSession {
                 }
             )
 
+            let network = await StreamNetworkPolicy.profile(mode: settings.networkMode) {
+                await StreamPathProbe.isVPNActive()
+            }
+            self.isRemoteOrTunnel = network.streamingRemotely == Int32(STREAM_CFG_REMOTE)
+                || !HostAddress(address: resolvedHost.address, port: 0).isLocal
+
             let startParams = NativeStartParameters(
                 address: resolvedHost.address,
                 appVersion: appVersion,
@@ -694,9 +702,7 @@ public final class MoonlightSession {
                 encryptionFlags: Int32(ENCFLG_AUDIO),
                 riKey: riKey,
                 riKeyId: riKeyId,
-                network: await StreamNetworkPolicy.profile(mode: settings.networkMode) {
-                    await StreamPathProbe.isVPNActive()
-                }
+                network: network
             )
 
             let startStatus = await coordinator.start(
@@ -711,7 +717,7 @@ public final class MoonlightSession {
 
             if startStatus != 0 && !isStopping {
                 let reported = MoonlightCallbackRegistry.shared.lastStageError
-                    ?? StreamError.portsBlocked(detail: "connection failed (error \(startStatus))")
+                    ?? StreamError.streamEnded(reason: "Connection failed (error \(startStatus)).")
                 state = .ended(reported)
             }
         } catch let error as StreamError {
