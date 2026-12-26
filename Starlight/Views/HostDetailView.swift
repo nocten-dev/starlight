@@ -26,6 +26,10 @@ struct HostDetailView: View {
         return allApps.first(where: { $0.id == host.currentGameId })
     }
 
+    private var resumeTarget: StreamApp {
+        runningApp ?? StreamApp(id: host.currentGameId, title: "Running App")
+    }
+
     @State private var gridWidth: CGFloat = 0
 
     private var columnCount: Int {
@@ -186,12 +190,7 @@ struct HostDetailView: View {
                         }
                     case .resumeApp:
                         Button {
-                            let target = runningApp ?? StreamApp(
-                                id: host.currentGameId,
-                                title: "Running App",
-                                isHDRSupported: false
-                            )
-                            model.launchOrResume(host: host, app: target)
+                            model.launchOrResume(host: host, app: resumeTarget)
                         } label: {
                             Label("Resume App", systemImage: "play.fill")
                         }
@@ -261,7 +260,7 @@ struct HostDetailView: View {
     }
 
     private var runningSessionBanner: some View {
-        let title = runningApp?.title ?? "Running App"
+        let title = runningApp?.title ?? "An app that isn't in this list"
         return ViewThatFits(in: .horizontal) {
             HStack(spacing: 12) {
                 runningInfo(title: title)
@@ -299,15 +298,13 @@ struct HostDetailView: View {
 
     private var runningActions: some View {
         HStack(spacing: 10) {
-            if let app = runningApp {
-                Button {
-                    model.launchOrResume(host: host, app: app)
-                } label: {
-                    Label("Resume", systemImage: "play.fill")
-                }
-                .buttonStyle(.borderedProminent)
-                .frame(minHeight: 44)
+            Button {
+                model.launchOrResume(host: host, app: resumeTarget)
+            } label: {
+                Label("Resume", systemImage: "play.fill")
             }
+            .buttonStyle(.borderedProminent)
+            .frame(minHeight: 44)
 
             Button(role: .destructive) {
                 showQuitConfirmation = true
