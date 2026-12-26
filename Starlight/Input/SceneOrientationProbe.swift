@@ -3,6 +3,7 @@ import UIKit
 
 extension Notification.Name {
     static let streamSceneDidTransition = Notification.Name("starlight.streamSceneDidTransition")
+    static let streamInputCaptureDidChange = Notification.Name("starlight.streamInputCaptureDidChange")
 }
 
 struct SceneOrientationProbe: UIViewRepresentable {

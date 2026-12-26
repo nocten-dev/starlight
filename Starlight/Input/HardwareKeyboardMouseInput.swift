@@ -6,6 +6,17 @@ final class HardwareKeyboardMouseInput: @unchecked Sendable {
     private var tokens: [NSObjectProtocol] = []
     private var isActive = false
     private var modifiers: CChar = 0
+    private var capture = StreamKeyboardCapture()
+    private var heldKeys: [GCKeyCode: HeldKey] = [:]
+    private var heldButtons: Set<Int32> = []
+
+    private struct HeldKey {
+        let vk: Int16
+        let extended: Bool
+    }
+
+    /// Called on the main queue when Ctrl+Option+Shift hands input back to the ipad or takes it again.
+    var onCaptureChange: (@Sendable (Bool) -> Void)?
 
     func start() {
         lock.lock()
@@ -15,6 +26,9 @@ final class HardwareKeyboardMouseInput: @unchecked Sendable {
         }
         isActive = true
         modifiers = 0
+        capture.reset()
+        heldKeys.removeAll()
+        heldButtons.removeAll()
         lock.unlock()
 
         let center = NotificationCenter.default
@@ -43,6 +57,9 @@ final class HardwareKeyboardMouseInput: @unchecked Sendable {
         let existing = tokens
         tokens.removeAll()
         modifiers = 0
+        capture.reset()
+        heldKeys.removeAll()
+        heldButtons.removeAll()
         lock.unlock()
 
         for token in existing {
@@ -73,7 +90,8 @@ final class HardwareKeyboardMouseInput: @unchecked Sendable {
     private func attachMouse() {
         guard let mouseInput = (GCMouse.current ?? GCMouse.mice().first)?.mouseInput else { return }
 
-        mouseInput.mouseMovedHandler = { _, deltaX, deltaY in
+        mouseInput.mouseMovedHandler = { [weak self] _, deltaX, deltaY in
+            guard self?.isCaptured == true else { return }
             let dx = Int16(clamping: Int(deltaX.rounded()))
             let dy = Int16(clamping: Int((-deltaY).rounded()))
             if dx != 0 || dy != 0 {
@@ -81,29 +99,30 @@ final class HardwareKeyboardMouseInput: @unchecked Sendable {
             }
         }
 
-        mouseInput.leftButton.pressedChangedHandler = { _, _, pressed in
-            LiSendMouseButtonEvent(CChar(pressed ? BUTTON_ACTION_PRESS : BUTTON_ACTION_RELEASE), BUTTON_LEFT)
+        mouseInput.leftButton.pressedChangedHandler = { [weak self] _, _, pressed in
+            self?.sendButton(BUTTON_LEFT, pressed: pressed)
         }
-        mouseInput.rightButton?.pressedChangedHandler = { _, _, pressed in
-            LiSendMouseButtonEvent(CChar(pressed ? BUTTON_ACTION_PRESS : BUTTON_ACTION_RELEASE), BUTTON_RIGHT)
+        mouseInput.rightButton?.pressedChangedHandler = { [weak self] _, _, pressed in
+            self?.sendButton(BUTTON_RIGHT, pressed: pressed)
         }
-        mouseInput.middleButton?.pressedChangedHandler = { _, _, pressed in
-            LiSendMouseButtonEvent(CChar(pressed ? BUTTON_ACTION_PRESS : BUTTON_ACTION_RELEASE), BUTTON_MIDDLE)
+        mouseInput.middleButton?.pressedChangedHandler = { [weak self] _, _, pressed in
+            self?.sendButton(BUTTON_MIDDLE, pressed: pressed)
         }
         if let aux = mouseInput.auxiliaryButtons {
             if aux.indices.contains(0) {
-                aux[0].pressedChangedHandler = { _, _, pressed in
-                    LiSendMouseButtonEvent(CChar(pressed ? BUTTON_ACTION_PRESS : BUTTON_ACTION_RELEASE), BUTTON_X1)
+                aux[0].pressedChangedHandler = { [weak self] _, _, pressed in
+                    self?.sendButton(BUTTON_X1, pressed: pressed)
                 }
             }
             if aux.indices.contains(1) {
-                aux[1].pressedChangedHandler = { _, _, pressed in
-                    LiSendMouseButtonEvent(CChar(pressed ? BUTTON_ACTION_PRESS : BUTTON_ACTION_RELEASE), BUTTON_X2)
+                aux[1].pressedChangedHandler = { [weak self] _, _, pressed in
+                    self?.sendButton(BUTTON_X2, pressed: pressed)
                 }
             }
         }
 
-        mouseInput.scroll.valueChangedHandler = { _, xValue, yValue in
+        mouseInput.scroll.valueChangedHandler = { [weak self] _, xValue, yValue in
+            guard self?.isCaptured == true else { return }
             if abs(yValue) > 0.01 {
                 LiSendHighResScrollEvent(Int16(clamping: Int((yValue * 120.0).rounded())))
             }
@@ -113,29 +132,95 @@ final class HardwareKeyboardMouseInput: @unchecked Sendable {
         }
     }
 
+    private var isCaptured: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return isActive && capture.isCaptured
+    }
+
+    private func sendButton(_ button: Int32, pressed: Bool) {
+        lock.lock()
+        let send = isActive && capture.isCaptured
+        if send {
+            if pressed {
+                heldButtons.insert(button)
+            } else if heldButtons.remove(button) == nil {
+                lock.unlock()
+                return
+            }
+        }
+        lock.unlock()
+        guard send else { return }
+        LiSendMouseButtonEvent(CChar(pressed ? BUTTON_ACTION_PRESS : BUTTON_ACTION_RELEASE), button)
+    }
+
     private func handleKey(code: GCKeyCode, pressed: Bool) {
         lock.lock()
         guard isActive else {
             lock.unlock()
             return
         }
-        if let modBit = Self.modifierBit(for: code) {
-            if pressed {
-                modifiers |= modBit
-            } else {
-                modifiers &= ~modBit
+        let action = capture.key(chord: Self.chordKey(for: code), pressed: pressed)
+        switch action {
+        case .drop:
+            lock.unlock()
+        case .recapture:
+            lock.unlock()
+            announceCapture(true)
+        case .release:
+            let keys = heldKeys
+            let buttons = heldButtons
+            heldKeys.removeAll()
+            heldButtons.removeAll()
+            modifiers = 0
+            lock.unlock()
+            for (_, key) in keys {
+                LiSendKeyboardEvent(key.vk, CChar(KEY_ACTION_UP), key.extended ? CChar(MODIFIER_EXTENDED) : 0)
             }
+            for button in buttons {
+                LiSendMouseButtonEvent(CChar(BUTTON_ACTION_RELEASE), button)
+            }
+            announceCapture(false)
+        case .forward:
+            // an up for a key the host never saw go down, like a combo key lifted after capture came back
+            guard let (vk, isExtended) = Self.win32VirtualKey(for: code), pressed || heldKeys[code] != nil else {
+                lock.unlock()
+                return
+            }
+            if let modBit = Self.modifierBit(for: code) {
+                if pressed {
+                    modifiers |= modBit
+                } else {
+                    modifiers &= ~modBit
+                }
+            }
+            let signed = Int16(bitPattern: vk)
+            if pressed {
+                heldKeys[code] = HeldKey(vk: signed, extended: isExtended)
+            } else {
+                heldKeys[code] = nil
+            }
+            var effectiveMods = modifiers
+            lock.unlock()
+            if isExtended {
+                effectiveMods |= CChar(MODIFIER_EXTENDED)
+            }
+            LiSendKeyboardEvent(signed, CChar(pressed ? KEY_ACTION_DOWN : KEY_ACTION_UP), effectiveMods)
         }
-        let currentModifiers = modifiers
-        lock.unlock()
+    }
 
-        guard let (vk, isExtended) = Self.win32VirtualKey(for: code) else { return }
-        var effectiveMods = currentModifiers
-        if isExtended {
-            effectiveMods |= CChar(MODIFIER_EXTENDED)
+    private func announceCapture(_ captured: Bool) {
+        let callback = onCaptureChange
+        DispatchQueue.main.async { callback?(captured) }
+    }
+
+    private static func chordKey(for code: GCKeyCode) -> ReleaseChordKey? {
+        switch code {
+        case .leftControl, .rightControl: return .control
+        case .leftAlt, .rightAlt: return .option
+        case .leftShift, .rightShift: return .shift
+        default: return nil
         }
-        let action = CChar(pressed ? KEY_ACTION_DOWN : KEY_ACTION_UP)
-        LiSendKeyboardEvent(Int16(bitPattern: vk), action, effectiveMods)
     }
 
     private static func modifierBit(for code: GCKeyCode) -> CChar? {

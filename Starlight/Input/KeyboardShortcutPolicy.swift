@@ -6,8 +6,7 @@ enum LibraryShortcut: CaseIterable, Sendable {
     case settings
 }
 
-/// What the app's own menu shortcuts may do right now. During a stream every key belongs
-/// to the host, so nothing here fires while one is open.
+/// During a stream every key belongs to the host, so no menu shortcut may fire.
 struct KeyboardShortcutContext: Equatable, Sendable {
     var streamActive = false
     var addHostShowing = false

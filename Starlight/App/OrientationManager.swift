@@ -70,11 +70,45 @@ final class StreamHostingController<Content: View>: UIHostingController<Content>
     override var prefersStatusBarHidden: Bool { true }
     override var prefersHomeIndicatorAutoHidden: Bool { true }
     override var preferredScreenEdgesDeferringSystemGestures: UIRectEdge { .all }
-    override var prefersPointerLocked: Bool { true }
+    override var prefersPointerLocked: Bool { inputCaptured }
     override var supportedInterfaceOrientations: UIInterfaceOrientationMask { StarlightAppDelegate.orientationMask }
+    override var canBecomeFirstResponder: Bool { true }
+
+    private var inputCaptured = true
+    private var captureObserver: NSObjectProtocol?
+
+    /// Only there so the Cmd-hold overlay lists the combo: a combo of modifiers alone cannot be a key command.
+    override var keyCommands: [UIKeyCommand]? {
+        let title = inputCaptured ? "Release Keyboard and Pointer (Ctrl+Option+Shift)" : "Capture Keyboard and Pointer (Ctrl+Option+Shift)"
+        return [UIKeyCommand(title: title, action: #selector(captureComboHint), input: "", modifierFlags: [.control, .alternate, .shift])]
+    }
+
+    @objc private func captureComboHint() {}
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        captureObserver = NotificationCenter.default.addObserver(
+            forName: .streamInputCaptureDidChange,
+            object: nil,
+            queue: .main
+        ) { [weak self] note in
+            let captured = note.userInfo?["captured"] as? Bool ?? true
+            MainActor.assumeIsolated {
+                self?.inputCaptured = captured
+                self?.setNeedsUpdateOfPrefersPointerLocked()
+            }
+        }
+    }
+
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        if let captureObserver { NotificationCenter.default.removeObserver(captureObserver) }
+        captureObserver = nil
+    }
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        becomeFirstResponder()
         setNeedsStatusBarAppearanceUpdate()
         setNeedsUpdateOfHomeIndicatorAutoHidden()
         setNeedsUpdateOfScreenEdgesDeferringSystemGestures()

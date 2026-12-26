@@ -254,6 +254,7 @@ final class MoonlightSession {
     private(set) var stats = StreamStats()
     private(set) var audioState: AudioPipelineState = .idle
     private(set) var isConnectionPoor = false
+    private(set) var isInputCaptured = true
     private(set) var connectedControllerCount = 0
     private(set) var activePhysicalGamepadMask: UInt16 = 0
     private(set) var lastControllerInputDate: Date?
@@ -313,6 +314,12 @@ final class MoonlightSession {
                 guard let self else { return }
                 self.audioState = newState
                 self.stats.audioActive = (newState == .active)
+            }
+        }
+
+        hardwareInput.onCaptureChange = { [weak self] captured in
+            Task { @MainActor [weak self] in
+                self?.setInputCaptured(captured)
             }
         }
 
@@ -600,6 +607,7 @@ final class MoonlightSession {
                         self.onScreenGamepad.connectionDidStart()
                         self.controllerInput.start()
                         self.hardwareInput.start()
+                        self.setInputCaptured(true)
                         self.startStatsTimer()
                     }
                 },
@@ -677,6 +685,12 @@ final class MoonlightSession {
                 state = .ended(.hostOffline(hostName: host.name))
             }
         }
+    }
+
+    private func setInputCaptured(_ captured: Bool) {
+        guard isInputCaptured != captured else { return }
+        isInputCaptured = captured
+        NotificationCenter.default.post(name: .streamInputCaptureDidChange, object: nil, userInfo: ["captured": captured])
     }
 
     private func startStatsTimer() {
