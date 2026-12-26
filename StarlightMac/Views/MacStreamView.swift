@@ -6,6 +6,7 @@ struct MacStreamView: View {
     let context: ActiveStreamContext
     @Bindable var model: AppModel
     @Bindable var streamCommands: MacStreamCommandBridge
+    let displayCapabilities: MacDisplayCapabilities
     let onClose: () -> Void
 
     @Environment(\.displayScale) private var displayScale
@@ -24,11 +25,13 @@ struct MacStreamView: View {
         context: ActiveStreamContext,
         model: AppModel,
         streamCommands: MacStreamCommandBridge,
+        displayCapabilities: MacDisplayCapabilities = .default,
         onClose: @escaping () -> Void
     ) {
         self.context = context
         self.model = model
         self.streamCommands = streamCommands
+        self.displayCapabilities = displayCapabilities
         self.onClose = onClose
         _showStatsOverlay = State(initialValue: model.settings.showStatsOverlay)
     }
@@ -119,60 +122,81 @@ struct MacStreamView: View {
         return width > 0 && height > 0 ? CGFloat(width) / CGFloat(height) : 16.0 / 9.0
     }
 
+    private func activeWindowMetrics(proxy: GeometryProxy) -> (metrics: StreamSceneMetrics, videoTopInset: CGFloat) {
+        let fullSize = CGSize(
+            width: proxy.size.width + proxy.safeAreaInsets.leading + proxy.safeAreaInsets.trailing,
+            height: proxy.size.height + proxy.safeAreaInsets.top + proxy.safeAreaInsets.bottom
+        )
+        let activeFrame = hostWindow?.starlightContentFrameInScreen ?? displayCapabilities.windowContentFrameInScreen
+        let activeFullScreen = isFullScreen || displayCapabilities.isFullScreen
+        let metrics = displayCapabilities.safeArea.sceneMetrics(
+            windowContentSize: fullSize,
+            windowFrameInScreen: activeFrame,
+            isFullScreen: activeFullScreen,
+            scale: displayScale
+        )
+        let windowInsets = displayCapabilities.safeArea.windowSafeAreaInsets(
+            windowContentSize: activeFrame?.size ?? fullSize,
+            windowFrameInScreen: activeFrame,
+            isFullScreen: activeFullScreen
+        )
+        let topInset = MacStreamSafeAreaLayout.topInset(
+            resolution: model.settings.resolution,
+            isFullScreen: activeFullScreen,
+            windowSafeAreaInsets: windowInsets
+        )
+        return (metrics, topInset)
+    }
+
     var body: some View {
         GeometryReader { proxy in
+            let layout = activeWindowMetrics(proxy: proxy)
             ZStack {
                 Color.black
                     .ignoresSafeArea()
 
                 if let active = session {
-                    let windowMetrics = StreamSceneMetrics(
-                        nativePixels: CGSize(
-                            width: proxy.size.width * displayScale,
-                            height: proxy.size.height * displayScale
-                        ),
-                        leadingInsetPixels: 0,
-                        trailingInsetPixels: 0,
-                        scale: displayScale
-                    )
                     let restartPlan: StreamRestartPlan? = active.state == .streaming
                         ? model.restartPlan(
-                            metrics: windowMetrics,
+                            metrics: layout.metrics,
                             streamWidth: active.stats.width,
                             streamHeight: active.stats.height
                         )
                         : nil
 
-                    MacVideoDisplayView(scalingMode: model.settings.videoScaling) { layer in
-                        active.attach(displayLayer: layer)
-                    }
-                    .ignoresSafeArea()
+                    ZStack {
+                        MacVideoDisplayView(scalingMode: model.settings.videoScaling) { layer in
+                            active.attach(displayLayer: layer)
+                        }
 
-                    #if DEBUG
-                    if model.demoStream {
-                        let drawn = MacStreamVideoFrame.drawnRect(
-                            in: proxy.size,
-                            videoAspect: videoAspect(active),
+                        #if DEBUG
+                        if model.demoStream {
+                            GeometryReader { videoProxy in
+                                let drawn = MacStreamVideoFrame.drawnRect(
+                                    in: videoProxy.size,
+                                    videoAspect: videoAspect(active),
+                                    scalingMode: model.settings.videoScaling
+                                )
+                                MacDemoVideoCard()
+                                    .frame(width: drawn.width, height: drawn.height)
+                                    .position(x: drawn.midX, y: drawn.midY)
+                                    .allowsHitTesting(false)
+                            }
+                            .clipped()
+                        }
+                        #endif
+
+                        MacStreamCaptureView(
+                            controller: captureController,
+                            videoSize: CGSize(
+                                width: max(active.stats.width, 0),
+                                height: max(active.stats.height, 0)
+                            ),
                             scalingMode: model.settings.videoScaling
                         )
-                        MacDemoVideoCard()
-                            .frame(width: drawn.width, height: drawn.height)
-                            .position(x: drawn.midX, y: drawn.midY)
-                            .frame(width: proxy.size.width, height: proxy.size.height)
-                            .clipped()
-                            .allowsHitTesting(false)
                     }
-                    #endif
-
-                    MacStreamCaptureView(
-                        controller: captureController,
-                        videoSize: CGSize(
-                            width: max(active.stats.width, 0),
-                            height: max(active.stats.height, 0)
-                        ),
-                        scalingMode: model.settings.videoScaling
-                    )
-                        .ignoresSafeArea()
+                    .padding(.top, layout.videoTopInset)
+                    .ignoresSafeArea()
 
                     MacStreamHUDView(
                         session: active,
@@ -203,6 +227,7 @@ struct MacStreamView: View {
                             quitRunningAndClose(active)
                         }
                     )
+                    .padding(.top, max(0, layout.videoTopInset - proxy.safeAreaInsets.top))
                     .onChange(of: restartPlan, initial: true) { _, plan in
                         streamCommands.onRestartAtCurrentSize = plan.map { plan in
                             { restartAt(plan, session: active) }
@@ -245,15 +270,7 @@ struct MacStreamView: View {
 
                 if !hasStarted {
                     hasStarted = true
-                    let metrics = StreamSceneMetrics(
-                        nativePixels: CGSize(
-                            width: proxy.size.width * displayScale,
-                            height: proxy.size.height * displayScale
-                        ),
-                        leadingInsetPixels: 0,
-                        trailingInsetPixels: 0,
-                        scale: displayScale
-                    )
+                    let metrics = activeWindowMetrics(proxy: proxy).metrics
                     let sizes = model.streamSizes(for: metrics)
                     model.recordStreamScene(metrics)
                     activeSession.start(

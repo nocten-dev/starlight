@@ -75,6 +75,7 @@ struct MacSettingsView: View {
     private var videoTab: some View {
         let sizes = StreamScreenSizes(native: model.scenePixelSize, safeArea: model.sceneSafeAreaPixelSize)
         let nativeDims = ResolutionPreset.fullNative.dimensions(nativeSize: sizes.native, safeAreaSize: sizes.safeArea)
+        let safeDims = ResolutionPreset.safeArea.dimensions(nativeSize: sizes.native, safeAreaSize: sizes.safeArea)
         let customDims = ResolutionPreset.custom.dimensions(
             nativeSize: sizes.native,
             customWidth: draft.video.customWidth,
@@ -93,10 +94,12 @@ struct MacSettingsView: View {
         return Form {
             Section {
                 Picker("Resolution", selection: $draft.video.resolution) {
-                    ForEach(ResolutionPreset.allCases.filter { $0 != .safeArea }) { preset in
+                    ForEach(ResolutionPreset.allCases) { preset in
                         switch preset {
                         case .fullNative:
                             Text("Native (\(nativeDims.width)×\(nativeDims.height))").tag(preset)
+                        case .safeArea:
+                            Text("Safe Area (\(safeDims.width)×\(safeDims.height))").tag(preset)
                         case .custom:
                             Text("Custom (\(customDims.width)×\(customDims.height))").tag(preset)
                         default:

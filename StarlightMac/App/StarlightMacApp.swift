@@ -177,15 +177,30 @@ private struct MacRootContentView: View {
     @Environment(\.displayScale) private var displayScale
     @Environment(\.openURL) private var openURL
     @State private var columnVisibility: NavigationSplitViewVisibility = .all
+    @State private var displayCapabilities = MacDisplayCapabilities.default
+    @State private var windowContentSize: CGSize = .zero
+
+    private func syncSceneMetrics() {
+        guard windowContentSize.width > 0 || (displayCapabilities.windowContentFrameInScreen?.width ?? 0) > 0 else {
+            return
+        }
+        let metrics = displayCapabilities.safeArea.sceneMetrics(
+            windowContentSize: windowContentSize,
+            windowFrameInScreen: displayCapabilities.windowContentFrameInScreen,
+            isFullScreen: displayCapabilities.isFullScreen,
+            scale: displayScale
+        )
+        model.updateScene(metrics)
+    }
 
     var body: some View {
-        let scale = displayScale
         Group {
             if let streamContext = model.activeStream {
                 MacStreamView(
                     context: streamContext,
                     model: model,
-                    streamCommands: streamCommands
+                    streamCommands: streamCommands,
+                    displayCapabilities: displayCapabilities
                 ) {
                     model.activeStream = nil
                 }
@@ -209,25 +224,25 @@ private struct MacRootContentView: View {
         }
         .background(
             MacDisplayCapabilitiesObserver { caps in
+                if displayCapabilities != caps {
+                    displayCapabilities = caps
+                }
                 if model.maxDisplayFPS != caps.maxFPS {
                     model.maxDisplayFPS = caps.maxFPS
                 }
                 if model.displaySupportsHDR != caps.supportsHDR {
                     model.displaySupportsHDR = caps.supportsHDR
                 }
+                syncSceneMetrics()
             }
             .frame(width: 0, height: 0)
             .allowsHitTesting(false)
         )
-        .onGeometryChange(for: StreamSceneMetrics.self) { proxy in
-            StreamSceneMetrics(
-                nativePixels: CGSize(width: proxy.size.width * scale, height: proxy.size.height * scale),
-                leadingInsetPixels: 0,
-                trailingInsetPixels: 0,
-                scale: scale
-            )
-        } action: { metrics in
-            model.updateScene(metrics)
+        .onGeometryChange(for: CGSize.self) { proxy in
+            proxy.size
+        } action: { size in
+            windowContentSize = size
+            syncSceneMetrics()
         }
         .sheet(isPresented: $model.isShowingAddHost) {
             MacAddHostSheet(model: model)
