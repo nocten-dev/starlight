@@ -52,7 +52,11 @@ public final class AppModel {
     public let pairingService: PairingService
 
     private let settingsStore: SettingsStore
+    private let stunLookup: any StunExternalAddressLookup
+    private let pathProbe: @Sendable () async -> StreamPathSnapshot
     private var inFlightBoxArtKeys: Set<String> = []
+    private var inFlightStunHostIDs: Set<UUID> = []
+    private var lastPathNetworkKeyByHostID: [UUID: String] = [:]
     public private(set) var demoMode = false
     public private(set) var demoStream = false
     public private(set) var demoVideoAspect: CGFloat = 16.0 / 9.0
@@ -60,10 +64,14 @@ public final class AppModel {
     public init(
         settingsStore: SettingsStore = SettingsStore(),
         identityStore: ClientIdentityStore = ClientIdentityStore(),
-        transport: any HostTransport = NWHostTransport()
+        transport: any HostTransport = NWHostTransport(),
+        stunLookup: any StunExternalAddressLookup = LimelightStunClient(),
+        pathProbe: @escaping @Sendable () async -> StreamPathSnapshot = { await StreamPathProbe.currentPath() }
     ) {
         AppleCryptoBridge.register()
         self.settingsStore = settingsStore
+        self.stunLookup = stunLookup
+        self.pathProbe = pathProbe
         self.identityStore = identityStore
         self.httpClient = HostHTTPClient(transport: transport, identityStore: identityStore)
         self.pairingService = PairingService(client: self.httpClient, identityStore: identityStore)
@@ -241,6 +249,7 @@ public final class AppModel {
         hosts.removeAll { $0.id == host.id }
         appsByHostID.removeValue(forKey: host.id)
         hiddenAppIDsByHostID.removeValue(forKey: host.id)
+        lastPathNetworkKeyByHostID.removeValue(forKey: host.id)
         if selectedHostID == host.id {
             selectedHostID = hosts.first?.id
         }
@@ -305,9 +314,9 @@ public final class AppModel {
         var host = hosts[initialIndex]
         do {
             let useHTTPS = host.isPaired && (host.serverCertPEM?.isEmpty == false)
-            let info = try await httpClient.fetchServerInfo(host: host, useHTTPS: useHTTPS)
+            let resolved = try await httpClient.fetchServerInfoResolved(host: host, useHTTPS: useHTTPS)
             guard !Task.isCancelled else { return }
-            host.apply(serverInfo: info, authenticatedOverHTTPS: useHTTPS)
+            host.apply(serverInfo: resolved.info, authenticatedOverHTTPS: useHTTPS)
             if let index = hosts.firstIndex(where: { $0.id == hostID }) {
                 hosts[index] = host
                 settingsStore.saveHosts(hosts)
@@ -315,20 +324,30 @@ public final class AppModel {
             if host.isPaired {
                 await loadApps(for: host)
             }
+            await refreshExternalAddressIfNeeded(
+                hostID: hostID,
+                reachedEndpoint: resolved.endpoint,
+                externalPort: resolved.info.externalPort
+            )
         } catch {
             if Self.isCancellation(error) {
                 return
             }
             if host.isPaired {
                 do {
-                    let info = try await httpClient.fetchServerInfo(host: host, useHTTPS: false)
+                    let resolved = try await httpClient.fetchServerInfoResolved(host: host, useHTTPS: false)
                     guard !Task.isCancelled else { return }
-                    host.apply(serverInfo: info, authenticatedOverHTTPS: false)
+                    host.apply(serverInfo: resolved.info, authenticatedOverHTTPS: false)
                     host.isPaired = false
                     if let index = hosts.firstIndex(where: { $0.id == hostID }) {
                         hosts[index] = host
                         settingsStore.saveHosts(hosts)
                     }
+                    await refreshExternalAddressIfNeeded(
+                        hostID: hostID,
+                        reachedEndpoint: resolved.endpoint,
+                        externalPort: resolved.info.externalPort
+                    )
                     return
                 } catch {
                     if Self.isCancellation(error) {
@@ -341,6 +360,49 @@ public final class AppModel {
                 settingsStore.saveHosts(hosts)
             }
         }
+    }
+
+    private func refreshExternalAddressIfNeeded(
+        hostID: UUID,
+        reachedEndpoint: HostAddress,
+        externalPort: Int?
+    ) async {
+        guard !demoMode,
+              !inFlightStunHostIDs.contains(hostID),
+              reachedEndpoint.isLocal,
+              settings.networkMode != .remote,
+              let current = hosts.first(where: { $0.id == hostID }),
+              current.manualExternalAddress == nil else {
+            return
+        }
+
+        let path = await pathProbe()
+        guard !Task.isCancelled else { return }
+        let previousKey = lastPathNetworkKeyByHostID[hostID]
+        let networkChanged = previousKey != nil && !path.networkKey.isEmpty && previousKey != path.networkKey
+        if !path.networkKey.isEmpty {
+            lastPathNetworkKeyByHostID[hostID] = path.networkKey
+        }
+
+        guard StunExternalAddressPolicy.shouldRun(
+            host: current,
+            reachedEndpoint: reachedEndpoint,
+            networkMode: settings.networkMode,
+            path: path,
+            now: Date(),
+            networkChanged: networkChanged
+        ) else {
+            return
+        }
+
+        inFlightStunHostIDs.insert(hostID)
+        defer { inFlightStunHostIDs.remove(hostID) }
+
+        let wanIP = await stunLookup.findExternalIPv4(server: .default, timeout: 4.0)
+        guard !Task.isCancelled, let index = hosts.firstIndex(where: { $0.id == hostID }) else { return }
+        let port = externalPort ?? hosts[index].httpPort
+        _ = StunExternalAddressPolicy.applyResult(wanIP, port: port, to: &hosts[index], now: Date())
+        settingsStore.saveHosts(hosts)
     }
 
     public func loadApps(for host: Host) async {
@@ -503,6 +565,12 @@ public final class AppModel {
         if merged.httpsPort == 47984 && existing.httpsPort != 47984 {
             merged.httpsPort = existing.httpsPort
         }
+        if merged.externalAddress == nil {
+            merged.externalAddress = existing.externalAddress
+        }
+        if merged.lastStunLookupAt == nil {
+            merged.lastStunLookupAt = existing.lastStunLookupAt
+        }
         return merged
     }
 
@@ -618,8 +686,10 @@ private extension Host {
             self.macAddress = mac
         }
         self.httpsPort = serverInfo.httpsPort
-        if let external = serverInfo.externalAddress {
-            addAlternate(HostAddress(address: external, port: serverInfo.externalPort ?? httpPort))
+        if let external = serverInfo.externalAddress,
+           let publicExternal = StunExternalAddressPolicy.filterPublicIPv4(external),
+           self.manualExternalAddress == nil {
+            self.externalAddress = HostAddress(address: publicExternal, port: serverInfo.externalPort ?? httpPort)
         }
         self.currentGameId = serverInfo.currentGameId
         self.serverCodecModeSupport = serverInfo.serverCodecModeSupport

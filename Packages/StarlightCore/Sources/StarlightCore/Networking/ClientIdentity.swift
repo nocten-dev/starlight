@@ -41,6 +41,11 @@ public final class ClientIdentityStore: @unchecked Sendable {
         self.service = service
     }
 
+    public init(ephemeral: ClientIdentityMaterial) {
+        self.service = Self.defaultService
+        self.cached = ephemeral
+    }
+
     public func loadOrCreate() throws -> ClientIdentityMaterial {
         lock.lock()
         defer { lock.unlock() }

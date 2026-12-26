@@ -58,6 +58,13 @@ struct MacHostDetailView: View {
         MacLibraryGridMetrics.columnCount(forWidth: gridWidth)
     }
 
+    private var subtitleText: String {
+        if let external = host.resolvedExternalAddress {
+            return "\(host.displayAddress) · \(external.detailLine)"
+        }
+        return host.displayAddress
+    }
+
     var body: some View {
         Group {
             if !host.isPaired {
@@ -173,7 +180,7 @@ struct MacHostDetailView: View {
             }
         }
         .navigationTitle(host.name)
-        .navigationSubtitle(host.displayAddress)
+        .navigationSubtitle(subtitleText)
         .toolbarTitleMenu {
             Button {
                 model.beginRenameHost(host)
