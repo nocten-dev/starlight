@@ -356,7 +356,7 @@ public struct StreamSettings: Codable, Equatable, Sendable {
     public static let maxBitrateKbps = 150_000
 
     public static var defaultVideoScaling: VideoScalingMode {
-        #if os(macOS)
+        #if os(macOS) || os(tvOS)
         .fit
         #else
         .fill

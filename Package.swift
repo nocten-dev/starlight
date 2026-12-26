@@ -5,7 +5,8 @@ let package = Package(
     name: "StarlightCore",
     platforms: [
         .iOS("27.3"),
-        .macOS("27.0")
+        .macOS("27.0"),
+        .tvOS("27.3")
     ],
     products: [
         .library(name: "StarlightCore", targets: ["StarlightCore"])

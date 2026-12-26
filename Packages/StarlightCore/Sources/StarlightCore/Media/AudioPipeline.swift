@@ -123,7 +123,7 @@ public final class AudioPipeline: @unchecked Sendable {
     private var lastParameters: AudioStreamParameters?
     private var isRunning = false
     private var stateValue: AudioPipelineState = .idle
-    #if os(iOS)
+    #if os(iOS) || os(tvOS)
     private var notificationTokens: [NSObjectProtocol] = []
     #elseif os(macOS)
     private var defaultOutputListener: AudioObjectPropertyListenerBlock?
@@ -253,7 +253,7 @@ public final class AudioPipeline: @unchecked Sendable {
 
     private func installSessionObservers() {
         removeObservers()
-        #if os(iOS)
+        #if os(iOS) || os(tvOS)
         let center = NotificationCenter.default
 
         let inactiveToken = center.addObserver(
@@ -314,7 +314,7 @@ public final class AudioPipeline: @unchecked Sendable {
     }
 
     private func removeObservers() {
-        #if os(iOS)
+        #if os(iOS) || os(tvOS)
         lock.lock()
         let tokens = notificationTokens
         notificationTokens.removeAll()
@@ -367,7 +367,7 @@ public final class AVAudioEngineOpusBackend: AudioOutputBackend, @unchecked Send
         stopLocked()
         self.parameters = parameters
 
-        #if os(iOS)
+        #if os(iOS) || os(tvOS)
         let session = AVAudioSession.sharedInstance()
         do {
             try session.setCategory(.playback, mode: .default, options: [])
@@ -489,7 +489,7 @@ public final class AVAudioEngineOpusBackend: AudioOutputBackend, @unchecked Send
         sessionActivated = false
         lock.unlock()
 
-        #if os(iOS)
+        #if os(iOS) || os(tvOS)
         if shouldDeactivate {
             try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
         }
