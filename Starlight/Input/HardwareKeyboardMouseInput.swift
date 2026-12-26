@@ -144,6 +144,37 @@ final class HardwareKeyboardMouseInput: @unchecked Sendable {
         defer { lock.unlock() }
         return isActive && capture.isCaptured
     }
+
+    func setCaptured(_ captured: Bool) {
+        lock.lock()
+        guard isActive, let action = capture.setCaptured(captured) else {
+            lock.unlock()
+            return
+        }
+        switch action {
+        case .recapture:
+            pointerState.setCaptured(true)
+            lock.unlock()
+            announceCapture(true)
+        case .release:
+            pointerState.setCaptured(false)
+            let keys = heldKeys
+            let buttons = heldButtons
+            heldKeys.removeAll()
+            heldButtons.removeAll()
+            modifiers = 0
+            lock.unlock()
+            for (_, key) in keys {
+                LiSendKeyboardEvent(key.vk, CChar(KEY_ACTION_UP), key.extended ? CChar(MODIFIER_EXTENDED) : 0)
+            }
+            for button in buttons {
+                LiSendMouseButtonEvent(CChar(BUTTON_ACTION_RELEASE), button)
+            }
+            announceCapture(false)
+        case .forward, .drop:
+            lock.unlock()
+        }
+    }
     private func sendButton(_ button: Int32, pressed: Bool) {
         lock.lock()
         let send = isActive && capture.isCaptured

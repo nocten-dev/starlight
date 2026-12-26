@@ -72,6 +72,8 @@ final class AppModel {
     private(set) var activeSession: MoonlightSession?
     private var activeSessionContextID: UUID?
     var streamDisplayTarget: StreamDisplayTarget = .window(nil)
+    private(set) var externalDisplay: ExternalDisplayDescriptor?
+    let isPadDevice: Bool
     private var hasBootstrapped = false
 
     var shortcutContext: KeyboardShortcutContext {
@@ -103,10 +105,12 @@ final class AppModel {
     init(
         settingsStore: SettingsStore = SettingsStore(),
         identityStore: ClientIdentityStore = ClientIdentityStore(),
-        transport: any HostTransport = NWHostTransport()
+        transport: any HostTransport = NWHostTransport(),
+        isPadDevice: Bool = UIDevice.current.userInterfaceIdiom == .pad
     ) {
         self.settingsStore = settingsStore
         self.identityStore = identityStore
+        self.isPadDevice = isPadDevice
         self.httpClient = HostHTTPClient(transport: transport, identityStore: identityStore)
         self.pairingService = PairingService(client: self.httpClient, identityStore: identityStore)
         self.settings = settingsStore.loadSettings()
@@ -550,6 +554,7 @@ final class AppModel {
         activeSession = nil
         activeSessionContextID = nil
         activeStream = nil
+        syncExternalDisplayPresentation()
         if let session, session.state != .idle {
             session.disconnect()
         }
@@ -560,6 +565,7 @@ final class AppModel {
         activeSession = nil
         activeSessionContextID = nil
         activeStream = nil
+        syncExternalDisplayPresentation()
         if let session, session.state != .idle {
             await session.disconnectAndWait()
         }
@@ -570,6 +576,143 @@ final class AppModel {
         activeSession = nil
         activeSessionContextID = nil
         activeStream = nil
+        syncExternalDisplayPresentation()
+    }
+
+    func updateExternalDisplayAvailable(_ available: Bool) {
+        guard isPadDevice && !hasHinge else {
+            updateExternalDisplay(nil)
+            return
+        }
+        guard available else {
+            updateExternalDisplay(nil)
+            return
+        }
+        if let existing = externalDisplay, !existing.isMirroring {
+            return
+        }
+        // Fallback metrics until the external display scene reports its exact screen bounds.
+        let fallback = ExternalDisplayDescriptor(
+            isExternalNonInteractiveRole: true,
+            isMirroring: false,
+            pixelSize: CGSize(width: 1920, height: 1080),
+            scale: 1,
+            maxFPS: 60,
+            supportsHDR: false
+        )
+        updateExternalDisplay(fallback)
+    }
+
+    func handleExternalDisplayMetrics(_ descriptor: ExternalDisplayDescriptor, for context: ActiveStreamContext) {
+        updateExternalDisplay(descriptor)
+        guard activeStream?.id == context.id,
+              streamDisplayTarget == .externalDisplay else { return }
+        startSessionForExternalDisplay(context)
+    }
+
+    func updateExternalDisplay(_ descriptor: ExternalDisplayDescriptor?) {
+        externalDisplay = descriptor
+        guard let activeStream else {
+            syncExternalDisplayPresentation()
+            return
+        }
+        if let descriptor {
+            let nextTarget = ExternalDisplayRoutingPolicy.onExternalDisplayConnected(
+                isPad: isPadDevice,
+                hasHinge: hasHinge,
+                currentTarget: streamDisplayTarget,
+                externalDisplay: descriptor,
+                sessionActive: true
+            )
+            if nextTarget != streamDisplayTarget {
+                streamDisplayTarget = nextTarget
+                syncExternalDisplayPresentation()
+            } else if streamDisplayTarget == .externalDisplay && descriptor.isMirroring {
+                streamDisplayTarget = .window(activeStream.ownerWindowID ?? openWindowIDs.first)
+                syncExternalDisplayPresentation()
+            }
+        } else {
+            switch ExternalDisplayRoutingPolicy.onExternalDisplayDisconnected(
+                currentTarget: streamDisplayTarget,
+                originWindowID: activeStream.ownerWindowID,
+                openWindowIDs: openWindowIDs,
+                sessionActive: true
+            ) {
+            case .none:
+                syncExternalDisplayPresentation()
+            case .moveToWindow(let targetWindowID):
+                streamDisplayTarget = .window(targetWindowID)
+                syncExternalDisplayPresentation()
+            case .endWithMessage:
+                endActiveStream()
+                statusNotice = "External display disconnected. The stream has ended."
+            }
+        }
+    }
+
+    func moveStreamToWindow(_ windowID: UUID) {
+        guard activeStream != nil else { return }
+        streamDisplayTarget = .window(windowID)
+        syncExternalDisplayPresentation()
+    }
+
+    private func startStream(host: Host, app: StreamApp, isResume: Bool, fromWindowID: UUID?) {
+        let context = ActiveStreamContext(host: host, app: app, isResume: isResume, ownerWindowID: fromWindowID)
+        let target = ExternalDisplayRoutingPolicy.target(
+            isPad: isPadDevice,
+            hasHinge: hasHinge,
+            originWindowID: fromWindowID,
+            externalDisplay: externalDisplay
+        )
+        activeStream = context
+        streamDisplayTarget = target
+        if target == .externalDisplay {
+            _ = ensureSession(for: context)
+            if demoStream {
+                startSessionForExternalDisplay(context)
+            }
+        }
+        syncExternalDisplayPresentation()
+    }
+
+    private func startSessionForExternalDisplay(_ context: ActiveStreamContext) {
+        let session = ensureSession(for: context)
+        guard session.state == .idle else { return }
+        #if DEBUG
+        if demoStream {
+            if demoRefused {
+                session.enterDemoEnded(.serverError(code: 599, message: "MOONSHINE_SERVER_BUSY"))
+            } else {
+                let width = Int(externalDisplay?.pixelSize.width ?? demoStreamPixels.width)
+                let height = Int(externalDisplay?.pixelSize.height ?? demoStreamPixels.height)
+                session.enterDemoStreaming(width: width, height: height)
+            }
+            return
+        }
+        #endif
+        let nativeSize = externalDisplay?.pixelSize ?? scenePixelSize
+        let supportsHDR = externalDisplay?.supportsHDR ?? displaySupportsHDR
+        session.start(
+            host: context.host,
+            app: context.app,
+            settings: settingsForStream(nativePixels: nativeSize),
+            nativeSize: nativeSize,
+            safeAreaSize: nil,
+            displaySupportsHDR: supportsHDR,
+            isResume: context.isResume
+        )
+    }
+
+    private func syncExternalDisplayPresentation() {
+        if streamDisplayTarget == .externalDisplay, activeStream != nil {
+            UIApplication.shared.isIdleTimerDisabled = true
+            StreamPointerState.shared.setExternalDisplay(true)
+        } else {
+            StreamPointerState.shared.setExternalDisplay(false)
+            if activeStream == nil {
+                UIApplication.shared.isIdleTimerDisabled = false
+            }
+        }
     }
 
     func closeStreamIfOwned(by windowID: UUID) {
@@ -603,9 +746,9 @@ final class AppModel {
         }
         switch RunningSessionPolicy.decision(host: host, app: app, apps: appsByHostID[host.id] ?? []) {
         case .launch:
-            activeStream = ActiveStreamContext(host: host, app: app, isResume: false, ownerWindowID: fromWindowID)
+            startStream(host: host, app: app, isResume: false, fromWindowID: fromWindowID)
         case .resume:
-            activeStream = ActiveStreamContext(host: host, app: app, isResume: true, ownerWindowID: fromWindowID)
+            startStream(host: host, app: app, isResume: true, fromWindowID: fromWindowID)
         case .switchApps(let runningTitle):
             modalWindowID = fromWindowID ?? activeWindowID
             pendingSwitch = PendingAppSwitch(
@@ -826,7 +969,8 @@ final class AppModel {
             pairingTargetHost = livingRoom
         case "stream":
             demoStream = true
-            activeStream = ActiveStreamContext(host: workstation, app: appsByHostID[workstation.id]![0], isResume: false)
+            selectedHostID = workstation.id
+            startStream(host: workstation, app: appsByHostID[workstation.id]![0], isResume: false, fromWindowID: activeWindowID)
         default:
             break
         }

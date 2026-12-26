@@ -98,15 +98,35 @@ private struct RootContentView: View {
             }
             .navigationSplitViewStyle(.balanced)
         }
-        .background(
-            DisplayCapabilitiesObserver { maxFPS, supportsHDR in
-                if model.maxDisplayFPS != maxFPS {
-                    model.maxDisplayFPS = maxFPS
-                }
-                if model.displaySupportsHDR != supportsHDR {
-                    model.displaySupportsHDR = supportsHDR
-                }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if ExternalDisplayRoutingPolicy.showsExternalPanel(
+                isPad: model.isPadDevice,
+                hasHinge: model.hasHinge,
+                sessionActive: model.activeStream != nil,
+                target: model.streamDisplayTarget
+            ), let context = model.activeStream, let session = model.activeSession {
+                ExternalDisplayStreamPanel(
+                    context: context,
+                    session: session,
+                    model: model,
+                    windowID: windowID
+                )
             }
+        }
+        .background(
+            DisplayCapabilitiesObserver(
+                onUpdate: { maxFPS, supportsHDR in
+                    if model.maxDisplayFPS != maxFPS {
+                        model.maxDisplayFPS = maxFPS
+                    }
+                    if model.displaySupportsHDR != supportsHDR {
+                        model.displaySupportsHDR = supportsHDR
+                    }
+                },
+                onSceneDisconnect: {
+                    model.unregisterWindow(windowID)
+                }
+            )
             .frame(width: 0, height: 0)
             .allowsHitTesting(false)
         )
@@ -240,6 +260,29 @@ private struct RootContentView: View {
         } message: { notice in
             Text(notice)
         }
+        .sceneAccessory {
+            if model.isPadDevice && !model.hasHinge {
+                ExternalNonInteractiveAccessory(
+                    isEnabled: Binding(
+                        get: { model.activeStream != nil && model.streamDisplayTarget == .externalDisplay },
+                        set: { _ in }
+                    )
+                ) {
+                    if let context = model.activeStream, let session = model.activeSession {
+                        ExternalStreamDisplayView(
+                            context: context,
+                            session: session,
+                            model: model
+                        )
+                    } else {
+                        Color.black.ignoresSafeArea()
+                    }
+                }
+                .onAvailabilityChange { available in
+                    model.updateExternalDisplayAvailable(available)
+                }
+            }
+        }
         .onChange(of: scenePhase) { _, newPhase in
             if newPhase == .active {
                 model.activateWindow(windowID)
@@ -263,7 +306,7 @@ private struct RootContentView: View {
                 selectedHostID = model.selectedHostID
             }
             #if DEBUG
-            if model.demoMode, selectedHost != nil {
+            if model.demoMode, selectedHost != nil, !model.demoStream {
                 Task { @MainActor in
                     try? await Task.sleep(for: .milliseconds(400))
                     columnVisibility = .detailOnly
@@ -271,37 +314,58 @@ private struct RootContentView: View {
             }
             #endif
         }
-        .onDisappear {
-            model.unregisterWindow(windowID)
-        }
     }
 }
 
 private struct DisplayCapabilitiesObserver: UIViewRepresentable {
     let onUpdate: (Int, Bool) -> Void
+    let onSceneDisconnect: () -> Void
 
     func makeUIView(context: Context) -> ObserverView {
         let view = ObserverView()
         view.onUpdate = onUpdate
+        view.onSceneDisconnect = onSceneDisconnect
         return view
     }
 
     func updateUIView(_ uiView: ObserverView, context: Context) {
         uiView.onUpdate = onUpdate
+        uiView.onSceneDisconnect = onSceneDisconnect
         uiView.reportCapabilities()
     }
 
     final class ObserverView: UIView {
         var onUpdate: ((Int, Bool) -> Void)?
+        var onSceneDisconnect: (() -> Void)?
+        private weak var observedScene: UIWindowScene?
+        private var disconnectToken: NSObjectProtocol?
 
         override func didMoveToWindow() {
             super.didMoveToWindow()
+            attachSceneObserverIfNeeded()
             reportCapabilities()
         }
 
         override func layoutSubviews() {
             super.layoutSubviews()
             reportCapabilities()
+        }
+
+        private func attachSceneObserverIfNeeded() {
+            guard let scene = window?.windowScene, observedScene !== scene else { return }
+            if let disconnectToken {
+                NotificationCenter.default.removeObserver(disconnectToken)
+            }
+            observedScene = scene
+            disconnectToken = NotificationCenter.default.addObserver(
+                forName: UIScene.didDisconnectNotification,
+                object: scene,
+                queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.onSceneDisconnect?()
+                }
+            }
         }
 
         func reportCapabilities() {

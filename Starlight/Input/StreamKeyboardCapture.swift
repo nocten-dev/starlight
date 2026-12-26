@@ -37,6 +37,14 @@ struct StreamKeyboardCapture: Equatable, Sendable {
         return isCaptured ? .forward : .drop
     }
 
+    mutating func setCaptured(_ value: Bool) -> Action? {
+        guard isCaptured != value else { return nil }
+        isCaptured = value
+        chordKeysDown.removeAll()
+        chordSpent = false
+        return value ? .recapture : .release
+    }
+
     mutating func reset() {
         self = StreamKeyboardCapture()
     }

@@ -319,7 +319,7 @@ final class MoonlightSession {
 
         hardwareInput.onCaptureChange = { [weak self] captured in
             Task { @MainActor [weak self] in
-                self?.setInputCaptured(captured)
+                self?.applyInputCaptured(captured)
             }
         }
 
@@ -612,7 +612,7 @@ final class MoonlightSession {
                         self.onScreenGamepad.connectionDidStart()
                         self.controllerInput.start()
                         self.hardwareInput.start()
-                        self.setInputCaptured(true)
+                        self.applyInputCaptured(true)
                         self.startStatsTimer()
                     }
                 },
@@ -692,7 +692,12 @@ final class MoonlightSession {
         }
     }
 
-    private func setInputCaptured(_ captured: Bool) {
+    func setInputCaptured(_ captured: Bool) {
+        hardwareInput.setCaptured(captured)
+        applyInputCaptured(captured)
+    }
+
+    private func applyInputCaptured(_ captured: Bool) {
         guard isInputCaptured != captured else { return }
         isInputCaptured = captured
         NotificationCenter.default.post(name: .streamInputCaptureDidChange, object: nil, userInfo: ["captured": captured])

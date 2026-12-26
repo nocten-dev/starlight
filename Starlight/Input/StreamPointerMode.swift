@@ -11,9 +11,9 @@ enum StreamPointerMode: Equatable, Sendable {
 
 enum StreamPointerPolicy {
     /// `isLocked` is what the system says about the stream's scene, not what the app asked for.
-    static func mode(isCaptured: Bool, isLocked: Bool) -> StreamPointerMode {
+    static func mode(isCaptured: Bool, isLocked: Bool, externalDisplay: Bool = false) -> StreamPointerMode {
         guard isCaptured else { return .released }
-        return isLocked ? .relative : .absolute
+        return (isLocked || externalDisplay) ? .relative : .absolute
     }
 
     /// nil unless the pointer is absolute; a point on a bar or past the crop lands on the nearest edge of the picture.
@@ -36,11 +36,12 @@ final class StreamPointerState: @unchecked Sendable {
     private let lock = NSLock()
     private var captured = true
     private var locked = false
+    private var externalDisplay = false
 
     var mode: StreamPointerMode {
         lock.lock()
         defer { lock.unlock() }
-        return StreamPointerPolicy.mode(isCaptured: captured, isLocked: locked)
+        return StreamPointerPolicy.mode(isCaptured: captured, isLocked: locked, externalDisplay: externalDisplay)
     }
 
     func setCaptured(_ value: Bool) {
@@ -52,6 +53,12 @@ final class StreamPointerState: @unchecked Sendable {
     func setLocked(_ value: Bool) {
         lock.lock()
         locked = value
+        lock.unlock()
+    }
+
+    func setExternalDisplay(_ value: Bool) {
+        lock.lock()
+        externalDisplay = value
         lock.unlock()
     }
 }

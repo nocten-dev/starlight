@@ -504,5 +504,28 @@ struct StreamView: View {
         }
         .statusBarHidden(true)
         .persistentSystemOverlays(.hidden)
+        .sceneAccessory {
+            if model.isPadDevice && !model.hasHinge {
+                ExternalNonInteractiveAccessory(
+                    isEnabled: Binding(
+                        get: { model.activeStream != nil && model.streamDisplayTarget == .externalDisplay },
+                        set: { _ in }
+                    )
+                ) {
+                    if let active = model.activeStream, let activeSession = model.activeSession {
+                        ExternalStreamDisplayView(
+                            context: active,
+                            session: activeSession,
+                            model: model
+                        )
+                    } else {
+                        Color.black.ignoresSafeArea()
+                    }
+                }
+                .onAvailabilityChange { available in
+                    model.updateExternalDisplayAvailable(available)
+                }
+            }
+        }
     }
 }

@@ -108,4 +108,129 @@ final class MultiWindowStreamTests: XCTestCase {
         model.unregisterWindow(windowA)
         XCTAssertNil(model.activeStream)
     }
+
+    func testIPadRoutesToExternalDisplayAndMovesBackOnUnplugWithoutDroppingSession() throws {
+        let suite = "com.patrickhere.starlight.extdisplay.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        addTeardownBlock { defaults.removePersistentDomain(forName: suite) }
+        let identityStore = ClientIdentityStore(service: "com.patrickhere.starlight.extdisplay.\(UUID().uuidString)")
+        addTeardownBlock { identityStore.deleteAll() }
+        let cert = try ClientIdentityStore.generateEphemeral(uniqueId: "SERVER0000000067")
+        let host = Host(
+            name: "Desk PC",
+            address: "192.0.2.73",
+            uniqueId: "HOSTUNIQUE000013",
+            serverCertPEM: cert.certificatePEM,
+            appVersion: "7.1.431.-1",
+            isPaired: true,
+            currentGameId: 0,
+            state: .online
+        )
+        let store = SettingsStore(defaults: defaults)
+        store.saveHosts([host])
+        let model = AppModel(settingsStore: store, identityStore: identityStore, isPadDevice: true)
+        model.appsByHostID[host.id] = [steam]
+        model.registerWindow(windowA)
+
+        let monitor = ExternalDisplayDescriptor(
+            isExternalNonInteractiveRole: true,
+            isMirroring: false,
+            pixelSize: CGSize(width: 1920, height: 1080),
+            scale: 1,
+            maxFPS: 60,
+            supportsHDR: false
+        )
+        model.updateExternalDisplay(monitor)
+        model.launchOrResume(host: host, app: steam, fromWindowID: windowA)
+
+        XCTAssertEqual(model.streamDisplayTarget, .externalDisplay)
+        let session = try XCTUnwrap(model.activeSession)
+        session.enterDemoStreaming(width: 1920, height: 1080)
+
+        model.updateExternalDisplay(nil)
+
+        XCTAssertEqual(model.streamDisplayTarget, .window(windowA))
+        XCTAssertTrue(model.activeSession === session)
+        XCTAssertEqual(session.state, .streaming)
+        XCTAssertNil(model.statusNotice)
+    }
+
+    func testUnplugWithNoOpenIPadWindowEndsCleanlyWithNotice() throws {
+        let suite = "com.patrickhere.starlight.extdisplay.empty.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        addTeardownBlock { defaults.removePersistentDomain(forName: suite) }
+        let identityStore = ClientIdentityStore(service: "com.patrickhere.starlight.extdisplay.empty.\(UUID().uuidString)")
+        addTeardownBlock { identityStore.deleteAll() }
+        let cert = try ClientIdentityStore.generateEphemeral(uniqueId: "SERVER0000000068")
+        let host = Host(
+            name: "Desk PC",
+            address: "192.0.2.74",
+            uniqueId: "HOSTUNIQUE000014",
+            serverCertPEM: cert.certificatePEM,
+            appVersion: "7.1.431.-1",
+            isPaired: true,
+            currentGameId: 0,
+            state: .online
+        )
+        let store = SettingsStore(defaults: defaults)
+        store.saveHosts([host])
+        let model = AppModel(settingsStore: store, identityStore: identityStore, isPadDevice: true)
+        model.appsByHostID[host.id] = [steam]
+
+        let monitor = ExternalDisplayDescriptor(
+            isExternalNonInteractiveRole: true,
+            isMirroring: false,
+            pixelSize: CGSize(width: 1920, height: 1080),
+            scale: 1,
+            maxFPS: 60,
+            supportsHDR: false
+        )
+        model.updateExternalDisplay(monitor)
+        model.launchOrResume(host: host, app: steam, fromWindowID: windowA)
+        let session = try XCTUnwrap(model.activeSession)
+        session.enterDemoStreaming(width: 1920, height: 1080)
+
+        model.updateExternalDisplay(nil)
+
+        XCTAssertNil(model.activeStream)
+        XCTAssertNotNil(model.statusNotice)
+    }
+
+    func testPhoneAndDuoIgnoreExternalDisplayEvenWhenPresent() throws {
+        let suite = "com.patrickhere.starlight.extdisplay.duo.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        addTeardownBlock { defaults.removePersistentDomain(forName: suite) }
+        let identityStore = ClientIdentityStore(service: "com.patrickhere.starlight.extdisplay.duo.\(UUID().uuidString)")
+        addTeardownBlock { identityStore.deleteAll() }
+        let cert = try ClientIdentityStore.generateEphemeral(uniqueId: "SERVER0000000069")
+        let host = Host(
+            name: "Desk PC",
+            address: "192.0.2.75",
+            uniqueId: "HOSTUNIQUE000015",
+            serverCertPEM: cert.certificatePEM,
+            appVersion: "7.1.431.-1",
+            isPaired: true,
+            currentGameId: 0,
+            state: .online
+        )
+        let store = SettingsStore(defaults: defaults)
+        store.saveHosts([host])
+        let model = AppModel(settingsStore: store, identityStore: identityStore, isPadDevice: false)
+        model.hasHinge = true
+        model.appsByHostID[host.id] = [steam]
+        model.registerWindow(windowA)
+
+        let monitor = ExternalDisplayDescriptor(
+            isExternalNonInteractiveRole: true,
+            isMirroring: false,
+            pixelSize: CGSize(width: 1920, height: 1080),
+            scale: 1,
+            maxFPS: 60,
+            supportsHDR: false
+        )
+        model.updateExternalDisplay(monitor)
+        model.launchOrResume(host: host, app: steam, fromWindowID: windowA)
+
+        XCTAssertEqual(model.streamDisplayTarget, .window(windowA))
+    }
 }

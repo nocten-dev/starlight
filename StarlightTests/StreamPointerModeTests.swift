@@ -39,4 +39,19 @@ final class StreamPointerModeTests: XCTestCase {
         state.setLocked(true)
         XCTAssertEqual(state.mode, .relative)
     }
+
+    func testExternalDisplayUsesRelativeMouseUntilReleased() {
+        XCTAssertEqual(StreamPointerPolicy.mode(isCaptured: true, isLocked: false, externalDisplay: true), .relative)
+        XCTAssertEqual(StreamPointerPolicy.mode(isCaptured: false, isLocked: false, externalDisplay: true), .released)
+
+        let state = StreamPointerState()
+        state.setExternalDisplay(true)
+        XCTAssertEqual(state.mode, .relative)
+        state.setCaptured(false)
+        XCTAssertEqual(state.mode, .released)
+        state.setCaptured(true)
+        XCTAssertEqual(state.mode, .relative)
+        state.setExternalDisplay(false)
+        XCTAssertEqual(state.mode, .absolute)
+    }
 }
