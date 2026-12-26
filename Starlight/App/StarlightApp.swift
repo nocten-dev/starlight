@@ -1,10 +1,17 @@
+import AppIntents
 import SwiftUI
 import UIKit
 
 @main
 struct StarlightApp: App {
     @UIApplicationDelegateAdaptor(StarlightAppDelegate.self) private var appDelegate
-    @State private var model = AppModel()
+    @State private var model: AppModel
+
+    init() {
+        let appModel = AppModel()
+        _model = State(initialValue: appModel)
+        AppDependencyManager.shared.add(dependency: appModel)
+    }
 
     var body: some Scene {
         WindowGroup {
@@ -74,9 +81,8 @@ private struct RootContentView: View {
         return "End \(pending.current.appTitle) and start \(pending.targetApp.title)?"
     }
 
-    var body: some View {
+    private var libraryContent: some View {
         let scale = displayScale
-        let isModalWindow = model.isModalTarget(windowID: windowID)
         return LibraryPoseContainer {
             NavigationSplitView(columnVisibility: $columnVisibility) {
                 HostListView(
@@ -147,6 +153,11 @@ private struct RootContentView: View {
             }
             #endif
         }
+    }
+
+    var body: some View {
+        let isModalWindow = model.isModalTarget(windowID: windowID)
+        return libraryContent
         .sheet(isPresented: Binding(
             get: { isModalWindow && model.isShowingAddHost },
             set: { if !$0 { model.isShowingAddHost = false } }
@@ -177,7 +188,7 @@ private struct RootContentView: View {
         .confirmationDialog(
             replacementDialogTitle,
             isPresented: Binding(
-                get: { isModalWindow && model.pendingStreamReplacement != nil },
+                get: { isModalWindow && windowStreamBinding.wrappedValue == nil && model.pendingStreamReplacement != nil },
                 set: { if !$0 { model.pendingStreamReplacement = nil } }
             ),
             titleVisibility: .visible,
@@ -293,6 +304,17 @@ private struct RootContentView: View {
                 model.selectedHostID = newID
             }
         }
+        .onChange(of: model.selectedHostID) { _, newID in
+            if isModalWindow && selectedHostID != newID {
+                selectedHostID = newID
+                if newID != nil {
+                    columnVisibility = .detailOnly
+                }
+            }
+        }
+        .onOpenURL { url in
+            Task { await model.handleOpenURL(url, fromWindowID: windowID) }
+        }
         .onAppear {
             model.registerWindow(windowID)
             if model.bootstrapIfNeeded() {
@@ -310,6 +332,12 @@ private struct RootContentView: View {
                 Task { @MainActor in
                     try? await Task.sleep(for: .milliseconds(400))
                     columnVisibility = .detailOnly
+                }
+            }
+            if let demoURL = model.consumeDemoOpenURL() {
+                Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(450))
+                    await model.handleOpenURL(demoURL, fromWindowID: windowID)
                 }
             }
             #endif

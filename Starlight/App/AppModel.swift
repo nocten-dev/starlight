@@ -103,6 +103,7 @@ final class AppModel {
     private(set) var demoStream = false
     private(set) var demoRefused = false
     private(set) var demoPortsBlocked = false
+    private(set) var demoOpenURL: URL?
     private(set) var demoVideoAspect: CGFloat = 16.0 / 9.0
     private(set) var demoStreamPixels = CGSize(width: 1920, height: 1080)
     private(set) var demoRailRevealed = false
@@ -124,6 +125,7 @@ final class AppModel {
         self.pairingService = PairingService(client: self.httpClient, identityStore: identityStore)
         self.settings = settingsStore.loadSettings()
         self.hosts = settingsStore.loadHosts()
+        self.appsByHostID = settingsStore.loadCachedApps()
         self.hiddenAppIDsByHostID = settingsStore.loadHiddenApps()
         self.lastSeenScenes = settingsStore.loadScenes()
     }
@@ -312,6 +314,7 @@ final class AppModel {
             selectedHostID = hosts.first?.id
         }
         settingsStore.saveHosts(hosts)
+        settingsStore.saveCachedApps(appsByHostID)
         settingsStore.saveHiddenApps(hiddenAppIDsByHostID)
     }
 
@@ -472,6 +475,7 @@ final class AppModel {
             let apps = try await httpClient.fetchAppList(host: host)
             guard !Task.isCancelled else { return }
             appsByHostID[host.id] = apps
+            settingsStore.saveCachedApps(appsByHostID)
         } catch {
             if Self.isCancellation(error) {
                 return
@@ -828,6 +832,101 @@ final class AppModel {
         }
     }
 
+    /// Shared entry point for starlight:// URLs and App Intents so both routes stay identical to a tap.
+    @discardableResult
+    func handleRoute(_ route: StarlightRoute, fromWindowID: UUID? = nil) async -> StarlightRouteOutcome {
+        let targetWindow = fromWindowID ?? activeWindowID
+        switch route {
+        case .openHost(let hostQuery):
+            guard let host = StarlightRouteResolver.findHost(matching: hostQuery, in: hosts) else {
+                modalWindowID = targetWindow
+                statusNotice = "Could not find a PC named \"\(hostQuery)\" in Starlight."
+                return .unknownHost(hostQuery)
+            }
+            selectedHostID = host.id
+            return .openedHost(host.id)
+
+        case .startStream(let hostQuery, let appQuery):
+            guard let initialHost = StarlightRouteResolver.findHost(matching: hostQuery, in: hosts) else {
+                modalWindowID = targetWindow
+                statusNotice = "Could not find a PC named \"\(hostQuery)\" in Starlight."
+                return .unknownHost(hostQuery)
+            }
+            selectedHostID = initialHost.id
+
+            guard initialHost.isPaired else {
+                modalWindowID = targetWindow
+                bannerError = .notPaired(hostName: initialHost.name)
+                return .notPaired(hostName: initialHost.name)
+            }
+
+            var host = initialHost
+            var apps = appsByHostID[host.id] ?? []
+            if apps.isEmpty && !demoMode {
+                await refreshHost(host.id)
+                host = hosts.first(where: { $0.id == initialHost.id }) ?? initialHost
+                apps = appsByHostID[host.id] ?? []
+            }
+
+            guard let app = StarlightRouteResolver.findApp(matching: appQuery, in: apps) else {
+                modalWindowID = targetWindow
+                if !host.isPaired {
+                    bannerError = .notPaired(hostName: host.name)
+                    return .notPaired(hostName: host.name)
+                }
+                if host.state == .offline && apps.isEmpty {
+                    bannerError = .hostOffline(hostName: host.name)
+                    return .hostOffline(hostName: host.name)
+                }
+                statusNotice = "Could not find \"\(appQuery)\" on \(host.name)."
+                return .unknownApp(hostName: host.name, appQuery: appQuery)
+            }
+
+            if case .askToEndCurrent(let current) = StreamConcurrencyPolicy.decision(
+                active: activeStreamSummary,
+                requestedFromWindowID: targetWindow,
+                hostID: host.id,
+                appID: app.id
+            ) {
+                launchOrResume(host: host, app: app, fromWindowID: targetWindow)
+                return .promptedReplaceStream(
+                    currentHostName: current.hostName,
+                    currentAppTitle: current.appTitle,
+                    targetHostID: host.id,
+                    targetAppID: app.id
+                )
+            }
+
+            switch RunningSessionPolicy.decision(host: host, app: app, apps: apps) {
+            case .launch, .resume:
+                launchOrResume(host: host, app: app, fromWindowID: targetWindow)
+                return .startedStream(hostID: host.id, appID: app.id)
+            case .switchApps(let runningTitle):
+                launchOrResume(host: host, app: app, fromWindowID: targetWindow)
+                return .promptedSwitch(hostID: host.id, runningTitle: runningTitle, targetAppID: app.id)
+            }
+        }
+    }
+
+    func handleOpenURL(_ url: URL, fromWindowID: UUID? = nil) async {
+        switch StarlightURLParser.parse(url) {
+        case .success(let route):
+            _ = await handleRoute(route, fromWindowID: fromWindowID)
+        case .failure(let error):
+            modalWindowID = fromWindowID ?? activeWindowID
+            statusNotice = error.userMessage
+        }
+    }
+
+    func ensureCachedAppsLoadedForIntents() async {
+        guard !demoMode else { return }
+        let hasAnyCachedApps = appsByHostID.values.contains { !$0.isEmpty }
+        guard !hasAnyCachedApps else { return }
+        for host in hosts where host.isPaired {
+            await loadApps(for: host)
+        }
+    }
+
     func confirmPendingStreamReplacement() async {
         guard let pending = pendingStreamReplacement else { return }
         pendingStreamReplacement = nil
@@ -972,6 +1071,9 @@ final class AppModel {
         demoRailRevealed = args.contains("-demo-rail-revealed")
         demoRefused = args.contains("-demo-refused")
         demoPortsBlocked = args.contains("-demo-ports-blocked")
+        if let at = args.firstIndex(of: "-demo-open-url"), at + 1 < args.count {
+            demoOpenURL = URL(string: args[at + 1])
+        }
         if let at = args.firstIndex(of: "-demo-network"), at + 1 < args.count,
            let mode = StreamNetworkMode(rawValue: args[at + 1]) {
             settings.networkMode = mode
@@ -1053,6 +1155,11 @@ final class AppModel {
         default:
             break
         }
+    }
+
+    func consumeDemoOpenURL() -> URL? {
+        defer { demoOpenURL = nil }
+        return demoOpenURL
     }
     #endif
 }

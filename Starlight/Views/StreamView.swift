@@ -510,6 +510,24 @@ struct StreamView: View {
         }
         .statusBarHidden(true)
         .persistentSystemOverlays(.hidden)
+        .confirmationDialog(
+            model.pendingStreamReplacement.map { "End \($0.current.appTitle) and start \($0.targetApp.title)?" } ?? "",
+            isPresented: Binding(
+                get: { model.activeStream?.id == context.id && model.pendingStreamReplacement != nil },
+                set: { if !$0 { model.pendingStreamReplacement = nil } }
+            ),
+            titleVisibility: .visible,
+            presenting: model.pendingStreamReplacement
+        ) { _ in
+            Button("End Current Stream and Start", role: .destructive) {
+                Task { await model.confirmPendingStreamReplacement() }
+            }
+            Button("Cancel", role: .cancel) {
+                model.pendingStreamReplacement = nil
+            }
+        } message: { pending in
+            Text("Starlight runs one stream at a time. Ending \(pending.current.appTitle) on \(pending.current.hostName) disconnects that window without quitting the app on the PC.")
+        }
         .sceneAccessory {
             if model.isPadDevice && !model.hasHinge {
                 ExternalNonInteractiveAccessory(

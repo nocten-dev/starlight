@@ -75,6 +75,7 @@ targets:
       - path: Starlight
     dependencies:
       - target: MoonlightCommonC
+      - sdk: AppIntents.framework
       - sdk: AVFoundation.framework
       - sdk: AudioToolbox.framework
       - sdk: CoreMedia.framework
@@ -88,6 +89,10 @@ targets:
         CFBundleDisplayName: Starlight
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        CFBundleURLTypes:
+          - CFBundleURLName: com.patrickhere.starlight
+            CFBundleURLSchemes:
+              - starlight
         UILaunchScreen: {}
         UIViewControllerBasedStatusBarAppearance: true
         CADisableMinimumFrameDurationOnPhone: true
