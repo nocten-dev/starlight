@@ -5,6 +5,7 @@ struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
 
     @State private var draft: StreamSettings
+    @State private var isEditingControls = false
 
     init(model: AppModel) {
         self.model = model
@@ -113,6 +114,13 @@ struct SettingsView: View {
                         }
                     }
 
+                    Button {
+                        isEditingControls = true
+                    } label: {
+                        Label("Edit Controls", systemImage: "slider.horizontal.3")
+                    }
+                    .accessibilityIdentifier("edit-controls-button")
+
                     Picker("Rail", selection: $draft.railMode) {
                         ForEach(StreamRailMode.allCases) { mode in
                             Text(mode.title).tag(mode)
@@ -186,6 +194,9 @@ struct SettingsView: View {
             }
             .onChange(of: draft) { _, updated in
                 model.updateSettings(updated)
+            }
+            .fullScreenCover(isPresented: $isEditingControls) {
+                SettingsControlsEditorView(model: model, settings: $draft)
             }
         }
     }

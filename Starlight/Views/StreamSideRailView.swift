@@ -135,6 +135,7 @@ struct StreamSideRailView: View {
     @Binding var showStatsOverlay: Bool
     let onTouchReveal: () -> Void
     let onSendSpecialKey: (SpecialKeyShortcut) -> Void
+    var onEditControls: (() -> Void)?
     var onRestartAtCurrentSize: (() -> Void)?
     let onDisconnect: () -> Void
     let onQuitAndDisconnect: () -> Void
@@ -282,6 +283,13 @@ struct StreamSideRailView: View {
                     }
                 }
             }
+            if let onEditControls {
+                Divider()
+                Button("Edit Controls", systemImage: "slider.horizontal.3") {
+                    onTouchReveal()
+                    onEditControls()
+                }
+            }
         } label: {
             Image(systemName: "command")
                 .font(.title3.weight(.semibold))
@@ -295,6 +303,12 @@ struct StreamSideRailView: View {
 
     private var disconnectControl: some View {
         Menu {
+            if let onEditControls {
+                Button("Edit Controls", systemImage: "slider.horizontal.3") {
+                    onTouchReveal()
+                    onEditControls()
+                }
+            }
             if let onRestartAtCurrentSize {
                 Button("Restart at This Size", systemImage: "arrow.clockwise") {
                     onTouchReveal()

@@ -103,6 +103,7 @@ final class AppModel {
     private(set) var demoStream = false
     private(set) var demoRefused = false
     private(set) var demoPortsBlocked = false
+    private(set) var demoEditControls = false
     private(set) var demoOpenURL: URL?
     private(set) var demoVideoAspect: CGFloat = 16.0 / 9.0
     private(set) var demoStreamPixels = CGSize(width: 1920, height: 1080)
@@ -1080,6 +1081,7 @@ final class AppModel {
         demoRailRevealed = args.contains("-demo-rail-revealed")
         demoRefused = args.contains("-demo-refused")
         demoPortsBlocked = args.contains("-demo-ports-blocked")
+        demoEditControls = args.contains("-demo-edit-controls")
         if let at = args.firstIndex(of: "-demo-open-url"), at + 1 < args.count {
             demoOpenURL = URL(string: args[at + 1])
         }

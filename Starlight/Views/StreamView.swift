@@ -22,6 +22,8 @@ struct StreamView: View {
     @State private var hingeReported = false
     @State private var pose: StreamPose = .overlay
     @State private var deckMode: StreamDeckMode = .gamepad
+    @State private var isEditingControls = false
+    @State private var wasInputCapturedBeforeEditing = true
 
     init(context: ActiveStreamContext, model: AppModel, onClose: @escaping () -> Void = {}) {
         self.context = context
@@ -152,6 +154,34 @@ struct StreamView: View {
         return RunningSessionPolicy.runningTitle(host: host, apps: model.appsByHostID[host.id] ?? []) ?? "another app"
     }
 
+    private func beginEditingControls(_ session: MoonlightSession) {
+        guard !isEditingControls else { return }
+        wasInputCapturedBeforeEditing = session.isInputCaptured
+        showSoftwareKeyboard = false
+        deckMode = .gamepad
+        session.setInputCaptured(false)
+        isEditingControls = true
+    }
+
+    private func endEditingControls(_ session: MoonlightSession) {
+        guard isEditingControls else { return }
+        isEditingControls = false
+        if wasInputCapturedBeforeEditing {
+            session.setInputCaptured(true)
+        }
+    }
+
+    private func editorAvoidRects(inputs: StreamPoseInputs, poseFrames: StreamPoseFrames) -> [CGRect] {
+        var rects: [CGRect] = []
+        if let fold = inputs.fold, fold.isActive, fold.frame.width > 0, fold.frame.height > 0 {
+            rects.append(fold.frame)
+        }
+        if let rail = poseFrames.rail, rail.intersects(poseFrames.controls) {
+            rects.append(rail)
+        }
+        return rects
+    }
+
     @ViewBuilder
     private func gamepadControls(
         _ session: MoonlightSession,
@@ -160,7 +190,8 @@ struct StreamView: View {
         shape: OnScreenControlLayoutShape
     ) -> some View {
         let style = padStyle(pose: pose, width: width)
-        if let level = StreamControlsPolicy.gamepadLevel(
+        if !isEditingControls,
+           let level = StreamControlsPolicy.gamepadLevel(
             pose: pose,
             setting: model.settings.onScreenControls,
             streaming: session.state == .streaming,
@@ -196,7 +227,7 @@ struct StreamView: View {
 
     private func trackpadSurface(_ session: MoonlightSession) -> some View {
         TouchMouseInputView(
-            isEnabled: session.state == .streaming,
+            isEnabled: session.state == .streaming && !isEditingControls,
             touchMode: .trackpad,
             scalingMode: scalingMode,
             videoSize: CGSize(
@@ -227,7 +258,7 @@ struct StreamView: View {
             #endif
 
             TouchMouseInputView(
-                isEnabled: session.state == .streaming,
+                isEnabled: session.state == .streaming && !isEditingControls,
                 touchMode: touchMode,
                 scalingMode: scaling,
                 videoSize: CGSize(
@@ -384,6 +415,9 @@ struct StreamView: View {
                                     onSendSpecialKey: { shortcut in
                                         shortcut.send()
                                     },
+                                    onEditControls: activePose != .tent ? {
+                                        beginEditingControls(session)
+                                    } : nil,
                                     onRestartAtCurrentSize: restartAtCurrentSize(session: session, pose: activePose, proxy: proxy),
                                     onDisconnect: {
                                         disconnect(session)
@@ -396,19 +430,42 @@ struct StreamView: View {
                             }
                         }
                         .overlay(alignment: .leading) {
-                            if poseFrames.stripEdge?.isSide == true {
+                            if !isEditingControls, poseFrames.stripEdge?.isSide == true {
                                 LeftEdgeSwipeZone {
                                     disconnect(session)
                                 }
                                 .frame(width: 12)
                                 .frame(maxHeight: .infinity)
-                            } else if activePose != .book, poseFrames.stripEdge == nil, poseFrames.video.minX > 0.5 {
+                            } else if !isEditingControls, activePose != .book, poseFrames.stripEdge == nil, poseFrames.video.minX > 0.5 {
                                 LeftEdgeSwipeZone {
                                     disconnect(session)
                                 }
                                 .frame(width: 12, height: poseFrames.video.height)
                                 .padding(.top, poseFrames.video.minY)
                                 .frame(maxHeight: .infinity, alignment: .top)
+                            }
+                        }
+                        .overlay {
+                            if isEditingControls {
+                                OnScreenControlsEditorView(
+                                    controlsRect: poseFrames.controls,
+                                    windowSize: full.size,
+                                    windowSafeInsets: proxy.safeAreaInsets,
+                                    style: padStyle(pose: activePose, width: full.size.width),
+                                    level: model.settings.onScreenControls,
+                                    shape: layoutShape,
+                                    avoidRectsInWindow: editorAvoidRects(inputs: inputs, poseFrames: poseFrames),
+                                    initialConfig: model.settings.controlLayoutConfig,
+                                    onCancel: {
+                                        endEditingControls(session)
+                                    },
+                                    onSave: { updatedConfig in
+                                        var next = model.settings
+                                        next.controlLayoutConfig = updatedConfig
+                                        model.updateSettings(next)
+                                        endEditingControls(session)
+                                    }
+                                )
                             }
                         }
                         .overlay {
@@ -475,6 +532,9 @@ struct StreamView: View {
                                 width: Int(model.demoStreamPixels.width),
                                 height: Int(model.demoStreamPixels.height)
                             )
+                            if model.demoEditControls {
+                                beginEditingControls(activeSession)
+                            }
                         }
                     }
                     #endif
