@@ -100,4 +100,50 @@ final class CoreSplitTests: XCTestCase {
         await session.disconnectAndWait()
         XCTAssertEqual(session.state, .ended(nil))
     }
+
+    func testFrameRateDecodesLegacyClampsAndScalesBitrate() throws {
+        XCTAssertEqual(try JSONDecoder().decode(FrameRateOption.self, from: Data("30".utf8)), .fps30)
+        XCTAssertEqual(try JSONDecoder().decode(FrameRateOption.self, from: Data("60".utf8)), .fps60)
+        XCTAssertEqual(try JSONDecoder().decode(FrameRateOption.self, from: Data("120".utf8)), .fps120)
+        XCTAssertEqual(try JSONDecoder().decode(FrameRateOption.self, from: Data("144".utf8)), .fps144)
+
+        XCTAssertEqual(FrameRateOption(0).rawValue, FrameRateOption.minFPS)
+        XCTAssertEqual(FrameRateOption(999).rawValue, FrameRateOption.maxFPS)
+        XCTAssertEqual(try JSONDecoder().decode(FrameRateOption.self, from: Data("5".utf8)).rawValue, FrameRateOption.minFPS)
+        XCTAssertEqual(try JSONDecoder().decode(FrameRateOption.self, from: Data("800".utf8)).rawValue, FrameRateOption.maxFPS)
+
+        XCTAssertEqual(FrameRateOption.supported(maxDisplayFPS: 60).map(\.rawValue), [30, 40, 48, 60])
+        XCTAssertEqual(FrameRateOption.supported(maxDisplayFPS: 120).map(\.rawValue), [30, 40, 48, 60, 90, 120])
+        XCTAssertEqual(FrameRateOption.supported(maxDisplayFPS: 144).map(\.rawValue), [30, 40, 48, 60, 90, 120, 144])
+        XCTAssertEqual(FrameRateOption.supported(maxDisplayFPS: 165).map(\.rawValue), [30, 40, 48, 60, 90, 120, 144, 165])
+        XCTAssertEqual(FrameRateOption.supported(maxDisplayFPS: 240).map(\.rawValue), [30, 40, 48, 60, 90, 120, 144, 165, 240])
+        XCTAssertEqual(FrameRateOption.supported(maxDisplayFPS: 180).map(\.rawValue), [30, 40, 48, 60, 90, 120, 144, 165, 180])
+
+        XCTAssertEqual(StreamSettings.defaultBitrateKbps(width: 1920, height: 1080, fps: 40), 12_000)
+        XCTAssertEqual(StreamSettings.defaultBitrateKbps(width: 2560, height: 1440, fps: 90), 50_000)
+        XCTAssertEqual(StreamSettings.defaultBitrateKbps(width: 2560, height: 1440, fps: 165), 70_000)
+        XCTAssertEqual(StreamSettings.defaultBitrateKbps(width: 2560, height: 1440, fps: 240), 80_000)
+
+        let params = NativeStartParameters(
+            address: "10.0.0.52",
+            appVersion: "7.1.431.-1",
+            gfeVersion: nil,
+            rtspSessionURL: nil,
+            serverCodecModeSupport: Int32(SCM_H264),
+            width: 2560,
+            height: 1440,
+            fps: 144,
+            bitrateKbps: 60_000,
+            audioConfiguration: AudioChannelConfiguration.stereo.moonlightAudioConfiguration,
+            supportedVideoFormats: Int32(VIDEO_FORMAT_H264),
+            colorSpace: Int32(COLORSPACE_REC_709),
+            colorRange: Int32(COLOR_RANGE_LIMITED),
+            encryptionFlags: 0,
+            riKey: Data(repeating: 0x11, count: 16),
+            riKeyId: 1
+        )
+        let config = LimelightConnectionDriver.makeStreamConfiguration(from: params)
+        XCTAssertEqual(config.fps, 144)
+        XCTAssertEqual(config.clientRefreshRateX100, 14_400)
+    }
 }

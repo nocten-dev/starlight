@@ -78,22 +78,20 @@ public protocol NativeConnectionDriver: Sendable {
 
 public struct LimelightConnectionDriver: NativeConnectionDriver {
     public init() {}
-    public func startConnection(_ params: NativeStartParameters) -> Int32 {
-        AppleCryptoBridge.register()
-        var serverInfo = SERVER_INFORMATION()
-        LiInitializeServerInformation(&serverInfo)
 
+    public static func makeStreamConfiguration(from params: NativeStartParameters) -> STREAM_CONFIGURATION {
+        let clampedFPS = Int32(FrameRateOption.clamped(Int(params.fps)))
         var streamConfig = STREAM_CONFIGURATION()
         LiInitializeStreamConfiguration(&streamConfig)
         streamConfig.width = params.width
         streamConfig.height = params.height
-        streamConfig.fps = params.fps
+        streamConfig.fps = clampedFPS
         streamConfig.bitrate = params.bitrateKbps
         streamConfig.packetSize = params.network.packetSize
         streamConfig.streamingRemotely = params.network.streamingRemotely
         streamConfig.audioConfiguration = params.audioConfiguration
         streamConfig.supportedVideoFormats = params.supportedVideoFormats
-        streamConfig.clientRefreshRateX100 = params.fps * 100
+        streamConfig.clientRefreshRateX100 = clampedFPS * 100
         streamConfig.colorSpace = params.colorSpace
         streamConfig.colorRange = params.colorRange
         streamConfig.encryptionFlags = params.encryptionFlags
@@ -113,6 +111,16 @@ public struct LimelightConnectionDriver: NativeConnectionDriver {
                 }
             }
         }
+
+        return streamConfig
+    }
+
+    public func startConnection(_ params: NativeStartParameters) -> Int32 {
+        AppleCryptoBridge.register()
+        var serverInfo = SERVER_INFORMATION()
+        LiInitializeServerInformation(&serverInfo)
+
+        var streamConfig = Self.makeStreamConfiguration(from: params)
 
         var clCallbacks = MoonlightCallbackRegistry.makeConnectionCallbacks()
         var drCallbacks = MoonlightCallbackRegistry.makeVideoCallbacks()
