@@ -191,6 +191,7 @@ struct StreamView: View {
     ) -> some View {
         let style = padStyle(pose: pose, width: width)
         if !isEditingControls,
+           session.backgroundMode == .foreground,
            let level = StreamControlsPolicy.gamepadLevel(
             pose: pose,
             setting: model.settings.onScreenControls,
@@ -227,7 +228,7 @@ struct StreamView: View {
 
     private func trackpadSurface(_ session: MoonlightSession) -> some View {
         TouchMouseInputView(
-            isEnabled: session.state == .streaming && !isEditingControls,
+            isEnabled: session.state == .streaming && !isEditingControls && session.backgroundMode == .foreground,
             touchMode: .trackpad,
             scalingMode: scalingMode,
             videoSize: CGSize(
@@ -258,7 +259,7 @@ struct StreamView: View {
             #endif
 
             TouchMouseInputView(
-                isEnabled: session.state == .streaming && !isEditingControls,
+                isEnabled: session.state == .streaming && !isEditingControls && session.backgroundMode == .foreground,
                 touchMode: touchMode,
                 scalingMode: scaling,
                 videoSize: CGSize(
@@ -512,6 +513,11 @@ struct StreamView: View {
             .onAppear {
                 UIApplication.shared.isIdleTimerDisabled = true
                 let activeSession = model.ensureSession(for: context)
+                activeSession.setExternalDisplayActive(model.streamDisplayTarget == .externalDisplay)
+                activeSession.updateBackgroundSettings(
+                    pipEnabled: model.settings.enablePictureInPicture,
+                    gracePeriod: model.settings.backgroundGracePeriod
+                )
                 session = activeSession
                 if activeSession.state == .idle && !hasStarted {
                     hasStarted = true
@@ -564,9 +570,17 @@ struct StreamView: View {
                     }
                 }
             }
+            .onChange(of: model.streamDisplayTarget) { _, target in
+                session?.setExternalDisplayActive(target == .externalDisplay)
+            }
             .onChange(of: scenePhase) { _, newPhase in
-                if newPhase == .background && model.streamDisplayTarget != .externalDisplay {
+                switch newPhase {
+                case .background:
                     session?.handleDidEnterBackground()
+                case .active:
+                    session?.handleDidBecomeActive()
+                default:
+                    break
                 }
             }
             .onChange(of: session?.state) { _, newState in

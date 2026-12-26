@@ -59,6 +59,7 @@ final class VideoDecoder: @unchecked Sendable {
     private var requestedFullRange = false
     private var parameterSets: [Int32: Data] = [:]
     private var needsIDR = true
+    private var isRenderingPaused = false
     private var recoveryPolicy = VideoDecodeRecoveryPolicy(rfiEnabled: false)
     private var timebaseAligned = false
 
@@ -124,6 +125,19 @@ final class VideoDecoder: @unchecked Sendable {
     func setColorRange(fullRange: Bool) {
         lock.withLock {
             requestedFullRange = fullRange
+        }
+    }
+
+    func setRenderingPaused(_ paused: Bool) {
+        let shouldRequestIDR: Bool = lock.withLock {
+            guard isRenderingPaused != paused else { return false }
+            isRenderingPaused = paused
+            needsIDR = true
+            timebaseAligned = false
+            return !paused
+        }
+        if shouldRequestIDR {
+            LiRequestIdrFrame()
         }
     }
 
@@ -194,8 +208,12 @@ final class VideoDecoder: @unchecked Sendable {
     }
 
     func submitDecodeUnit(_ decodeUnit: UnsafeMutablePointer<DECODE_UNIT>) -> Int32 {
+        let (paused, format) = lock.withLock { (isRenderingPaused, videoFormat) }
+        if paused {
+            return DR_OK
+        }
         let du = decodeUnit.pointee
-        let isAV1 = (lock.withLock { videoFormat } & VIDEO_FORMAT_MASK_AV1) != 0
+        let isAV1 = (format & VIDEO_FORMAT_MASK_AV1) != 0
 
         let prepared: (payload: Data, formatDesc: CMVideoFormatDescription, session: VTDecompressionSession, rtpTimestamp: UInt32)?
         let oldSessionToInvalidate: VTDecompressionSession?

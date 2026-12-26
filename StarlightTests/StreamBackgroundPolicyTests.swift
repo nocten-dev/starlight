@@ -1,3 +1,5 @@
+import AVFoundation
+import AVKit
 import CoreMedia
 import Foundation
 import XCTest
@@ -214,5 +216,33 @@ final class StreamBackgroundPolicyTests: XCTestCase {
         let decoded = try JSONDecoder().decode(StreamSettings.self, from: Data(json.utf8))
         XCTAssertTrue(decoded.enablePictureInPicture)
         XCTAssertEqual(decoded.backgroundGracePeriod, .seconds60)
+    }
+
+    @MainActor
+    func testPiPControllerDelegateReportsLiveStreamAndCompletesSkip() {
+        let controller = StreamPictureInPictureController()
+        let layer = AVSampleBufferDisplayLayer()
+        let contentSource = AVPictureInPictureController.ContentSource(
+            sampleBufferDisplayLayer: layer,
+            playbackDelegate: controller
+        )
+        let avController = AVPictureInPictureController(contentSource: contentSource)
+
+        controller.updateState(isStreaming: true, pipEnabled: true, externalDisplayActive: false)
+        XCTAssertFalse(controller.pictureInPictureControllerIsPlaybackPaused(avController))
+        let range = controller.pictureInPictureControllerTimeRangeForPlayback(avController)
+        XCTAssertTrue(range.isValid)
+        XCTAssertTrue(range.duration.isPositiveInfinity)
+        XCTAssertFalse(controller.pictureInPictureControllerShouldProhibitBackgroundAudioPlayback(avController))
+
+        let skipCompleted = expectation(description: "skip completion invoked")
+        controller.pictureInPictureController(avController, skipByInterval: CMTime(seconds: 15, preferredTimescale: 600)) {
+            skipCompleted.fulfill()
+        }
+        wait(for: [skipCompleted], timeout: 1.0)
+
+        controller.updateState(isStreaming: false, pipEnabled: true, externalDisplayActive: false)
+        XCTAssertTrue(controller.pictureInPictureControllerIsPlaybackPaused(avController))
+        XCTAssertFalse(controller.pictureInPictureControllerTimeRangeForPlayback(avController).isValid)
     }
 }

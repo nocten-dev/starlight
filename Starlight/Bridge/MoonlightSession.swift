@@ -267,6 +267,7 @@ final class MoonlightSession {
     private(set) var isConnectionPoor = false
     private(set) var isRemoteOrTunnel = false
     private(set) var isInputCaptured = true
+    private(set) var backgroundMode: StreamBackgroundMode = .foreground
     private(set) var connectedControllerCount = 0
     private(set) var activePhysicalGamepadMask: UInt16 = 0
     private(set) var lastControllerInputDate: Date?
@@ -279,17 +280,25 @@ final class MoonlightSession {
     private let audioPipeline = AudioPipeline()
     private let controllerInput = GameControllerInput()
     private let hardwareInput = HardwareKeyboardMouseInput()
+    private let pipController = StreamPictureInPictureController()
     let onScreenGamepad: OnScreenGamepad
 
     private var activeSettings: StreamSettings = .default
     private var activeNativeSize: CGSize = CGSize(width: 1920, height: 1080)
     private var activeSafeAreaSize: CGSize?
     private var displaySupportsHDR = false
+    private var externalDisplayActive = false
+    private var sceneIsForeground = true
+    private var isDemoSession = false
+    private var wasInputCapturedBeforeBackground = true
     private var statsTimer: Timer?
     private var lastRTPSample: (counters: RTPCounters, time: CFAbsoluteTime)?
     private var isStopping = false
     private var activeTask: Task<Void, Never>?
     private var pendingStopTask: Task<Void, Never>?
+    private var pipHandoffTask: Task<Void, Never>?
+    private var gracePeriodTask: Task<Void, Never>?
+    private var graceBackgroundTaskID: UIBackgroundTaskIdentifier = .invalid
 
     init(
         httpClient: HostHTTPClient = HostHTTPClient(),
@@ -354,16 +363,34 @@ final class MoonlightSession {
                 self?.lastControllerInputDate = Date()
             }
         }
+
+        pipController.onPiPWillStart = { [weak self] in
+            self?.enterPictureInPictureMode()
+        }
+        pipController.onPiPDidStart = { [weak self] in
+            self?.enterPictureInPictureMode()
+        }
+        pipController.onPiPFailedToStart = { [weak self] in
+            self?.handlePiPRefused()
+        }
+        pipController.onPiPRestoreRequested = { [weak self] in
+            self?.resumeFromBackgroundOrPiP()
+        }
+        pipController.onPiPDidStop = { [weak self] wasRestoring in
+            self?.handlePiPDidStop(wasRestoring: wasRestoring)
+        }
     }
 
     #if DEBUG
     func enterDemoStreaming(width: Int = 0, height: Int = 0) {
+        isDemoSession = true
         stats.width = width
         stats.height = height
         state = .streaming
     }
 
     func enterDemoEnded(_ error: StreamError?, isRemoteOrTunnel: Bool = false) {
+        isDemoSession = true
         self.isRemoteOrTunnel = isRemoteOrTunnel
         state = .ended(error)
     }
@@ -371,6 +398,22 @@ final class MoonlightSession {
 
     func attach(displayLayer: AVSampleBufferDisplayLayer?) {
         videoDecoder.attach(displayLayer: displayLayer)
+        if !isDemoSession {
+            pipController.attach(displayLayer: displayLayer)
+            syncPiPConfiguration()
+        }
+    }
+
+    func setExternalDisplayActive(_ active: Bool) {
+        guard externalDisplayActive != active else { return }
+        externalDisplayActive = active
+        syncPiPConfiguration()
+    }
+
+    func updateBackgroundSettings(pipEnabled: Bool, gracePeriod: BackgroundGracePeriod) {
+        activeSettings.enablePictureInPicture = pipEnabled
+        activeSettings.backgroundGracePeriod = gracePeriod
+        syncPiPConfiguration()
     }
 
     func start(
@@ -390,6 +433,12 @@ final class MoonlightSession {
         self.activeSafeAreaSize = safeAreaSize
         self.displaySupportsHDR = displaySupportsHDR
         self.isStopping = false
+        self.isDemoSession = false
+        self.backgroundMode = .foreground
+        self.pipHandoffTask?.cancel()
+        self.pipHandoffTask = nil
+        cancelGracePeriod()
+        videoDecoder.setRenderingPaused(false)
         self.isConnectionPoor = false
         let initialProfile: StreamNetworkProfile = settings.networkMode == .remote ? .tunnel : .lan
         self.isRemoteOrTunnel = StreamEncryptionPolicy.isRemote(network: initialProfile, hostAddress: host.address)
@@ -438,6 +487,12 @@ final class MoonlightSession {
         isStopping = true
         activeTask?.cancel()
         activeTask = nil
+        pipHandoffTask?.cancel()
+        pipHandoffTask = nil
+        cancelGracePeriod()
+        backgroundMode = .foreground
+        videoDecoder.setRenderingPaused(false)
+        pipController.teardown()
         stopStatsTimer()
         onScreenGamepad.connectionDidStop()
         controllerInput.stop()
@@ -466,6 +521,12 @@ final class MoonlightSession {
         isStopping = true
         activeTask?.cancel()
         activeTask = nil
+        pipHandoffTask?.cancel()
+        pipHandoffTask = nil
+        cancelGracePeriod()
+        backgroundMode = .foreground
+        videoDecoder.setRenderingPaused(false)
+        pipController.teardown()
         stopStatsTimer()
         onScreenGamepad.connectionDidStop()
         controllerInput.stop()
@@ -489,6 +550,12 @@ final class MoonlightSession {
         isStopping = true
         activeTask?.cancel()
         activeTask = nil
+        pipHandoffTask?.cancel()
+        pipHandoffTask = nil
+        cancelGracePeriod()
+        backgroundMode = .foreground
+        videoDecoder.setRenderingPaused(false)
+        pipController.teardown()
         stopStatsTimer()
         onScreenGamepad.connectionDidStop()
         controllerInput.stop()
@@ -517,30 +584,250 @@ final class MoonlightSession {
     }
 
     func handleDidEnterBackground() {
-        switch state {
-        case .streaming, .connecting, .reconnecting:
-            isStopping = true
-            activeTask?.cancel()
-            activeTask = nil
-            stopStatsTimer()
-            onScreenGamepad.connectionDidStop()
-            controllerInput.stop()
-            hardwareInput.stop()
-            state = .pausedForResume
+        sceneIsForeground = false
+        guard !isDemoSession else { return }
 
-            let bgTaskId = UIApplication.shared.beginBackgroundTask(withName: "StarlightStopStream") {
-                // Expiration handler: interruption has already been requested.
-            }
-            pendingStopTask = Task { [coordinator] in
-                await coordinator.stop {
-                    MoonlightCallbackRegistry.shared.clear()
+        let isConnecting: Bool
+        switch state {
+        case .connecting, .reconnecting:
+            isConnecting = true
+        default:
+            isConnecting = false
+        }
+
+        let action = StreamBackgroundPolicy.onDidEnterBackground(
+            isStreaming: state == .streaming,
+            isConnecting: isConnecting,
+            pipEnabled: activeSettings.enablePictureInPicture,
+            pipSupported: pipController.isSupported,
+            isPiPActive: pipController.isActive,
+            isPiPPossible: pipController.isPossible,
+            externalDisplayActive: externalDisplayActive,
+            gracePeriod: activeSettings.backgroundGracePeriod
+        )
+
+        switch action {
+        case .keepForeground:
+            break
+        case .enterPictureInPicture:
+            enterPictureInPictureMode()
+        case .waitForAutomaticPiP:
+            pipHandoffTask?.cancel()
+            pipHandoffTask = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(StreamBackgroundPolicy.automaticPiPHandoffTimeout))
+                guard !Task.isCancelled, let self else { return }
+                if !self.sceneIsForeground && self.state == .streaming && !self.pipController.isActive && self.backgroundMode != .pictureInPicture {
+                    self.handlePiPRefused()
                 }
+            }
+        case .enterGracePeriod(let seconds):
+            enterGracePeriodMode(seconds: seconds)
+        case .disconnectImmediately:
+            stopForImmediateBackgroundPause()
+        case .resumeForeground, .disconnectAfterGrace, .disconnectFromPiPClose:
+            break
+        }
+    }
+
+    func handleDidBecomeActive() {
+        sceneIsForeground = true
+        pipHandoffTask?.cancel()
+        pipHandoffTask = nil
+
+        let action = StreamBackgroundPolicy.onReturnToForeground(mode: backgroundMode)
+        if action == .resumeForeground {
+            if pipController.isActive {
+                pipController.stopForForegroundRestore()
+            }
+            resumeFromBackgroundOrPiP()
+        }
+    }
+
+    private func syncPiPConfiguration() {
+        guard !isDemoSession else { return }
+        pipController.updateState(
+            isStreaming: state == .streaming,
+            pipEnabled: activeSettings.enablePictureInPicture,
+            externalDisplayActive: externalDisplayActive
+        )
+    }
+
+    private func enterPictureInPictureMode() {
+        pipHandoffTask?.cancel()
+        pipHandoffTask = nil
+        cancelGracePeriod()
+        guard state == .streaming else { return }
+        if backgroundMode == .foreground {
+            wasInputCapturedBeforeBackground = isInputCaptured
+        }
+        backgroundMode = .pictureInPicture
+        videoDecoder.setRenderingPaused(false)
+        let inputPolicy = StreamBackgroundPolicy.inputPolicy(
+            mode: .pictureInPicture,
+            hasPhysicalController: connectedControllerCount > 0
+        )
+        if !inputPolicy.allowOnScreenGamepad {
+            onScreenGamepad.connectionDidStop()
+        }
+        if !inputPolicy.allowHardwareKeyboardMouse {
+            setInputCaptured(false)
+        }
+        if !inputPolicy.allowPhysicalController {
+            controllerInput.stop()
+        }
+    }
+
+    private func handlePiPRefused() {
+        pipHandoffTask?.cancel()
+        pipHandoffTask = nil
+        let action = StreamBackgroundPolicy.onPiPRefused(
+            isInBackground: !sceneIsForeground,
+            isStreaming: state == .streaming,
+            gracePeriod: activeSettings.backgroundGracePeriod
+        )
+        switch action {
+        case .enterGracePeriod(let seconds):
+            enterGracePeriodMode(seconds: seconds)
+        case .disconnectImmediately:
+            stopForImmediateBackgroundPause()
+        default:
+            break
+        }
+    }
+
+    private func handlePiPDidStop(wasRestoring: Bool) {
+        let action = StreamBackgroundPolicy.onPiPStopped(
+            wasRestoring: wasRestoring,
+            sceneIsForeground: sceneIsForeground
+        )
+        switch action {
+        case .resumeForeground:
+            resumeFromBackgroundOrPiP()
+        case .disconnectFromPiPClose:
+            disconnect()
+        default:
+            break
+        }
+    }
+
+    private func enterGracePeriodMode(seconds: TimeInterval) {
+        pipHandoffTask?.cancel()
+        pipHandoffTask = nil
+        cancelGracePeriod()
+        guard state == .streaming else { return }
+
+        if backgroundMode == .foreground {
+            wasInputCapturedBeforeBackground = isInputCaptured
+        }
+        backgroundMode = .gracePeriod
+        videoDecoder.setRenderingPaused(true)
+        onScreenGamepad.connectionDidStop()
+        setInputCaptured(false)
+        controllerInput.stop()
+
+        graceBackgroundTaskID = UIApplication.shared.beginBackgroundTask(withName: "StarlightBackgroundGrace") { [weak self] in
+            Task { @MainActor [weak self] in
+                self?.handleGracePeriodExpired()
+            }
+        }
+
+        gracePeriodTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(seconds))
+            guard !Task.isCancelled, let self else { return }
+            let action = StreamBackgroundPolicy.onGracePeriodExpired(isPiPActive: self.pipController.isActive)
+            if action == .disconnectAfterGrace {
+                self.handleGracePeriodExpired()
+            }
+        }
+    }
+
+    private func cancelGracePeriod() {
+        gracePeriodTask?.cancel()
+        gracePeriodTask = nil
+        if graceBackgroundTaskID != .invalid {
+            UIApplication.shared.endBackgroundTask(graceBackgroundTaskID)
+            graceBackgroundTaskID = .invalid
+        }
+    }
+
+    private func handleGracePeriodExpired() {
+        cancelGracePeriod()
+        guard state == .streaming else { return }
+        backgroundMode = .endedAfterGrace
+        videoDecoder.setRenderingPaused(false)
+        isStopping = true
+        activeTask?.cancel()
+        activeTask = nil
+        stopStatsTimer()
+        onScreenGamepad.connectionDidStop()
+        controllerInput.stop()
+        hardwareInput.stop()
+        pipController.teardown()
+
+        let bgTaskId = UIApplication.shared.beginBackgroundTask(withName: "StarlightGraceDisconnect") {}
+        pendingStopTask = Task { [weak self] in
+            guard let self else {
                 if bgTaskId != .invalid {
                     UIApplication.shared.endBackgroundTask(bgTaskId)
                 }
+                return
             }
-        default:
-            break
+            await self.coordinator.stop {
+                MoonlightCallbackRegistry.shared.clear()
+            }
+            self.state = .ended(.streamEnded(reason: "Disconnected after staying in the background."))
+            if bgTaskId != .invalid {
+                UIApplication.shared.endBackgroundTask(bgTaskId)
+            }
+        }
+    }
+
+    private func resumeFromBackgroundOrPiP() {
+        pipHandoffTask?.cancel()
+        pipHandoffTask = nil
+        cancelGracePeriod()
+        guard state == .streaming, backgroundMode != .foreground else { return }
+        let wasGrace = (backgroundMode == .gracePeriod)
+        backgroundMode = .foreground
+        if wasGrace {
+            videoDecoder.setRenderingPaused(false)
+        }
+        onScreenGamepad.connectionDidStart()
+        controllerInput.start()
+        if wasInputCapturedBeforeBackground {
+            setInputCaptured(true)
+        }
+        if audioState.isDegraded {
+            _ = audioPipeline.retryAudio()
+        }
+        syncPiPConfiguration()
+    }
+
+    private func stopForImmediateBackgroundPause() {
+        pipHandoffTask?.cancel()
+        pipHandoffTask = nil
+        cancelGracePeriod()
+        backgroundMode = .foreground
+        videoDecoder.setRenderingPaused(false)
+        pipController.teardown()
+
+        isStopping = true
+        activeTask?.cancel()
+        activeTask = nil
+        stopStatsTimer()
+        onScreenGamepad.connectionDidStop()
+        controllerInput.stop()
+        hardwareInput.stop()
+        state = .pausedForResume
+
+        let bgTaskId = UIApplication.shared.beginBackgroundTask(withName: "StarlightStopStream") {}
+        pendingStopTask = Task { [coordinator] in
+            await coordinator.stop {
+                MoonlightCallbackRegistry.shared.clear()
+            }
+            if bgTaskId != .invalid {
+                UIApplication.shared.endBackgroundTask(bgTaskId)
+            }
         }
     }
 
@@ -625,10 +912,12 @@ final class MoonlightSession {
                     Task { @MainActor [weak self] in
                         guard let self, !self.isStopping else { return }
                         self.state = .streaming
+                        self.backgroundMode = .foreground
                         self.onScreenGamepad.connectionDidStart()
                         self.controllerInput.start()
                         self.hardwareInput.start()
                         self.applyInputCaptured(true)
+                        self.syncPiPConfiguration()
                         self.startStatsTimer()
                     }
                 },
@@ -636,6 +925,12 @@ final class MoonlightSession {
                     Task { @MainActor [weak self] in
                         guard let self, !self.isStopping else { return }
                         self.stopStatsTimer()
+                        self.pipHandoffTask?.cancel()
+                        self.pipHandoffTask = nil
+                        self.cancelGracePeriod()
+                        self.backgroundMode = .foreground
+                        self.videoDecoder.setRenderingPaused(false)
+                        self.pipController.teardown()
                         self.onScreenGamepad.connectionDidStop()
                         self.controllerInput.stop()
                         self.hardwareInput.stop()
