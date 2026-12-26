@@ -37,7 +37,7 @@ struct TVSettingsView: View {
                 Picker("Resolution", selection: resolutionBinding) {
                     ForEach(TVSettingsPolicy.resolutions) { preset in
                         let dims = preset.dimensions(nativeSize: model.scenePixelSize)
-                        Text("\(preset.title) (\(dims.width)x\(dims.height))").tag(preset)
+                        Text("\(preset.title) (\(String(dims.width))x\(String(dims.height)))").tag(preset)
                     }
                 }
                 .accessibilityIdentifier("tv-settings-resolution")

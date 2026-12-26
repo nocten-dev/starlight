@@ -140,7 +140,7 @@ struct TVStreamView: View {
                 Text(context.app.title)
                     .font(.largeTitle.weight(.bold))
                     .foregroundStyle(.white)
-                Text("\(context.host.name) · \(dims.width)x\(dims.height) @ \(model.settings.fps.rawValue) fps")
+                Text("\(context.host.name) · \(String(dims.width))x\(String(dims.height)) @ \(model.settings.fps.rawValue) fps")
                     .font(.title3)
                     .foregroundStyle(.white.opacity(0.7))
                 Text("Press Menu on the remote for stream controls")

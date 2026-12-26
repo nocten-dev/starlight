@@ -167,6 +167,7 @@ struct TVHostGridView: View {
             }
             .accessibilityIdentifier("tv-settings-button")
         }
+        .focusSection()
     }
 
     private var emptyHostsCard: some View {
@@ -265,7 +266,7 @@ private struct TVHostCard: View {
 
                 HStack {
                     Label(
-                        host.isPaired ? "Paired" : "Tap to Pair",
+                        host.isPaired ? "Paired" : "Select to Pair",
                         systemImage: host.isPaired ? "checkmark.shield.fill" : "lock.shield"
                     )
                     .font(.caption)

@@ -194,6 +194,7 @@ struct TVHostDetailView: View {
             }
             .accessibilityIdentifier("tv-host-remove-button")
         }
+        .focusSection()
     }
 
     private func subtitleText(for host: Host) -> String {
@@ -244,6 +245,7 @@ struct TVHostDetailView: View {
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 24))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("tv-running-banner")
+        .focusSection()
     }
 
     private func unpairedCard(host: Host) -> some View {
@@ -343,16 +345,9 @@ private struct TVAppCard: View {
                                 .resizable()
                                 .scaledToFill()
                         } else {
-                            VStack(spacing: 14) {
-                                Image(systemName: "gamecontroller.fill")
-                                    .font(.system(size: 44))
-                                    .foregroundStyle(.secondary)
-                                Text(app.title)
-                                    .font(.callout.weight(.semibold))
-                                    .multilineTextAlignment(.center)
-                                    .lineLimit(3)
-                                    .padding(.horizontal, 16)
-                            }
+                            Image(systemName: "gamecontroller.fill")
+                                .font(.system(size: 54))
+                                .foregroundStyle(.secondary)
                         }
                     }
                     .frame(height: 220)
@@ -373,6 +368,7 @@ private struct TVAppCard: View {
                 Text(app.title)
                     .font(.callout.weight(.semibold))
                     .lineLimit(1)
+                    .minimumScaleFactor(0.85)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 6)
                     .padding(.bottom, 6)

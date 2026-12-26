@@ -29,11 +29,12 @@ struct TVPairingView: View {
             VStack(spacing: 12) {
                 Text("Pair with \(host.name)")
                     .font(.largeTitle.weight(.bold))
-                Text("Enter this PIN in Sunshine, Apollo, or GeForce Experience on \(host.displayAddress).")
+                Text("Enter this PIN in Sunshine or Apollo on \(host.displayAddress).")
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
-                    .frame(maxWidth: 900)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: 780)
             }
 
             HStack(spacing: 24) {

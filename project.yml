@@ -283,6 +283,26 @@ targets:
         CODE_SIGN_IDENTITY: "-"
         DEVELOPMENT_TEAM: ""
 
+  StarlightTVUITests:
+    type: bundle.ui-testing
+    platform: tvOS
+    deploymentTarget: "27.3"
+    sources:
+      - path: StarlightTVUITests
+    dependencies:
+      - target: StarlightTV
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.patrickhere.starlight.tvuitests
+        TVOS_DEPLOYMENT_TARGET: "27.3"
+        TARGETED_DEVICE_FAMILY: "3"
+        GENERATE_INFOPLIST_FILE: YES
+        SWIFT_STRICT_CONCURRENCY: complete
+        TEST_TARGET_NAME: StarlightTV
+        CODE_SIGNING_ALLOWED: YES
+        CODE_SIGN_IDENTITY: "-"
+        DEVELOPMENT_TEAM: ""
+
 schemes:
   Starlight:
     build:
@@ -319,11 +339,13 @@ schemes:
       targets:
         StarlightTV: all
         StarlightTVTests: [test]
+        StarlightTVUITests: [test]
     run:
       config: Debug
     test:
       config: Debug
       targets:
         - StarlightTVTests
+        - StarlightTVUITests
     archive:
       config: Release
