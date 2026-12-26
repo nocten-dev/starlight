@@ -843,6 +843,17 @@ private final class MoonlightCallbackRegistry: @unchecked Sendable {
                 b: b
             )
         }
+        callbacks.setAdaptiveTriggers = { controllerNumber, eventFlags, typeLeft, typeRight, left, right in
+            let size = Int(DS_EFFECT_PAYLOAD_SIZE)
+            MoonlightCallbackRegistry.shared.bridge?.controllerInput.setAdaptiveTriggers(
+                controllerNumber: controllerNumber,
+                eventFlags: eventFlags,
+                typeLeft: typeLeft,
+                typeRight: typeRight,
+                left: left.map { Array(UnsafeBufferPointer(start: $0, count: size)) } ?? [],
+                right: right.map { Array(UnsafeBufferPointer(start: $0, count: size)) } ?? []
+            )
+        }
         callbacks.setHdrMode = { enabled in
             MoonlightCallbackRegistry.shared.bridge?.decoder.setHDRMode(enabled: enabled)
         }

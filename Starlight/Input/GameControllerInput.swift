@@ -288,6 +288,8 @@ final class GameControllerInput: @unchecked Sendable {
             if let ds = controller.extendedGamepad as? GCDualSenseGamepad {
                 ds.touchpadPrimary.valueChangedHandler = nil
                 ds.touchpadSecondary.valueChangedHandler = nil
+                ds.leftTrigger.setModeOff()
+                ds.rightTrigger.setModeOff()
             }
         }
         for channel in allChannels {
@@ -402,6 +404,31 @@ final class GameControllerInput: @unchecked Sendable {
             green: Float(g) / 255.0,
             blue: Float(b) / 255.0
         )
+    }
+
+    func setAdaptiveTriggers(
+        controllerNumber: UInt16,
+        eventFlags: UInt8,
+        typeLeft: UInt8,
+        typeRight: UInt8,
+        left: [UInt8],
+        right: [UInt8]
+    ) {
+        guard controllerNumber < 16 else { return }
+        let slot = UInt8(controllerNumber)
+
+        lock.lock()
+        let controller = isActive ? primaryControllerLocked(for: slot) : nil
+        lock.unlock()
+
+        guard let dualSense = controller?.extendedGamepad as? GCDualSenseGamepad else { return }
+        let update = DualSenseTriggerEffect.Update(eventFlags: eventFlags)
+        if update.left {
+            DualSenseTriggerEffect.decode(type: typeLeft, payload: left).apply(to: dualSense.leftTrigger)
+        }
+        if update.right {
+            DualSenseTriggerEffect.decode(type: typeRight, payload: right).apply(to: dualSense.rightTrigger)
+        }
     }
 
     private func playHaptic(slot: UInt8, locality: HapticLocalityKey, intensity: Float, sharpness: Float) {
