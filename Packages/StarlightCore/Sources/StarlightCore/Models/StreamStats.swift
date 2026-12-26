@@ -10,6 +10,7 @@ public struct StreamStats: Equatable, Sendable {
     public var networkRTTMs: Int = 0
     public var droppedFrames: Int = 0
     public var totalFrames: Int = 0
+    public var idrRequests: Int = 0
     public var isHDRActive: Bool = false
     public var audioActive: Bool = true
     public var isSlowConnection: Bool = false
@@ -24,6 +25,7 @@ public struct StreamStats: Equatable, Sendable {
         networkRTTMs: Int = 0,
         droppedFrames: Int = 0,
         totalFrames: Int = 0,
+        idrRequests: Int = 0,
         isHDRActive: Bool = false,
         audioActive: Bool = true,
         isSlowConnection: Bool = false
@@ -37,6 +39,7 @@ public struct StreamStats: Equatable, Sendable {
         self.networkRTTMs = networkRTTMs
         self.droppedFrames = droppedFrames
         self.totalFrames = totalFrames
+        self.idrRequests = idrRequests
         self.isHDRActive = isHDRActive
         self.audioActive = audioActive
         self.isSlowConnection = isSlowConnection
@@ -45,5 +48,11 @@ public struct StreamStats: Equatable, Sendable {
     public var droppedPercent: Double {
         guard totalFrames > 0 else { return 0 }
         return (Double(droppedFrames) / Double(totalFrames)) * 100.0
+    }
+}
+
+public enum MoonlightLogParser {
+    public static func isIdrRequestSent(_ message: String) -> Bool {
+        message.trimmingCharacters(in: .whitespacesAndNewlines) == "IDR frame request sent"
     }
 }

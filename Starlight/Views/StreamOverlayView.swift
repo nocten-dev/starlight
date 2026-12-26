@@ -67,15 +67,16 @@ struct StreamOverlayView: View {
         let fpsText = stats.renderedFPS > 0 ? String(format: "%.0f fps", stats.renderedFPS) : "— fps"
         let decodeText = stats.decodeLatencyMs > 0 ? String(format: "%.1f ms", stats.decodeLatencyMs) : "— ms"
         let rttText = stats.networkRTTMs > 0 ? "\(stats.networkRTTMs) ms RTT" : "—"
+        let idrText = "\(stats.idrRequests) IDR"
         let dropText = stats.droppedFrames > 0 ? String(format: " · %d dropped (%.1f%%)", stats.droppedFrames, stats.droppedPercent) : ""
 
-        return Text("\(resText) · \(codecText) · \(fpsText) · \(decodeText) · \(rttText)\(dropText)")
+        return Text("\(resText) · \(codecText) · \(fpsText) · \(decodeText) · \(rttText) · \(idrText)\(dropText)")
             .font(.caption.monospacedDigit())
             .foregroundStyle(.primary)
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
             .modifier(GlassSurfaceModifier(reduceTransparency: reduceTransparency, interactive: false))
-            .accessibilityLabel("Stream stats: \(resText), \(codecText), \(fpsText), decode latency \(decodeText), network latency \(rttText)")
+            .accessibilityLabel("Stream stats: \(resText), \(codecText), \(fpsText), decode latency \(decodeText), network latency \(rttText), \(idrText)")
     }
 
     private func audioMutedNotice(message: String) -> some View {

@@ -122,8 +122,12 @@ public struct LimelightConnectionDriver: NativeConnectionDriver {
 
         var streamConfig = Self.makeStreamConfiguration(from: params)
 
+        MoonlightCallbackRegistry.shared.installLogBridgeIfNeeded()
+
         var clCallbacks = MoonlightCallbackRegistry.makeConnectionCallbacks()
-        var drCallbacks = MoonlightCallbackRegistry.makeVideoCallbacks()
+        var drCallbacks = MoonlightCallbackRegistry.makeVideoCallbacks(
+            capabilities: VideoCapabilityPolicy.capabilities(for: params.supportedVideoFormats)
+        )
         var arCallbacks = MoonlightCallbackRegistry.makeAudioCallbacks()
 
         return params.address.withCString { addrPtr in
@@ -726,9 +730,13 @@ public final class MoonlightSession {
             var rtt: UInt32 = 0
             var variance: UInt32 = 0
             let hasRTT = LiGetEstimatedRttInfo(&rtt, &variance)
+            let idrRequests = MoonlightCallbackRegistry.shared.idrRequests
             Task { @MainActor [weak self] in
-                guard let self, hasRTT else { return }
-                self.stats.networkRTTMs = Int(rtt)
+                guard let self else { return }
+                self.stats.idrRequests = idrRequests
+                if hasRTT {
+                    self.stats.networkRTTMs = Int(rtt)
+                }
             }
         }
     }
@@ -776,6 +784,8 @@ private final class MoonlightCallbackRegistry: @unchecked Sendable {
     private let lock = NSLock()
     private var activeBridge: MoonlightCallbackBridge?
     private var stageError: StreamError?
+    private var idrRequestCount = 0
+    private var logBridgeInstalled = false
 
     var bridge: MoonlightCallbackBridge? {
         lock.lock()
@@ -789,11 +799,39 @@ private final class MoonlightCallbackRegistry: @unchecked Sendable {
         return stageError
     }
 
+    var idrRequests: Int {
+        lock.withLock { idrRequestCount }
+    }
+
     func install(_ bridge: MoonlightCallbackBridge) {
-        lock.lock()
-        activeBridge = bridge
-        stageError = nil
-        lock.unlock()
+        lock.withLock {
+            activeBridge = bridge
+            stageError = nil
+            idrRequestCount = 0
+        }
+    }
+
+    func installLogBridgeIfNeeded() {
+        let shouldInstall = lock.withLock { () -> Bool in
+            if logBridgeInstalled { return false }
+            logBridgeInstalled = true
+            return true
+        }
+        guard shouldInstall else { return }
+        starlight_set_log_bridge { rawMessage in
+            guard let rawMessage else { return }
+            let message = String(cString: rawMessage)
+            MoonlightCallbackRegistry.shared.recordLogMessage(message)
+        }
+    }
+
+    func recordLogMessage(_ message: String) {
+        if MoonlightLogParser.isIdrRequestSent(message) {
+            lock.withLock { idrRequestCount += 1 }
+        }
+        #if DEBUG
+        fputs(message, stdout)
+        #endif
     }
 
     func recordStageError(_ error: StreamError) {
@@ -866,10 +904,10 @@ private final class MoonlightCallbackRegistry: @unchecked Sendable {
         return callbacks
     }
 
-    static func makeVideoCallbacks() -> DECODER_RENDERER_CALLBACKS {
+    static func makeVideoCallbacks(capabilities: Int32 = Int32(CAPABILITY_DIRECT_SUBMIT)) -> DECODER_RENDERER_CALLBACKS {
         var callbacks = DECODER_RENDERER_CALLBACKS()
         LiInitializeVideoCallbacks(&callbacks)
-        callbacks.capabilities = Int32(CAPABILITY_DIRECT_SUBMIT)
+        callbacks.capabilities = capabilities
         callbacks.setup = { videoFormat, width, height, _, _, _ in
             guard let bridge = MoonlightCallbackRegistry.shared.bridge else { return -1 }
             return bridge.decoder.setup(videoFormat: videoFormat, width: width, height: height)

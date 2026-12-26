@@ -560,10 +560,11 @@ private struct MacStreamHUDView: View {
         let fpsText = stats.renderedFPS > 0 ? String(format: "%.0f fps", stats.renderedFPS) : "- fps"
         let decodeText = stats.decodeLatencyMs > 0 ? String(format: "%.1f ms", stats.decodeLatencyMs) : "- ms"
         let rttText = stats.networkRTTMs > 0 ? "\(stats.networkRTTMs) ms RTT" : "-"
+        let idrText = "\(stats.idrRequests) IDR"
         let dropText = stats.droppedFrames > 0 ? String(format: " · %d dropped (%.1f%%)", stats.droppedFrames, stats.droppedPercent) : ""
 
         return HStack(spacing: 8) {
-            Text("\(resText) · \(codecText) · \(fpsText) · decode \(decodeText) · \(rttText)\(dropText)")
+            Text("\(resText) · \(codecText) · \(fpsText) · decode \(decodeText) · \(rttText) · \(idrText)\(dropText)")
                 .font(.caption.monospacedDigit())
             if stats.isHDRActive {
                 Text("HDR")
