@@ -202,6 +202,87 @@ targets:
         CODE_SIGN_IDENTITY: "-"
         DEVELOPMENT_TEAM: ""
 
+  StarlightTV:
+    type: application
+    platform: tvOS
+    deploymentTarget: "27.3"
+    sources:
+      - path: StarlightTV
+        excludes:
+          - StarlightTV.entitlements
+          - Info.plist
+      - path: Starlight/Resources/Assets.xcassets
+    dependencies:
+      - package: StarlightCore
+      - sdk: AppIntents.framework
+      - sdk: AVFoundation.framework
+      - sdk: AudioToolbox.framework
+      - sdk: CoreMedia.framework
+      - sdk: GameController.framework
+      - sdk: Network.framework
+      - sdk: Security.framework
+      - sdk: VideoToolbox.framework
+    entitlements:
+      path: StarlightTV/StarlightTV.entitlements
+      properties:
+        com.apple.developer.ubiquity-kvstore-identifier: $(TeamIdentifierPrefix)$(CFBundleIdentifier)
+    info:
+      path: StarlightTV/Info.plist
+      properties:
+        CFBundleDisplayName: Starlight
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        CFBundleURLTypes:
+          - CFBundleURLName: com.patrickhere.starlight
+            CFBundleURLSchemes:
+              - starlight
+        UILaunchScreen: {}
+        NSLocalNetworkUsageDescription: "Starlight discovers and streams games from computers on your local network."
+        NSBonjourServices:
+          - _nvstream._tcp
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+        ITSAppUsesNonExemptEncryption: false
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.patrickhere.starlight
+        PRODUCT_NAME: Starlight
+        MARKETING_VERSION: "0.1.0"
+        CURRENT_PROJECT_VERSION: "3"
+        TVOS_DEPLOYMENT_TARGET: "27.3"
+        TARGETED_DEVICE_FAMILY: "3"
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        SWIFT_STRICT_CONCURRENCY: complete
+        CLANG_WARN_DOCUMENTATION_COMMENTS: NO
+        CODE_SIGNING_ALLOWED: YES
+        CODE_SIGN_IDENTITY: "-"
+        DEVELOPMENT_TEAM: ""
+      configs:
+        Release:
+          CODE_SIGNING_ALLOWED: NO
+          CODE_SIGN_IDENTITY: ""
+
+  StarlightTVTests:
+    type: bundle.unit-test
+    platform: tvOS
+    deploymentTarget: "27.3"
+    sources:
+      - path: StarlightTVTests
+    dependencies:
+      - target: StarlightTV
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.patrickhere.starlight.tvtests
+        TVOS_DEPLOYMENT_TARGET: "27.3"
+        TARGETED_DEVICE_FAMILY: "3"
+        GENERATE_INFOPLIST_FILE: YES
+        SWIFT_STRICT_CONCURRENCY: complete
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/Starlight.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/Starlight"
+        BUNDLE_LOADER: "$(TEST_HOST)"
+        CODE_SIGNING_ALLOWED: YES
+        CODE_SIGN_IDENTITY: "-"
+        DEVELOPMENT_TEAM: ""
+
 schemes:
   Starlight:
     build:
@@ -230,5 +311,19 @@ schemes:
       config: Debug
       targets:
         - StarlightMacTests
+    archive:
+      config: Release
+
+  StarlightTV:
+    build:
+      targets:
+        StarlightTV: all
+        StarlightTVTests: [test]
+    run:
+      config: Debug
+    test:
+      config: Debug
+      targets:
+        - StarlightTVTests
     archive:
       config: Release
