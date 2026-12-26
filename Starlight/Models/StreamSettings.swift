@@ -281,6 +281,7 @@ struct StreamSettings: Codable, Equatable, Sendable {
     var innerVideo: VideoProfile
     var codec: VideoCodecPreference
     var enableHDR: Bool
+    var fullColorRange: Bool
     var framePacing: FramePacingMode
     var videoScaling: VideoScalingMode
     var touchMode: TouchInputMode
@@ -313,6 +314,7 @@ struct StreamSettings: Codable, Equatable, Sendable {
         hasManualBitrateOverride: false,
         codec: .auto,
         enableHDR: false,
+        fullColorRange: false,
         framePacing: .lowestLatency,
         videoScaling: .fill,
         touchMode: .trackpad,
@@ -336,6 +338,7 @@ struct StreamSettings: Codable, Equatable, Sendable {
         hasManualBitrateOverride: Bool = false,
         codec: VideoCodecPreference,
         enableHDR: Bool,
+        fullColorRange: Bool = false,
         framePacing: FramePacingMode,
         videoScaling: VideoScalingMode,
         touchMode: TouchInputMode,
@@ -366,6 +369,7 @@ struct StreamSettings: Codable, Equatable, Sendable {
         )
         self.codec = codec
         self.enableHDR = enableHDR
+        self.fullColorRange = fullColorRange
         self.framePacing = framePacing
         self.videoScaling = videoScaling
         self.touchMode = touchMode
@@ -398,6 +402,7 @@ struct StreamSettings: Codable, Equatable, Sendable {
         )
         codec = try c.decode(VideoCodecPreference.self, forKey: .codec)
         enableHDR = try c.decode(Bool.self, forKey: .enableHDR)
+        fullColorRange = try c.decodeIfPresent(Bool.self, forKey: .fullColorRange) ?? false
         framePacing = try c.decode(FramePacingMode.self, forKey: .framePacing)
         videoScaling = try c.decode(VideoScalingMode.self, forKey: .videoScaling)
         touchMode = try c.decode(TouchInputMode.self, forKey: .touchMode)

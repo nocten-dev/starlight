@@ -85,7 +85,7 @@ enum VideoCodecNegotiator {
             supportedVideoFormats: formats,
             hdrRequested: effectiveHDR,
             colorSpace: effectiveHDR ? Int32(COLORSPACE_REC_2020) : Int32(COLORSPACE_REC_709),
-            colorRange: Int32(COLOR_RANGE_LIMITED)
+            colorRange: settings.fullColorRange ? Int32(COLOR_RANGE_FULL) : Int32(COLOR_RANGE_LIMITED)
         )
     }
 }

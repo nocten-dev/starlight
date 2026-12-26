@@ -65,6 +65,24 @@ final class SettingsStoreTests: XCTestCase {
         XCTAssertTrue(loaded.playAudioOnPC)
         XCTAssertEqual(loaded.audioChannels, .surround71)
         XCTAssertTrue(loaded.showStatsOverlay)
+        XCTAssertFalse(loaded.fullColorRange)
+    }
+
+    func testFullColorRangeRoundTripAndLegacyDecode() throws {
+        let store = SettingsStore(defaults: defaults)
+        XCTAssertFalse(StreamSettings.default.fullColorRange)
+
+        var updated = StreamSettings.default
+        updated.fullColorRange = true
+        store.saveSettings(updated)
+        XCTAssertTrue(store.loadSettings().fullColorRange)
+
+        let encoded = try JSONEncoder().encode(updated)
+        var raw = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+        raw.removeValue(forKey: "fullColorRange")
+        let legacyData = try JSONSerialization.data(withJSONObject: raw)
+        let decoded = try JSONDecoder().decode(StreamSettings.self, from: legacyData)
+        XCTAssertFalse(decoded.fullColorRange)
     }
 
     func testNativeAndSafeAreaResolutionsAlignDownToEightInLandscape() {

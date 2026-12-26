@@ -95,6 +95,31 @@ final class VideoCodecNegotiatorTests: XCTestCase {
         XCTAssertNotEqual(req.supportedVideoFormats & Int32(VIDEO_FORMAT_H264), 0)
     }
 
+    func testFullColorRangeNegotiatesLimitedByDefaultAndFullWhenEnabledForSDRAndHDR() {
+        var sdrDefault = StreamSettings.default
+        sdrDefault.enableHDR = false
+        let sdrLimited = VideoCodecNegotiator.negotiate(settings: sdrDefault, capabilities: fullHardwareHDR)
+        XCTAssertEqual(sdrLimited.colorRange, Int32(COLOR_RANGE_LIMITED))
+        XCTAssertEqual(sdrLimited.colorSpace, Int32(COLORSPACE_REC_709))
+
+        sdrDefault.fullColorRange = true
+        let sdrFull = VideoCodecNegotiator.negotiate(settings: sdrDefault, capabilities: fullHardwareHDR)
+        XCTAssertEqual(sdrFull.colorRange, Int32(COLOR_RANGE_FULL))
+        XCTAssertEqual(sdrFull.colorSpace, Int32(COLORSPACE_REC_709))
+
+        var hdrSettings = StreamSettings.default
+        hdrSettings.enableHDR = true
+        hdrSettings.fullColorRange = false
+        let hdrLimited = VideoCodecNegotiator.negotiate(settings: hdrSettings, capabilities: fullHardwareHDR)
+        XCTAssertEqual(hdrLimited.colorRange, Int32(COLOR_RANGE_LIMITED))
+        XCTAssertEqual(hdrLimited.colorSpace, Int32(COLORSPACE_REC_2020))
+
+        hdrSettings.fullColorRange = true
+        let hdrFull = VideoCodecNegotiator.negotiate(settings: hdrSettings, capabilities: fullHardwareHDR)
+        XCTAssertEqual(hdrFull.colorRange, Int32(COLOR_RANGE_FULL))
+        XCTAssertEqual(hdrFull.colorSpace, Int32(COLORSPACE_REC_2020))
+    }
+
     func testHDRMetadataPackingMatchesSMPTE2086GBROrder() throws {
         var meta = SS_HDR_METADATA()
         starlight_make_hdr_metadata(
