@@ -79,6 +79,19 @@ final class MacAppTests: XCTestCase {
         let lowFps = MacDisplayCapabilities.from(edrHeadroom: 0.9, maxFPS: 0)
         XCTAssertFalse(lowFps.supportsHDR)
         XCTAssertEqual(lowFps.maxFPS, 60)
+
+        let display240 = MacDisplayCapabilities.from(edrHeadroom: 1.0, maxFPS: 240)
+        XCTAssertEqual(display240.maxFPS, 240)
+        XCTAssertEqual(
+            FrameRateOption.supported(maxDisplayFPS: display240.maxFPS).map(\.rawValue),
+            [30, 40, 48, 60, 90, 120, 144, 165, 240]
+        )
+
+        let display144 = MacDisplayCapabilities.from(edrHeadroom: 1.0, maxFPS: 144)
+        XCTAssertEqual(
+            FrameRateOption.supported(maxDisplayFPS: display144.maxFPS).map(\.rawValue),
+            [30, 40, 48, 60, 90, 120, 144]
+        )
     }
 
     func testStreamVideoFrameFitsAspectInWideAndTallWindows() {

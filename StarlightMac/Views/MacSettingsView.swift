@@ -10,11 +10,17 @@ struct MacSettingsView: View {
         var id: String { rawValue }
     }
 
+    private enum FrameRatePickerChoice: Hashable {
+        case preset(FrameRateOption)
+        case custom
+    }
+
     @Bindable var model: AppModel
     var showsDoneButton = false
     @Environment(\.dismiss) private var dismiss
     @State private var draft: StreamSettings
     @State private var selectedTab: SectionTab = .video
+    @State private var customFPSSelected = false
 
     init(model: AppModel, showsDoneButton: Bool = false) {
         self.model = model
@@ -24,6 +30,27 @@ struct MacSettingsView: View {
 
     private var availableFrameRates: [FrameRateOption] {
         FrameRateOption.supported(maxDisplayFPS: model.maxDisplayFPS)
+    }
+
+    private var showingCustomFPS: Bool {
+        customFPSSelected || !availableFrameRates.contains(draft.video.fps)
+    }
+
+    private var fpsSelection: Binding<FrameRatePickerChoice> {
+        Binding(
+            get: {
+                showingCustomFPS ? .custom : .preset(draft.video.fps)
+            },
+            set: { choice in
+                switch choice {
+                case .preset(let option):
+                    customFPSSelected = false
+                    draft.video.fps = option
+                case .custom:
+                    customFPSSelected = true
+                }
+            }
+        )
     }
 
     var body: some View {
@@ -117,13 +144,44 @@ struct MacSettingsView: View {
                     Stepper("Height: \(customDims.height) px", value: $draft.video.customHeight, in: 360...4320, step: 8)
                 }
 
-                Picker("Frame Rate", selection: $draft.video.fps) {
+                Picker("Frame Rate", selection: fpsSelection) {
                     ForEach(availableFrameRates) { option in
-                        Text(option.title).tag(option)
+                        Text(option.title).tag(FrameRatePickerChoice.preset(option))
                     }
+                    Text("Custom (\(draft.video.fps.rawValue) fps)").tag(FrameRatePickerChoice.custom)
                 }
                 .onChange(of: draft.video.fps) { _, _ in
                     draft.video.resetBitrateToAutomatic()
+                }
+
+                if showingCustomFPS {
+                    HStack {
+                        Text("Custom Frame Rate")
+                        Spacer()
+                        TextField(
+                            "FPS",
+                            value: Binding(
+                                get: { draft.video.fps.rawValue },
+                                set: { draft.video.fps = FrameRateOption($0) }
+                            ),
+                            format: .number
+                        )
+                        .multilineTextAlignment(.trailing)
+                        .monospacedDigit()
+                        .frame(width: 60)
+                        Text("fps")
+                            .foregroundStyle(.secondary)
+                        Stepper(
+                            "",
+                            value: Binding(
+                                get: { draft.video.fps.rawValue },
+                                set: { draft.video.fps = FrameRateOption($0) }
+                            ),
+                            in: FrameRateOption.minFPS...FrameRateOption.maxFPS,
+                            step: 1
+                        )
+                        .labelsHidden()
+                    }
                 }
 
                 VStack(alignment: .leading, spacing: 6) {
