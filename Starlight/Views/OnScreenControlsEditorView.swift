@@ -76,7 +76,7 @@ struct OnScreenControlsEditorView: View {
                     .frame(maxWidth: 540)
                 Spacer(minLength: 0)
             }
-            .padding(.top, max(8, windowSafeInsets.top))
+            .padding(.top, max(16, windowSafeInsets.top))
             .padding(.leading, max(12, windowSafeInsets.leading))
             .padding(.trailing, max(12, windowSafeInsets.trailing))
             .frame(width: windowSize.width, height: windowSize.height, alignment: .top)
@@ -326,6 +326,7 @@ struct OnScreenControlsEditorView: View {
                 onCancel()
             }
             .buttonStyle(.bordered)
+            .tint(.white)
             .controlSize(.small)
             .accessibilityIdentifier("editor-cancel")
 
@@ -334,6 +335,7 @@ struct OnScreenControlsEditorView: View {
                 selectedID = nil
             }
             .buttonStyle(.bordered)
+            .tint(.white)
             .controlSize(.small)
             .accessibilityIdentifier("editor-reset")
 
@@ -483,6 +485,7 @@ struct OnScreenControlsEditorView: View {
                 )
             }
             .buttonStyle(.bordered)
+            .tint(.white)
             .controlSize(.small)
             .accessibilityIdentifier("editor-toggle-hide")
 
