@@ -232,11 +232,32 @@ struct HostDetailView: View {
         } message: {
             Text("Quitting closes the active app on \(host.name). Any unsaved progress in the game may be lost.")
         }
+        .confirmationDialog(
+            switchDialogTitle,
+            isPresented: Binding(
+                get: { model.pendingSwitch != nil },
+                set: { if !$0 { model.pendingSwitch = nil } }
+            ),
+            titleVisibility: .visible,
+            presenting: model.pendingSwitch
+        ) { pending in
+            Button("Quit and Start \(pending.app.title)", role: .destructive) {
+                Task { await model.confirmPendingSwitch() }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { pending in
+            Text("\(pending.host.name) runs one stream at a time. Quitting closes \(pending.runningTitle) on \(pending.host.name), and any unsaved progress there will be lost.")
+        }
         .task(id: host.id) {
             if host.isPaired && (model.appsByHostID[host.id]?.isEmpty ?? true) {
                 await model.refreshHost(host.id)
             }
         }
+    }
+
+    private var switchDialogTitle: String {
+        guard let pending = model.pendingSwitch else { return "" }
+        return "Quit \(pending.runningTitle) and start \(pending.app.title)?"
     }
 
     private var runningSessionBanner: some View {

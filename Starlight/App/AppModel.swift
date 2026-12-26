@@ -10,6 +10,13 @@ struct ActiveStreamContext: Identifiable, Equatable {
     let isResume: Bool
 }
 
+struct PendingAppSwitch: Identifiable, Equatable {
+    let id = UUID()
+    let host: Host
+    let app: StreamApp
+    let runningTitle: String
+}
+
 @MainActor
 @Observable
 final class AppModel {
@@ -34,6 +41,7 @@ final class AppModel {
     var hostPendingRename: Host?
     var renameHostDraft = ""
     var activeStream: ActiveStreamContext?
+    var pendingSwitch: PendingAppSwitch?
     var bannerError: StreamError?
     var statusNotice: String?
 
@@ -428,8 +436,26 @@ final class AppModel {
             bannerError = .notPaired(hostName: host.name)
             return
         }
-        let isResume = (host.currentGameId == app.id)
-        activeStream = ActiveStreamContext(host: host, app: app, isResume: isResume)
+        switch RunningSessionPolicy.decision(host: host, app: app, apps: appsByHostID[host.id] ?? []) {
+        case .launch:
+            activeStream = ActiveStreamContext(host: host, app: app, isResume: false)
+        case .resume:
+            activeStream = ActiveStreamContext(host: host, app: app, isResume: true)
+        case .switchApps(let runningTitle):
+            pendingSwitch = PendingAppSwitch(host: host, app: app, runningTitle: runningTitle)
+        }
+    }
+
+    /// Quits what the host is running, then starts the app the user asked for.
+    /// A quit that fails leaves the banner error and starts nothing.
+    func confirmPendingSwitch() async {
+        guard let pending = pendingSwitch else { return }
+        pendingSwitch = nil
+        await quitRunningApp(on: pending.host)
+        await refreshHost(pending.host.id)
+        guard let updated = hosts.first(where: { $0.id == pending.host.id }),
+              updated.currentGameId == 0 else { return }
+        launchOrResume(host: updated, app: pending.app)
     }
 
     func quitRunningApp(on host: Host) async {
