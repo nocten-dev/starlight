@@ -76,7 +76,9 @@ struct LimelightConnectionDriver: NativeConnectionDriver {
         }
 
         var clCallbacks = MoonlightCallbackRegistry.makeConnectionCallbacks()
-        var drCallbacks = MoonlightCallbackRegistry.makeVideoCallbacks()
+        var drCallbacks = MoonlightCallbackRegistry.makeVideoCallbacks(
+            capabilities: VideoCapabilityPolicy.capabilities(for: params.supportedVideoFormats)
+        )
         var arCallbacks = MoonlightCallbackRegistry.makeAudioCallbacks()
 
         return params.address.withCString { addrPtr in
@@ -888,10 +890,10 @@ private final class MoonlightCallbackRegistry: @unchecked Sendable {
         return callbacks
     }
 
-    static func makeVideoCallbacks() -> DECODER_RENDERER_CALLBACKS {
+    static func makeVideoCallbacks(capabilities: Int32 = Int32(CAPABILITY_DIRECT_SUBMIT)) -> DECODER_RENDERER_CALLBACKS {
         var callbacks = DECODER_RENDERER_CALLBACKS()
         LiInitializeVideoCallbacks(&callbacks)
-        callbacks.capabilities = Int32(CAPABILITY_DIRECT_SUBMIT)
+        callbacks.capabilities = capabilities
         callbacks.setup = { videoFormat, width, height, _, _, _ in
             guard let bridge = MoonlightCallbackRegistry.shared.bridge else { return -1 }
             return bridge.decoder.setup(videoFormat: videoFormat, width: width, height: height)

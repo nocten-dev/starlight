@@ -57,6 +57,7 @@ final class VideoDecoder: @unchecked Sendable {
     private var sessionIs10Bit = false
     private var parameterSets: [Int32: Data] = [:]
     private var needsIDR = true
+    private var recoveryPolicy = VideoDecodeRecoveryPolicy(rfiEnabled: false)
     private var timebaseAligned = false
 
     private var hdrEnabled = false
@@ -155,6 +156,11 @@ final class VideoDecoder: @unchecked Sendable {
             self.width = Int(width)
             self.height = Int(height)
             self.needsIDR = true
+            self.recoveryPolicy = VideoDecodeRecoveryPolicy(
+                rfiEnabled: VideoCapabilityPolicy.usesReferenceFrameInvalidation(
+                    forNegotiatedVideoFormat: videoFormat
+                )
+            )
             self.receivedFrameCount = 0
             self.renderedFrameCount = 0
             self.droppedFrameCount = 0
@@ -213,6 +219,7 @@ final class VideoDecoder: @unchecked Sendable {
                         return (DR_NEED_IDR, nil, staleSession)
                     }
                     needsIDR = false
+                    recoveryPolicy.recordIDRConfigured()
                 }
 
                 if needsIDR || decompressionSession == nil || formatDescription == nil {
@@ -264,14 +271,20 @@ final class VideoDecoder: @unchecked Sendable {
                 }
 
                 var staleSession: VTDecompressionSession?
-                if du.frameType == FRAME_TYPE_IDR && !newParamSets.isEmpty {
-                    let (ok, previous) = configureH264OrHEVCDecoderLocked()
-                    staleSession = previous
-                    if !ok {
-                        needsIDR = true
-                        return (DR_NEED_IDR, nil, staleSession)
+                if du.frameType == FRAME_TYPE_IDR {
+                    if !newParamSets.isEmpty {
+                        let (ok, previous) = configureH264OrHEVCDecoderLocked()
+                        staleSession = previous
+                        if !ok {
+                            needsIDR = true
+                            return (DR_NEED_IDR, nil, staleSession)
+                        }
+                        needsIDR = false
+                        recoveryPolicy.recordIDRConfigured()
+                    } else if decompressionSession != nil && formatDescription != nil {
+                        needsIDR = false
+                        recoveryPolicy.recordIDRConfigured()
                     }
-                    needsIDR = false
                 }
 
                 if needsIDR || decompressionSession == nil || formatDescription == nil {
@@ -327,10 +340,15 @@ final class VideoDecoder: @unchecked Sendable {
             infoFlagsOut: &infoFlags
         ) { [weak self] decodeStatus, decodeInfoFlags, imageBuffer, presentationTimeStamp, _ in
             guard let self else { return }
+            let frameDropped = decodeInfoFlags.contains(.frameDropped)
             guard decodeStatus == noErr,
-                  !decodeInfoFlags.contains(.frameDropped),
+                  !frameDropped,
                   let imageBuffer else {
-                self.recordDroppedFrame()
+                self.handleAsyncDecodeFailure(
+                    status: decodeStatus,
+                    frameDropped: frameDropped,
+                    hasImage: imageBuffer != nil
+                )
                 return
             }
             self.handleDecodedFrame(
@@ -341,12 +359,26 @@ final class VideoDecoder: @unchecked Sendable {
         }
 
         if status != noErr {
-            lock.withLock {
+            let (action, deadSession): (VideoDecodeRecoveryPolicy.Action, VTDecompressionSession?) = lock.withLock {
                 droppedFrameCount += 1
                 windowDroppedCount += 1
-                needsIDR = true
+                let decision = recoveryPolicy.recordSyncDecodeError(status: status)
+                switch decision {
+                case .ignore:
+                    return (decision, nil)
+                case .requestIDR:
+                    needsIDR = true
+                    return (decision, nil)
+                case .recreateSessionAndRequestIDR:
+                    let previous = decompressionSession
+                    decompressionSession = nil
+                    sessionIs10Bit = false
+                    needsIDR = true
+                    return (decision, previous)
+                }
             }
-            return DR_NEED_IDR
+            Self.invalidateSessionUnlocked(deadSession)
+            return action == .ignore ? DR_OK : DR_NEED_IDR
         }
 
         return DR_OK
@@ -549,6 +581,7 @@ final class VideoDecoder: @unchecked Sendable {
             timebaseAligned = true
         }
         renderedFrameCount += 1
+        recoveryPolicy.recordDecodedFrame()
         smoothedDecodeMs = smoothedDecodeMs == 0 ? decodeMs : (smoothedDecodeMs * 0.8 + decodeMs * 0.2)
         lock.unlock()
 
@@ -685,11 +718,33 @@ final class VideoDecoder: @unchecked Sendable {
         first[kCMSampleAttachmentKey_DisplayImmediately] = true
     }
 
-    fileprivate func recordDroppedFrame() {
-        lock.lock()
-        droppedFrameCount += 1
-        windowDroppedCount += 1
-        lock.unlock()
+    fileprivate func handleAsyncDecodeFailure(status: OSStatus, frameDropped: Bool, hasImage: Bool) {
+        let (action, deadSession): (VideoDecodeRecoveryPolicy.Action, VTDecompressionSession?) = lock.withLock {
+            droppedFrameCount += 1
+            windowDroppedCount += 1
+            let decision = recoveryPolicy.recordAsyncDecodeOutcome(
+                status: status,
+                frameDropped: frameDropped,
+                hasImage: hasImage
+            )
+            switch decision {
+            case .ignore:
+                return (decision, nil)
+            case .requestIDR:
+                needsIDR = true
+                return (decision, nil)
+            case .recreateSessionAndRequestIDR:
+                let previous = decompressionSession
+                decompressionSession = nil
+                sessionIs10Bit = false
+                needsIDR = true
+                return (decision, previous)
+            }
+        }
+        Self.invalidateSessionUnlocked(deadSession)
+        if action != .ignore {
+            LiRequestIdrFrame()
+        }
     }
 
     private func updateMetricsWindowLocked() {
@@ -755,6 +810,7 @@ final class VideoDecoder: @unchecked Sendable {
         formatDescription = nil
         parameterSets.removeAll()
         needsIDR = true
+        recoveryPolicy = VideoDecodeRecoveryPolicy(rfiEnabled: false)
         timebaseAligned = false
         hdrEnabled = false
         masteringDisplayColorVolume = nil
