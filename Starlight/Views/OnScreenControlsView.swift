@@ -50,9 +50,38 @@ enum OnScreenControlsMetrics {
     }
 }
 
+private struct OnScreenControlFrameKey: LayoutValueKey {
+    static let defaultValue: CGRect = .zero
+}
+
+extension View {
+    func onScreenControlFrame(_ frame: CGRect) -> some View {
+        layoutValue(key: OnScreenControlFrameKey.self, value: frame)
+    }
+}
+
+struct OnScreenControlsCanvasLayout: Layout {
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        proposal.replacingUnspecifiedDimensions()
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        for subview in subviews {
+            let rect = subview[OnScreenControlFrameKey.self]
+            subview.place(
+                at: CGPoint(x: bounds.minX + rect.minX, y: bounds.minY + rect.minY),
+                anchor: .topLeading,
+                proposal: ProposedViewSize(rect.size)
+            )
+        }
+    }
+}
+
 struct OnScreenControlsView: View {
     let level: OnScreenControlsLevel
     var style: OnScreenControlsStyle = .overlay
+    var savedLayout: OnScreenControlsLayout? = nil
+    var opacity: Double = OnScreenControlsConfiguration.defaultOpacity
     let swapABXY: Bool
     let gamepad: OnScreenGamepad
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
@@ -63,20 +92,35 @@ struct OnScreenControlsView: View {
     @State private var leftStick: CGPoint = .zero
     @State private var rightStick: CGPoint = .zero
 
-    private var isFull: Bool {
-        level == .full || level == .auto
-    }
-
     var body: some View {
         GeometryReader { proxy in
-            switch style {
-            case .overlay:
-                overlayScaledBody(proxy)
-            case .portraitDeck:
-                portraitDeckBody(proxy.size)
-            case .splitColumns(let columnWidth):
-                splitColumnsBody(columnWidth: columnWidth)
+            let reserved = ReservedRegionInsets.compute(from: proxy)
+            let resolved = OnScreenControlsDefaultLayout.resolvedLayout(
+                saved: savedLayout,
+                style: style,
+                level: level,
+                containerSize: proxy.size,
+                reserved: reserved
+            )
+            let baseScale = OnScreenControlsDefaultLayout.baseScale(for: style, containerSize: proxy.size)
+            let controls = OnScreenControlID.controls(for: level)
+
+            OnScreenControlsCanvasLayout {
+                ForEach(controls) { id in
+                    if let placement = resolved.placements[id], !placement.isHidden {
+                        let frame = OnScreenControlsDefaultLayout.frame(
+                            for: placement,
+                            style: style,
+                            containerSize: proxy.size
+                        )
+                        let effectiveScale = baseScale * CGFloat(placement.scale)
+                        controlView(for: id, scale: effectiveScale)
+                            .onScreenControlFrame(frame)
+                    }
+                }
             }
+            .frame(width: proxy.size.width, height: proxy.size.height)
+            .opacity(opacity)
         }
         .onAppear {
             gamepad.viewDidAppear()
@@ -91,214 +135,54 @@ struct OnScreenControlsView: View {
         }
     }
 
-
-    private func overlayScaledBody(_ proxy: GeometryProxy) -> some View {
-        let scale = OnScreenControlsMetrics.overlayScale(for: proxy.size)
-        let inner = CGSize(width: proxy.size.width / scale, height: proxy.size.height / scale)
-        return overlayBody(proxy, size: inner)
-            .frame(width: inner.width, height: inner.height)
-            .scaleEffect(scale, anchor: .topLeading)
-            .frame(width: proxy.size.width, height: proxy.size.height, alignment: .topLeading)
-    }
-
-    private func overlayBody(_ proxy: GeometryProxy, size: CGSize) -> some View {
-        let reserved = ReservedRegionInsets.compute(from: proxy)
-        let bottomPad = max(16, reserved.bottomExtra)
-        let leadingPad = max(16, reserved.leadingExtra)
-        let trailingPad = max(16, reserved.trailingExtra)
-        let stacksCenterCluster = size.width < Self.narrowWidth
-
-        return VStack {
-            Spacer(minLength: 0)
-
-            if isFull {
-                shouldersRow
-                    .padding(.bottom, 8)
-            }
-
-            if stacksCenterCluster {
-                centerCluster(vertical: false)
-                    .padding(.bottom, 12)
-            }
-
-            HStack(alignment: .bottom) {
-                VStack(alignment: .leading, spacing: 12) {
-                    dpadCluster
-                    if isFull {
-                        leftStickRow
-                    }
-                }
-
-                Spacer(minLength: 16)
-
-                VStack(alignment: .trailing, spacing: 12) {
-                    faceButtonsCluster
-                    if isFull {
-                        rightStickRow
-                    }
-                }
-            }
-        }
-        .padding(.leading, leadingPad)
-        .padding(.trailing, trailingPad)
-        .padding(.bottom, bottomPad)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .overlay(alignment: .bottom) {
-            if !stacksCenterCluster {
-                centerCluster(vertical: false)
-                    .padding(.bottom, bottomPad + 16)
-            }
-        }
-    }
-
-    private func portraitDeckBody(_ size: CGSize) -> some View {
-        let scale = OnScreenControlsMetrics.deckScale(for: size)
-        return VStack(spacing: 0) {
-            if isFull {
-                shouldersRow
-            }
-            Spacer(minLength: 8)
-            HStack(alignment: .center, spacing: 0) {
-                dpadCluster
-                Spacer(minLength: 8)
-                centerCluster(vertical: true)
-                Spacer(minLength: 8)
-                faceButtonsCluster
-            }
-            Spacer(minLength: 8)
-            if isFull {
-                HStack(alignment: .center) {
-                    leftStickRow
-                    Spacer(minLength: 8)
-                    rightStickRow
-                }
-            }
-        }
-        .padding(OnScreenControlsMetrics.deckPadding)
-        .frame(width: size.width / scale, height: size.height / scale)
-        .scaleEffect(scale, anchor: .topLeading)
-        .frame(width: size.width, height: size.height, alignment: .topLeading)
-    }
-
-    private func splitColumnsBody(columnWidth: CGFloat) -> some View {
-        HStack(spacing: 0) {
-            VStack(spacing: 12) {
-                if isFull {
-                    HStack(spacing: 8) {
-                        padButton("L2", triggerSide: .left)
-                        padButton("L1", flag: Int32(LB_FLAG))
-                    }
-                }
-                centerCluster(vertical: false, spacing: 4)
-                Spacer(minLength: 8)
-                dpadCluster
-                Spacer(minLength: 8)
-                if isFull {
-                    leftStickRow
-                }
-            }
-            .frame(width: columnWidth)
-
-            Spacer(minLength: 0)
-
-            VStack(spacing: 12) {
-                if isFull {
-                    HStack(spacing: 8) {
-                        padButton("R1", flag: Int32(RB_FLAG))
-                        padButton("R2", triggerSide: .right)
-                    }
-                }
-                Spacer(minLength: 8)
-                faceButtonsCluster
-                Spacer(minLength: 8)
-                if isFull {
-                    rightStickRow
-                }
-            }
-            .frame(width: columnWidth)
-        }
-        .padding(.vertical, 16)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-
-    private var shouldersRow: some View {
-        HStack {
-            HStack(spacing: OnScreenControlsMetrics.shoulderButtonSpacing) {
-                padButton("L2", triggerSide: .left)
-                padButton("L1", flag: Int32(LB_FLAG))
-            }
-            Spacer(minLength: 24)
-            HStack(spacing: OnScreenControlsMetrics.shoulderButtonSpacing) {
-                padButton("R1", flag: Int32(RB_FLAG))
-                padButton("R2", triggerSide: .right)
-            }
-        }
-    }
-
-    private var leftStickRow: some View {
-        HStack(spacing: 12) {
-            VirtualThumbstick(value: $leftStick, reduceTransparency: reduceTransparency) {
+    @ViewBuilder
+    private func controlView(for id: OnScreenControlID, scale: CGFloat) -> some View {
+        switch id {
+        case .leftStick:
+            VirtualThumbstick(value: $leftStick, scale: scale, reduceTransparency: reduceTransparency) {
                 sendControllerState()
             }
-            padButton("L3", flag: Int32(LS_CLK_FLAG))
-        }
-    }
-
-    private var rightStickRow: some View {
-        HStack(spacing: 12) {
-            padButton("R3", flag: Int32(RS_CLK_FLAG))
-            VirtualThumbstick(value: $rightStick, reduceTransparency: reduceTransparency) {
+            .accessibilityIdentifier("osc-\(id.rawValue)")
+        case .rightStick:
+            VirtualThumbstick(value: $rightStick, scale: scale, reduceTransparency: reduceTransparency) {
                 sendControllerState()
             }
+            .accessibilityIdentifier("osc-\(id.rawValue)")
+        case .l2:
+            triggerButton(id, triggerSide: .left, scale: scale)
+        case .r2:
+            triggerButton(id, triggerSide: .right, scale: scale)
+        default:
+            flagButton(id, flag: buttonFlag(for: id), scale: scale)
         }
     }
 
-    private static let narrowWidth: CGFloat = 520
-
-    private func centerCluster(vertical: Bool, spacing: CGFloat? = nil) -> some View {
-        let arrangement = vertical
-            ? AnyLayout(VStackLayout(spacing: spacing ?? 10))
-            : AnyLayout(HStackLayout(spacing: spacing ?? 12))
-        return arrangement {
-            padButton("Select", symbol: "rectangle.on.rectangle", flag: Int32(BACK_FLAG))
-            if isFull {
-                padButton("Home", symbol: "house", flag: Int32(SPECIAL_FLAG))
-            }
-            padButton("Start", symbol: "line.3.horizontal", flag: Int32(PLAY_FLAG))
+    private func buttonFlag(for id: OnScreenControlID) -> Int32 {
+        switch id {
+        case .l1: return Int32(LB_FLAG)
+        case .r1: return Int32(RB_FLAG)
+        case .dpadUp: return Int32(UP_FLAG)
+        case .dpadDown: return Int32(DOWN_FLAG)
+        case .dpadLeft: return Int32(LEFT_FLAG)
+        case .dpadRight: return Int32(RIGHT_FLAG)
+        case .buttonA: return Int32(swapABXY ? B_FLAG : A_FLAG)
+        case .buttonB: return Int32(swapABXY ? A_FLAG : B_FLAG)
+        case .buttonX: return Int32(swapABXY ? Y_FLAG : X_FLAG)
+        case .buttonY: return Int32(swapABXY ? X_FLAG : Y_FLAG)
+        case .select: return Int32(BACK_FLAG)
+        case .home: return Int32(SPECIAL_FLAG)
+        case .start: return Int32(PLAY_FLAG)
+        case .l3: return Int32(LS_CLK_FLAG)
+        case .r3: return Int32(RS_CLK_FLAG)
+        case .l2, .r2, .leftStick, .rightStick: return 0
         }
     }
 
-    private var dpadCluster: some View {
-        VStack(spacing: 4) {
-            padButton("Up", symbol: "chevron.up", flag: Int32(UP_FLAG))
-            HStack(spacing: 28) {
-                padButton("Left", symbol: "chevron.left", flag: Int32(LEFT_FLAG))
-                padButton("Right", symbol: "chevron.right", flag: Int32(RIGHT_FLAG))
-            }
-            padButton("Down", symbol: "chevron.down", flag: Int32(DOWN_FLAG))
-        }
-    }
-
-    private var faceButtonsCluster: some View {
-        let aFlag = Int32(swapABXY ? B_FLAG : A_FLAG)
-        let bFlag = Int32(swapABXY ? A_FLAG : B_FLAG)
-        let xFlag = Int32(swapABXY ? Y_FLAG : X_FLAG)
-        let yFlag = Int32(swapABXY ? X_FLAG : Y_FLAG)
-
-        return VStack(spacing: 4) {
-            padButton("Y", flag: yFlag)
-            HStack(spacing: 28) {
-                padButton("X", flag: xFlag)
-                padButton("B", flag: bFlag)
-            }
-            padButton("A", flag: aFlag)
-        }
-    }
-
-    private func padButton(_ title: String, symbol: String? = nil, flag: Int32) -> some View {
+    private func flagButton(_ id: OnScreenControlID, flag: Int32, scale: CGFloat) -> some View {
         OSCButtonSurface(
-            title: title,
-            symbol: symbol,
+            title: id.accessibilityLabel,
+            symbol: id.symbolName,
+            scale: scale,
             isPressed: (pressedFlags & flag) != 0,
             reduceTransparency: reduceTransparency
         ) { pressed in
@@ -309,15 +193,17 @@ struct OnScreenControlsView: View {
             }
             sendControllerState()
         }
+        .accessibilityIdentifier("osc-\(id.rawValue)")
     }
 
     private enum TriggerSide { case left, right }
 
-    private func padButton(_ title: String, triggerSide: TriggerSide) -> some View {
+    private func triggerButton(_ id: OnScreenControlID, triggerSide: TriggerSide, scale: CGFloat) -> some View {
         let isDown = (triggerSide == .left ? leftTrigger : rightTrigger) > 0
         return OSCButtonSurface(
-            title: title,
+            title: id.accessibilityLabel,
             symbol: nil,
+            scale: scale,
             isPressed: isDown,
             reduceTransparency: reduceTransparency
         ) { pressed in
@@ -329,6 +215,7 @@ struct OnScreenControlsView: View {
             }
             sendControllerState()
         }
+        .accessibilityIdentifier("osc-\(id.rawValue)")
     }
 
     private func sendControllerState() {
@@ -348,60 +235,70 @@ struct OnScreenControlsView: View {
     }
 }
 
-private struct OSCButtonSurface: View {
+struct OSCButtonSurface: View {
     let title: String
     let symbol: String?
+    var scale: CGFloat = 1.0
     let isPressed: Bool
     let reduceTransparency: Bool
-    let onChanged: (Bool) -> Void
+    var isInteractive: Bool = true
+    var onChanged: (Bool) -> Void = { _ in }
 
     var body: some View {
-        Group {
+        let diameter = OnScreenControlsMetrics.buttonSize * scale
+        let content = Group {
             if let symbol {
                 Image(systemName: symbol)
-                    .font(.body.weight(.semibold))
+                    .font(.system(size: 17 * scale, weight: .semibold))
             } else {
                 Text(title)
-                    .font(.caption.weight(.bold))
+                    .font(.system(size: 12 * scale, weight: .bold))
             }
         }
         .foregroundStyle(.white)
-        .frame(minWidth: OnScreenControlsMetrics.buttonSize, minHeight: OnScreenControlsMetrics.buttonSize)
+        .frame(width: diameter, height: diameter)
         .background(
             Circle()
                 .fill(isPressed ? Color.accentColor.opacity(0.85) : Color.black.opacity(reduceTransparency ? 0.78 : 0.42))
         )
         .overlay(
             Circle()
-                .strokeBorder(Color.white.opacity(isPressed ? 0.9 : 0.35), lineWidth: 1)
+                .strokeBorder(Color.white.opacity(isPressed ? 0.9 : 0.35), lineWidth: max(1, scale))
         )
-        .gesture(
-            DragGesture(minimumDistance: 0)
-                .onChanged { _ in
-                    if !isPressed { onChanged(true) }
-                }
-                .onEnded { _ in
-                    onChanged(false)
-                }
-        )
-        .accessibilityLabel(title)
-        .accessibilityAddTraits(.isButton)
+
+        if isInteractive {
+            content
+                .gesture(
+                    DragGesture(minimumDistance: 0)
+                        .onChanged { _ in
+                            if !isPressed { onChanged(true) }
+                        }
+                        .onEnded { _ in
+                            onChanged(false)
+                        }
+                )
+                .accessibilityLabel(title)
+                .accessibilityAddTraits(.isButton)
+        } else {
+            content
+        }
     }
 }
 
-private struct VirtualThumbstick: View {
+struct VirtualThumbstick: View {
     @Binding var value: CGPoint
+    var scale: CGFloat = 1.0
     let reduceTransparency: Bool
-    let onChanged: () -> Void
-
-    private let outerRadius: CGFloat = 44
-    private let knobRadius: CGFloat = 20
+    var isInteractive: Bool = true
+    var onChanged: () -> Void = {}
 
     var body: some View {
-        ZStack {
+        let outerRadius: CGFloat = 44 * scale
+        let knobRadius: CGFloat = 20 * scale
+        let content = ZStack {
             Circle()
                 .fill(Color.black.opacity(reduceTransparency ? 0.75 : 0.35))
-                .overlay(Circle().strokeBorder(Color.white.opacity(0.35), lineWidth: 1))
+                .overlay(Circle().strokeBorder(Color.white.opacity(0.35), lineWidth: max(1, scale)))
                 .frame(width: outerRadius * 2, height: outerRadius * 2)
 
             Circle()
@@ -409,29 +306,35 @@ private struct VirtualThumbstick: View {
                 .frame(width: knobRadius * 2, height: knobRadius * 2)
                 .offset(x: value.x * (outerRadius - knobRadius), y: value.y * (outerRadius - knobRadius))
         }
-        .gesture(
-            DragGesture(minimumDistance: 0)
-                .onChanged { drag in
-                    let maxDist = outerRadius - knobRadius
-                    let dx = drag.translation.width
-                    let dy = drag.translation.height
-                    let dist = hypot(dx, dy)
-                    let clampedDist = min(dist, maxDist)
-                    if dist > 0.001 {
-                        value = CGPoint(
-                            x: (dx / dist) * (clampedDist / maxDist),
-                            y: (dy / dist) * (clampedDist / maxDist)
-                        )
-                    } else {
-                        value = .zero
-                    }
-                    onChanged()
-                }
-                .onEnded { _ in
-                    value = .zero
-                    onChanged()
-                }
-        )
-        .accessibilityLabel("Thumbstick")
+
+        if isInteractive {
+            content
+                .gesture(
+                    DragGesture(minimumDistance: 0)
+                        .onChanged { drag in
+                            let maxDist = outerRadius - knobRadius
+                            let dx = drag.translation.width
+                            let dy = drag.translation.height
+                            let dist = hypot(dx, dy)
+                            let clampedDist = min(dist, maxDist)
+                            if dist > 0.001 {
+                                value = CGPoint(
+                                    x: (dx / dist) * (clampedDist / maxDist),
+                                    y: (dy / dist) * (clampedDist / maxDist)
+                                )
+                            } else {
+                                value = .zero
+                            }
+                            onChanged()
+                        }
+                        .onEnded { _ in
+                            value = .zero
+                            onChanged()
+                        }
+                )
+                .accessibilityLabel("Thumbstick")
+        } else {
+            content
+        }
     }
 }

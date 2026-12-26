@@ -153,7 +153,12 @@ struct StreamView: View {
     }
 
     @ViewBuilder
-    private func gamepadControls(_ session: MoonlightSession, pose: StreamPose, width: CGFloat) -> some View {
+    private func gamepadControls(
+        _ session: MoonlightSession,
+        pose: StreamPose,
+        width: CGFloat,
+        shape: OnScreenControlLayoutShape
+    ) -> some View {
         let style = padStyle(pose: pose, width: width)
         if let level = StreamControlsPolicy.gamepadLevel(
             pose: pose,
@@ -164,6 +169,8 @@ struct StreamView: View {
             OnScreenControlsView(
                 level: level,
                 style: style,
+                savedLayout: model.settings.controlLayoutConfig.layout(for: shape),
+                opacity: model.settings.controlLayoutConfig.opacity,
                 swapABXY: model.settings.swapABXYButtons,
                 gamepad: session.onScreenGamepad
             )
@@ -305,6 +312,13 @@ struct StreamView: View {
                             hasShoulders: hasShoulders
                         )
                         let railHorizontal = poseFrames.railIsHorizontal
+                        let layoutShape = OnScreenControlLayoutShape.resolve(
+                            pose: activePose,
+                            screen: camera.screen,
+                            isPad: model.isPadDevice,
+                            hasHinge: model.hasHinge,
+                            size: full.size
+                        )
                         let layout = StreamPoseLayouts.make(
                             for: activePose,
                             fold: inputs.fold,
@@ -324,7 +338,7 @@ struct StreamView: View {
                                     showSoftwareKeyboard: $showSoftwareKeyboard,
                                     showsCornerToggle: !railVisible,
                                     gamepad: {
-                                        gamepadControls(session, pose: activePose, width: full.size.width)
+                                        gamepadControls(session, pose: activePose, width: full.size.width, shape: layoutShape)
                                     },
                                     trackpad: {
                                         trackpadSurface(session)
@@ -332,7 +346,7 @@ struct StreamView: View {
                                 )
                                 .streamRole(.controls)
                             } else {
-                                gamepadControls(session, pose: activePose, width: full.size.width)
+                                gamepadControls(session, pose: activePose, width: full.size.width, shape: layoutShape)
                                     .streamRole(.controls)
                             }
 
