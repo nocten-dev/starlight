@@ -1,6 +1,18 @@
 import Foundation
 import GameController
 
+struct MappedHardwareKey: Equatable, Sendable {
+    let vk: UInt16
+    let isExtended: Bool
+    let flags: CChar
+
+    init(vk: UInt16, isExtended: Bool = false, flags: CChar = 0) {
+        self.vk = vk
+        self.isExtended = isExtended
+        self.flags = flags
+    }
+}
+
 final class HardwareKeyboardMouseInput: @unchecked Sendable {
     private let lock = NSLock()
     private var tokens: [NSObjectProtocol] = []
@@ -18,6 +30,7 @@ final class HardwareKeyboardMouseInput: @unchecked Sendable {
     private struct HeldKey {
         let vk: Int16
         let extended: Bool
+        let flags: CChar
     }
 
     /// Called on the main queue when Ctrl+Option+Shift hands input back to the ipad or takes it again.
@@ -165,7 +178,12 @@ final class HardwareKeyboardMouseInput: @unchecked Sendable {
             modifiers = 0
             lock.unlock()
             for (_, key) in keys {
-                LiSendKeyboardEvent(key.vk, CChar(KEY_ACTION_UP), key.extended ? CChar(MODIFIER_EXTENDED) : 0)
+                LiSendKeyboardEvent2(
+                    key.vk,
+                    CChar(KEY_ACTION_UP),
+                    key.extended ? CChar(MODIFIER_EXTENDED) : 0,
+                    key.flags
+                )
             }
             for button in buttons {
                 LiSendMouseButtonEvent(CChar(BUTTON_ACTION_RELEASE), button)
@@ -214,7 +232,12 @@ final class HardwareKeyboardMouseInput: @unchecked Sendable {
             modifiers = 0
             lock.unlock()
             for (_, key) in keys {
-                LiSendKeyboardEvent(key.vk, CChar(KEY_ACTION_UP), key.extended ? CChar(MODIFIER_EXTENDED) : 0)
+                LiSendKeyboardEvent2(
+                    key.vk,
+                    CChar(KEY_ACTION_UP),
+                    key.extended ? CChar(MODIFIER_EXTENDED) : 0,
+                    key.flags
+                )
             }
             for button in buttons {
                 LiSendMouseButtonEvent(CChar(BUTTON_ACTION_RELEASE), button)
@@ -222,7 +245,7 @@ final class HardwareKeyboardMouseInput: @unchecked Sendable {
             announceCapture(false)
         case .forward:
             // an up for a key the host never saw go down, like a combo key lifted after capture came back
-            guard let (vk, isExtended) = Self.win32VirtualKey(for: code), pressed || heldKeys[code] != nil else {
+            guard let mapped = Self.mappedKey(for: code), pressed || heldKeys[code] != nil else {
                 lock.unlock()
                 return
             }
@@ -233,18 +256,18 @@ final class HardwareKeyboardMouseInput: @unchecked Sendable {
                     modifiers &= ~modBit
                 }
             }
-            let signed = Int16(bitPattern: vk)
+            let signed = Int16(bitPattern: mapped.vk)
             if pressed {
-                heldKeys[code] = HeldKey(vk: signed, extended: isExtended)
+                heldKeys[code] = HeldKey(vk: signed, extended: mapped.isExtended, flags: mapped.flags)
             } else {
                 heldKeys[code] = nil
             }
             var effectiveMods = modifiers
             lock.unlock()
-            if isExtended {
+            if mapped.isExtended {
                 effectiveMods |= CChar(MODIFIER_EXTENDED)
             }
-            LiSendKeyboardEvent(signed, CChar(pressed ? KEY_ACTION_DOWN : KEY_ACTION_UP), effectiveMods)
+            LiSendKeyboardEvent2(signed, CChar(pressed ? KEY_ACTION_DOWN : KEY_ACTION_UP), effectiveMods, mapped.flags)
         }
     }
 
@@ -273,118 +296,130 @@ final class HardwareKeyboardMouseInput: @unchecked Sendable {
     }
 
     static func win32VirtualKey(for code: GCKeyCode) -> (UInt16, Bool)? {
+        mappedKey(for: code).map { ($0.vk, $0.isExtended) }
+    }
+
+    static func mappedKey(for code: GCKeyCode) -> MappedHardwareKey? {
+        let nonNormalized = CChar(SS_KBE_FLAG_NON_NORMALIZED)
         switch code {
-        case .keyA: return (0x41, false)
-        case .keyB: return (0x42, false)
-        case .keyC: return (0x43, false)
-        case .keyD: return (0x44, false)
-        case .keyE: return (0x45, false)
-        case .keyF: return (0x46, false)
-        case .keyG: return (0x47, false)
-        case .keyH: return (0x48, false)
-        case .keyI: return (0x49, false)
-        case .keyJ: return (0x4A, false)
-        case .keyK: return (0x4B, false)
-        case .keyL: return (0x4C, false)
-        case .keyM: return (0x4D, false)
-        case .keyN: return (0x4E, false)
-        case .keyO: return (0x4F, false)
-        case .keyP: return (0x50, false)
-        case .keyQ: return (0x51, false)
-        case .keyR: return (0x52, false)
-        case .keyS: return (0x53, false)
-        case .keyT: return (0x54, false)
-        case .keyU: return (0x55, false)
-        case .keyV: return (0x56, false)
-        case .keyW: return (0x57, false)
-        case .keyX: return (0x58, false)
-        case .keyY: return (0x59, false)
-        case .keyZ: return (0x5A, false)
-        case .zero: return (0x30, false)
-        case .one: return (0x31, false)
-        case .two: return (0x32, false)
-        case .three: return (0x33, false)
-        case .four: return (0x34, false)
-        case .five: return (0x35, false)
-        case .six: return (0x36, false)
-        case .seven: return (0x37, false)
-        case .eight: return (0x38, false)
-        case .nine: return (0x39, false)
-        case .returnOrEnter: return (0x0D, false)
-        case .escape: return (0x1B, false)
-        case .deleteOrBackspace: return (0x08, false)
-        case .tab: return (0x09, false)
-        case .spacebar: return (0x20, false)
-        case .hyphen: return (0xBD, false)
-        case .equalSign: return (0xBB, false)
-        case .openBracket: return (0xDB, false)
-        case .closeBracket: return (0xDD, false)
-        case .backslash: return (0xDC, false)
-        case .semicolon: return (0xBA, false)
-        case .quote: return (0xDE, false)
-        case .graveAccentAndTilde: return (0xC0, false)
-        case .comma: return (0xBC, false)
-        case .period: return (0xBE, false)
-        case .slash: return (0xBF, false)
-        case .capsLock: return (0x14, false)
-        case .F1: return (0x70, false)
-        case .F2: return (0x71, false)
-        case .F3: return (0x72, false)
-        case .F4: return (0x73, false)
-        case .F5: return (0x74, false)
-        case .F6: return (0x75, false)
-        case .F7: return (0x76, false)
-        case .F8: return (0x77, false)
-        case .F9: return (0x78, false)
-        case .F10: return (0x79, false)
-        case .F11: return (0x7A, false)
-        case .F12: return (0x7B, false)
-        case .F13: return (0x7C, false)
-        case .F14: return (0x7D, false)
-        case .F15: return (0x7E, false)
-        case .F16: return (0x7F, false)
-        case .F17: return (0x80, false)
-        case .F18: return (0x81, false)
-        case .F19: return (0x82, false)
-        case .F20: return (0x83, false)
-        case .printScreen: return (0x2C, true)
-        case .scrollLock: return (0x91, false)
-        case .pause: return (0x13, false)
-        case .keypadNumLock: return (0x90, true)
-        case .keypadSlash: return (0x6F, true)
-        case .keypadAsterisk: return (0x6A, false)
-        case .keypadHyphen: return (0x6D, false)
-        case .keypadPlus: return (0x6B, false)
-        case .keypadEnter: return (0x0D, true)
-        case .keypad0: return (0x60, false)
-        case .keypad1: return (0x61, false)
-        case .keypad2: return (0x62, false)
-        case .keypad3: return (0x63, false)
-        case .keypad4: return (0x64, false)
-        case .keypad5: return (0x65, false)
-        case .keypad6: return (0x66, false)
-        case .keypad7: return (0x67, false)
-        case .keypad8: return (0x68, false)
-        case .keypad9: return (0x69, false)
-        case .keypadPeriod: return (0x6E, false)
-        case .insert: return (0x2D, true)
-        case .home: return (0x24, true)
-        case .pageUp: return (0x21, true)
-        case .deleteForward: return (0x2E, true)
-        case .end: return (0x23, true)
-        case .pageDown: return (0x22, true)
-        case .rightArrow: return (0x27, true)
-        case .leftArrow: return (0x25, true)
-        case .downArrow: return (0x28, true)
-        case .upArrow: return (0x26, true)
-        case .leftControl: return (0xA2, false)
-        case .leftShift: return (0xA0, false)
-        case .leftAlt: return (0xA4, false)
-        case .leftGUI: return (0x5B, true)
-        case .rightControl: return (0xA3, true)
-        case .rightShift: return (0xA1, false)
-        case .rightAlt: return (0xA5, true)
-        case .rightGUI: return (0x5C, true)
+        case .keyA: return MappedHardwareKey(vk: 0x41)
+        case .keyB: return MappedHardwareKey(vk: 0x42)
+        case .keyC: return MappedHardwareKey(vk: 0x43)
+        case .keyD: return MappedHardwareKey(vk: 0x44)
+        case .keyE: return MappedHardwareKey(vk: 0x45)
+        case .keyF: return MappedHardwareKey(vk: 0x46)
+        case .keyG: return MappedHardwareKey(vk: 0x47)
+        case .keyH: return MappedHardwareKey(vk: 0x48)
+        case .keyI: return MappedHardwareKey(vk: 0x49)
+        case .keyJ: return MappedHardwareKey(vk: 0x4A)
+        case .keyK: return MappedHardwareKey(vk: 0x4B)
+        case .keyL: return MappedHardwareKey(vk: 0x4C)
+        case .keyM: return MappedHardwareKey(vk: 0x4D)
+        case .keyN: return MappedHardwareKey(vk: 0x4E)
+        case .keyO: return MappedHardwareKey(vk: 0x4F)
+        case .keyP: return MappedHardwareKey(vk: 0x50)
+        case .keyQ: return MappedHardwareKey(vk: 0x51)
+        case .keyR: return MappedHardwareKey(vk: 0x52)
+        case .keyS: return MappedHardwareKey(vk: 0x53)
+        case .keyT: return MappedHardwareKey(vk: 0x54)
+        case .keyU: return MappedHardwareKey(vk: 0x55)
+        case .keyV: return MappedHardwareKey(vk: 0x56)
+        case .keyW: return MappedHardwareKey(vk: 0x57)
+        case .keyX: return MappedHardwareKey(vk: 0x58)
+        case .keyY: return MappedHardwareKey(vk: 0x59)
+        case .keyZ: return MappedHardwareKey(vk: 0x5A)
+        case .zero: return MappedHardwareKey(vk: 0x30)
+        case .one: return MappedHardwareKey(vk: 0x31)
+        case .two: return MappedHardwareKey(vk: 0x32)
+        case .three: return MappedHardwareKey(vk: 0x33)
+        case .four: return MappedHardwareKey(vk: 0x34)
+        case .five: return MappedHardwareKey(vk: 0x35)
+        case .six: return MappedHardwareKey(vk: 0x36)
+        case .seven: return MappedHardwareKey(vk: 0x37)
+        case .eight: return MappedHardwareKey(vk: 0x38)
+        case .nine: return MappedHardwareKey(vk: 0x39)
+        case .returnOrEnter: return MappedHardwareKey(vk: 0x0D)
+        case .escape: return MappedHardwareKey(vk: 0x1B)
+        case .deleteOrBackspace: return MappedHardwareKey(vk: 0x08)
+        case .tab: return MappedHardwareKey(vk: 0x09)
+        case .spacebar: return MappedHardwareKey(vk: 0x20)
+        case .hyphen: return MappedHardwareKey(vk: 0xBD)
+        case .equalSign: return MappedHardwareKey(vk: 0xBB)
+        case .openBracket: return MappedHardwareKey(vk: 0xDB)
+        case .closeBracket: return MappedHardwareKey(vk: 0xDD)
+        case .backslash, .nonUSPound: return MappedHardwareKey(vk: 0xDC)
+        case .semicolon: return MappedHardwareKey(vk: 0xBA)
+        case .quote: return MappedHardwareKey(vk: 0xDE)
+        case .graveAccentAndTilde: return MappedHardwareKey(vk: 0xC0)
+        case .comma: return MappedHardwareKey(vk: 0xBC)
+        case .period: return MappedHardwareKey(vk: 0xBE)
+        case .slash: return MappedHardwareKey(vk: 0xBF)
+        case .nonUSBackslash: return MappedHardwareKey(vk: 0xE2)
+        // JIS Ro (HID 0x87) and Yen (HID 0x89) have no US scancode equivalent, so keep Sunshine from remapping them.
+        case .international1: return MappedHardwareKey(vk: 0xE2, flags: nonNormalized)
+        case .international2: return MappedHardwareKey(vk: 0xF2)
+        case .international3: return MappedHardwareKey(vk: 0xDC, flags: nonNormalized)
+        case .international4, .LANG1: return MappedHardwareKey(vk: 0x1C)
+        case .international5, .LANG2: return MappedHardwareKey(vk: 0x1D)
+        case .capsLock: return MappedHardwareKey(vk: 0x14)
+        case .F1: return MappedHardwareKey(vk: 0x70)
+        case .F2: return MappedHardwareKey(vk: 0x71)
+        case .F3: return MappedHardwareKey(vk: 0x72)
+        case .F4: return MappedHardwareKey(vk: 0x73)
+        case .F5: return MappedHardwareKey(vk: 0x74)
+        case .F6: return MappedHardwareKey(vk: 0x75)
+        case .F7: return MappedHardwareKey(vk: 0x76)
+        case .F8: return MappedHardwareKey(vk: 0x77)
+        case .F9: return MappedHardwareKey(vk: 0x78)
+        case .F10: return MappedHardwareKey(vk: 0x79)
+        case .F11: return MappedHardwareKey(vk: 0x7A)
+        case .F12: return MappedHardwareKey(vk: 0x7B)
+        case .F13: return MappedHardwareKey(vk: 0x7C)
+        case .F14: return MappedHardwareKey(vk: 0x7D)
+        case .F15: return MappedHardwareKey(vk: 0x7E)
+        case .F16: return MappedHardwareKey(vk: 0x7F)
+        case .F17: return MappedHardwareKey(vk: 0x80)
+        case .F18: return MappedHardwareKey(vk: 0x81)
+        case .F19: return MappedHardwareKey(vk: 0x82)
+        case .F20: return MappedHardwareKey(vk: 0x83)
+        case .printScreen: return MappedHardwareKey(vk: 0x2C, isExtended: true)
+        case .scrollLock: return MappedHardwareKey(vk: 0x91)
+        case .pause: return MappedHardwareKey(vk: 0x13)
+        case .keypadNumLock: return MappedHardwareKey(vk: 0x90, isExtended: true)
+        case .keypadSlash: return MappedHardwareKey(vk: 0x6F, isExtended: true)
+        case .keypadAsterisk: return MappedHardwareKey(vk: 0x6A)
+        case .keypadHyphen: return MappedHardwareKey(vk: 0x6D)
+        case .keypadPlus: return MappedHardwareKey(vk: 0x6B)
+        case .keypadEnter: return MappedHardwareKey(vk: 0x0D, isExtended: true)
+        case .keypad0: return MappedHardwareKey(vk: 0x60)
+        case .keypad1: return MappedHardwareKey(vk: 0x61)
+        case .keypad2: return MappedHardwareKey(vk: 0x62)
+        case .keypad3: return MappedHardwareKey(vk: 0x63)
+        case .keypad4: return MappedHardwareKey(vk: 0x64)
+        case .keypad5: return MappedHardwareKey(vk: 0x65)
+        case .keypad6: return MappedHardwareKey(vk: 0x66)
+        case .keypad7: return MappedHardwareKey(vk: 0x67)
+        case .keypad8: return MappedHardwareKey(vk: 0x68)
+        case .keypad9: return MappedHardwareKey(vk: 0x69)
+        case .keypadPeriod: return MappedHardwareKey(vk: 0x6E)
+        case .insert: return MappedHardwareKey(vk: 0x2D, isExtended: true)
+        case .home: return MappedHardwareKey(vk: 0x24, isExtended: true)
+        case .pageUp: return MappedHardwareKey(vk: 0x21, isExtended: true)
+        case .deleteForward: return MappedHardwareKey(vk: 0x2E, isExtended: true)
+        case .end: return MappedHardwareKey(vk: 0x23, isExtended: true)
+        case .pageDown: return MappedHardwareKey(vk: 0x22, isExtended: true)
+        case .rightArrow: return MappedHardwareKey(vk: 0x27, isExtended: true)
+        case .leftArrow: return MappedHardwareKey(vk: 0x25, isExtended: true)
+        case .downArrow: return MappedHardwareKey(vk: 0x28, isExtended: true)
+        case .upArrow: return MappedHardwareKey(vk: 0x26, isExtended: true)
+        case .leftControl: return MappedHardwareKey(vk: 0xA2)
+        case .leftShift: return MappedHardwareKey(vk: 0xA0)
+        case .leftAlt: return MappedHardwareKey(vk: 0xA4)
+        case .leftGUI: return MappedHardwareKey(vk: 0x5B, isExtended: true)
+        case .rightControl: return MappedHardwareKey(vk: 0xA3, isExtended: true)
+        case .rightShift: return MappedHardwareKey(vk: 0xA1)
+        case .rightAlt: return MappedHardwareKey(vk: 0xA5, isExtended: true)
+        case .rightGUI: return MappedHardwareKey(vk: 0x5C, isExtended: true)
         default: return nil
         }
     }
