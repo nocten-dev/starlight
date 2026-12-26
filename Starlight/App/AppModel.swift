@@ -734,6 +734,7 @@ final class AppModel {
 
     func endActiveStream() {
         let session = activeSession
+        let hostID = activeStream?.host.id
         activeSession = nil
         activeSessionContextID = nil
         activeStream = nil
@@ -741,10 +742,12 @@ final class AppModel {
         if let session, session.state != .idle {
             session.disconnect()
         }
+        refreshAfterStreamEnd(hostID: hostID)
     }
 
     func endActiveStreamAndWait() async {
         let session = activeSession
+        let hostID = activeStream?.host.id
         activeSession = nil
         activeSessionContextID = nil
         activeStream = nil
@@ -752,14 +755,31 @@ final class AppModel {
         if let session, session.state != .idle {
             await session.disconnectAndWait()
         }
+        refreshAfterStreamEnd(hostID: hostID)
     }
 
     func clearEndedStream(id: UUID) {
         guard activeStream?.id == id else { return }
+        let hostID = activeStream?.host.id
         activeSession = nil
         activeSessionContextID = nil
         activeStream = nil
         syncExternalDisplayPresentation()
+        refreshAfterStreamEnd(hostID: hostID)
+    }
+
+    func markRunning(hostID: UUID, appID: Int) {
+        guard let index = hosts.firstIndex(where: { $0.id == hostID }) else { return }
+        hosts[index].currentGameId = appID
+    }
+
+    // the app keeps running on the host after a disconnect, and a refused or
+    // failed start leaves the guess from markRunning wrong, so ask the host
+    private func refreshAfterStreamEnd(hostID: UUID?) {
+        guard let hostID, !demoMode else { return }
+        Task { @MainActor [weak self] in
+            await self?.refreshHost(hostID)
+        }
     }
 
     func updateExternalDisplayAvailable(_ available: Bool) {
@@ -848,6 +868,7 @@ final class AppModel {
             externalDisplay: externalDisplay
         )
         activeStream = context
+        markRunning(hostID: host.id, appID: app.id)
         streamDisplayTarget = target
         if target == .externalDisplay {
             _ = ensureSession(for: context)

@@ -6,6 +6,7 @@ private final class BusyHostTransport: HostTransport, @unchecked Sendable {
     private let lock = NSLock()
     private var runningID: Int
     private(set) var cancelCount = 0
+    private(set) var serverInfoCount = 0
     var cancelFails = false
     var cancelKeepsRunning = false
 
@@ -34,6 +35,7 @@ private final class BusyHostTransport: HostTransport, @unchecked Sendable {
             </root>
             """.utf8)
         default:
+            lock.withLock { serverInfoCount += 1 }
             return Data("""
             <root status_code="200">
               <hostname>Desk PC</hostname>
@@ -77,6 +79,12 @@ final class RunningSessionSwitchTests: XCTestCase {
         let model = AppModel(settingsStore: store, identityStore: identityStore, transport: transport)
         model.appsByHostID[host.id] = [steam, hades]
         return (model, host)
+    }
+
+    private func waitUntil(_ condition: @escaping @MainActor () -> Bool) async {
+        for _ in 0..<200 where !condition() {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
     }
 
     func testLaunchesStraightAwayWhenNothingRuns() throws {
@@ -162,6 +170,41 @@ final class RunningSessionSwitchTests: XCTestCase {
         XCTAssertNil(model.pendingSwitch)
         XCTAssertNil(model.bannerError)
         XCTAssertEqual(model.statusNotice, "Desk PC still has an app running. Try again in a moment.")
+    }
+
+    func testStartingMarksTheAppRunningRightAway() throws {
+        let (model, host) = try makeModel(running: 0, transport: BusyHostTransport(running: 0))
+        model.launchOrResume(host: host, app: hades)
+        XCTAssertEqual(model.hosts[0].currentGameId, 103)
+    }
+
+    func testARefusedStartIsCorrectedByAskingTheHost() async throws {
+        let transport = BusyHostTransport(running: 0)
+        let (model, host) = try makeModel(running: 0, transport: transport)
+        model.launchOrResume(host: host, app: hades)
+        let context = try XCTUnwrap(model.activeStream)
+        let asked = transport.serverInfoCount
+
+        model.clearEndedStream(id: context.id)
+        await waitUntil { transport.serverInfoCount > asked && model.hosts[0].currentGameId == 0 }
+        XCTAssertGreaterThan(transport.serverInfoCount, asked)
+        XCTAssertEqual(model.hosts[0].currentGameId, 0)
+    }
+
+    func testLeavingAStreamKeepsTheAppTheHostStillRuns() async throws {
+        let transport = BusyHostTransport(running: 103)
+        let (model, host) = try makeModel(running: 0, transport: transport)
+        model.launchOrResume(host: host, app: hades)
+        let asked = transport.serverInfoCount
+
+        model.endActiveStream()
+        await waitUntil { transport.serverInfoCount > asked }
+        XCTAssertGreaterThan(transport.serverInfoCount, asked)
+        XCTAssertNil(model.activeStream)
+        XCTAssertEqual(model.hosts[0].currentGameId, 103)
+
+        model.launchOrResume(host: model.hosts[0], app: hades)
+        XCTAssertEqual(model.activeStream?.isResume, true)
     }
 
     func testCancellingTheDialogKeepsTheRunningApp() throws {
