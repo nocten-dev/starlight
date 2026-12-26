@@ -40,21 +40,19 @@ protocol NativeConnectionDriver: Sendable {
 }
 
 struct LimelightConnectionDriver: NativeConnectionDriver {
-    func startConnection(_ params: NativeStartParameters) -> Int32 {
-        var serverInfo = SERVER_INFORMATION()
-        LiInitializeServerInformation(&serverInfo)
-
+    static func makeStreamConfiguration(from params: NativeStartParameters) -> STREAM_CONFIGURATION {
+        let clampedFPS = Int32(FrameRateOption.clamped(Int(params.fps)))
         var streamConfig = STREAM_CONFIGURATION()
         LiInitializeStreamConfiguration(&streamConfig)
         streamConfig.width = params.width
         streamConfig.height = params.height
-        streamConfig.fps = params.fps
+        streamConfig.fps = clampedFPS
         streamConfig.bitrate = params.bitrateKbps
         streamConfig.packetSize = params.network.packetSize
         streamConfig.streamingRemotely = params.network.streamingRemotely
         streamConfig.audioConfiguration = params.audioConfiguration
         streamConfig.supportedVideoFormats = params.supportedVideoFormats
-        streamConfig.clientRefreshRateX100 = params.fps * 100
+        streamConfig.clientRefreshRateX100 = clampedFPS * 100
         streamConfig.colorSpace = params.colorSpace
         streamConfig.colorRange = params.colorRange
         streamConfig.encryptionFlags = params.encryptionFlags
@@ -74,6 +72,15 @@ struct LimelightConnectionDriver: NativeConnectionDriver {
                 }
             }
         }
+
+        return streamConfig
+    }
+
+    func startConnection(_ params: NativeStartParameters) -> Int32 {
+        var serverInfo = SERVER_INFORMATION()
+        LiInitializeServerInformation(&serverInfo)
+
+        var streamConfig = Self.makeStreamConfiguration(from: params)
 
         MoonlightCallbackRegistry.shared.installLogBridgeIfNeeded()
 

@@ -85,6 +85,87 @@ final class SettingsStoreTests: XCTestCase {
         XCTAssertFalse(decoded.fullColorRange)
     }
 
+    func testFrameRateDecodesOldValuesClampsRangeAndListsDisplayPresets() throws {
+        XCTAssertEqual(try JSONDecoder().decode(FrameRateOption.self, from: Data("30".utf8)), .fps30)
+        XCTAssertEqual(try JSONDecoder().decode(FrameRateOption.self, from: Data("60".utf8)), .fps60)
+        XCTAssertEqual(try JSONDecoder().decode(FrameRateOption.self, from: Data("120".utf8)), .fps120)
+        XCTAssertEqual(try JSONDecoder().decode(FrameRateOption.self, from: Data("90".utf8)), FrameRateOption(90))
+
+        // Out-of-range values clamp to minFPS...maxFPS on init and decode.
+        XCTAssertEqual(FrameRateOption(0).rawValue, FrameRateOption.minFPS)
+        XCTAssertEqual(FrameRateOption(-5).rawValue, FrameRateOption.minFPS)
+        XCTAssertEqual(FrameRateOption(999).rawValue, FrameRateOption.maxFPS)
+        XCTAssertEqual(try JSONDecoder().decode(FrameRateOption.self, from: Data("4".utf8)).rawValue, FrameRateOption.minFPS)
+        XCTAssertEqual(try JSONDecoder().decode(FrameRateOption.self, from: Data("1000".utf8)).rawValue, FrameRateOption.maxFPS)
+
+        // Round-trip a custom frame rate through SettingsStore.
+        let store = SettingsStore(defaults: defaults)
+        var custom = StreamSettings.default
+        custom.fps = FrameRateOption(40)
+        custom.innerVideo.fps = FrameRateOption(90)
+        store.saveSettings(custom)
+        let loaded = store.loadSettings()
+        XCTAssertEqual(loaded.fps, FrameRateOption(40))
+        XCTAssertEqual(loaded.innerVideo.fps, FrameRateOption(90))
+
+        // Supported presets follow display max refresh rate.
+        XCTAssertEqual(FrameRateOption.supported(maxDisplayFPS: 60).map(\.rawValue), [30, 40, 48, 60])
+        XCTAssertEqual(FrameRateOption.supported(maxDisplayFPS: 120).map(\.rawValue), [30, 40, 48, 60, 90, 120])
+        XCTAssertEqual(FrameRateOption.supported(maxDisplayFPS: 144).map(\.rawValue), [30, 40, 48, 60, 90, 120, 144])
+        XCTAssertEqual(FrameRateOption.supported(maxDisplayFPS: 240).map(\.rawValue), [30, 40, 48, 60, 90, 120, 144, 165, 240])
+        XCTAssertEqual(FrameRateOption.supported(maxDisplayFPS: 75).map(\.rawValue), [30, 40, 48, 60, 75])
+    }
+
+    func testBitrateDefaultScalesAcrossIntermediateAndHighFrameRates() {
+        let b1080_30 = StreamSettings.defaultBitrateKbps(width: 1920, height: 1080, fps: 30)
+        let b1080_40 = StreamSettings.defaultBitrateKbps(width: 1920, height: 1080, fps: 40)
+        let b1080_48 = StreamSettings.defaultBitrateKbps(width: 1920, height: 1080, fps: 48)
+        let b1080_60 = StreamSettings.defaultBitrateKbps(width: 1920, height: 1080, fps: 60)
+        let b1080_120 = StreamSettings.defaultBitrateKbps(width: 1920, height: 1080, fps: 120)
+        XCTAssertEqual(b1080_30, 10_000)
+        XCTAssertEqual(b1080_40, 12_000)
+        XCTAssertEqual(b1080_48, 15_000)
+        XCTAssertEqual(b1080_60, 20_000)
+        XCTAssertEqual(b1080_120, 30_000)
+
+        let b1440_60 = StreamSettings.defaultBitrateKbps(width: 2560, height: 1440, fps: 60)
+        let b1440_90 = StreamSettings.defaultBitrateKbps(width: 2560, height: 1440, fps: 90)
+        let b1440_120 = StreamSettings.defaultBitrateKbps(width: 2560, height: 1440, fps: 120)
+        let b1440_165 = StreamSettings.defaultBitrateKbps(width: 2560, height: 1440, fps: 165)
+        let b1440_240 = StreamSettings.defaultBitrateKbps(width: 2560, height: 1440, fps: 240)
+        XCTAssertEqual(b1440_60, 40_000)
+        XCTAssertEqual(b1440_90, 50_000)
+        XCTAssertEqual(b1440_120, 60_000)
+        XCTAssertEqual(b1440_165, 70_000)
+        XCTAssertEqual(b1440_240, 80_000)
+    }
+
+    func testStreamConfigurationCarriesArbitraryFPSAndRefreshRate() {
+        for fps in [40, 90, 144] {
+            let params = NativeStartParameters(
+                address: "10.0.0.52",
+                appVersion: "7.1.431.-1",
+                gfeVersion: nil,
+                rtspSessionURL: nil,
+                serverCodecModeSupport: Int32(SCM_H264),
+                width: 1920,
+                height: 1080,
+                fps: Int32(fps),
+                bitrateKbps: 20_000,
+                audioConfiguration: AudioChannelConfiguration.stereo.moonlightAudioConfiguration,
+                supportedVideoFormats: Int32(VIDEO_FORMAT_H264),
+                colorSpace: Int32(COLORSPACE_REC_709),
+                colorRange: Int32(COLOR_RANGE_LIMITED),
+                encryptionFlags: 0,
+                riKey: Data(repeating: 0x11, count: 16),
+                riKeyId: 1
+            )
+            let config = LimelightConnectionDriver.makeStreamConfiguration(from: params)
+            XCTAssertEqual(config.fps, Int32(fps))
+            XCTAssertEqual(config.clientRefreshRateX100, Int32(fps * 100))
+        }
+    }
+
     func testNativeAndSafeAreaResolutionsAlignDownToEightInLandscape() {
         let full = ResolutionPreset.fullNative.dimensions(nativeSize: CGSize(width: 1179, height: 2556))
         XCTAssertEqual(full.width, 2552)

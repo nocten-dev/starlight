@@ -197,11 +197,38 @@ struct SettingsView: View {
     }
 }
 
+private enum FrameRatePickerChoice: Hashable {
+    case preset(FrameRateOption)
+    case custom
+}
+
 private struct VideoProfileRows: View {
     @Binding var profile: VideoProfile
     let sizes: StreamScreenSizes
     let frameRates: [FrameRateOption]
     let idPrefix: String
+    @State private var customFPSSelected = false
+
+    private var showingCustomFPS: Bool {
+        customFPSSelected || !frameRates.contains(profile.fps)
+    }
+
+    private var fpsSelection: Binding<FrameRatePickerChoice> {
+        Binding(
+            get: {
+                showingCustomFPS ? .custom : .preset(profile.fps)
+            },
+            set: { choice in
+                switch choice {
+                case .preset(let option):
+                    customFPSSelected = false
+                    profile.fps = option
+                case .custom:
+                    customFPSSelected = true
+                }
+            }
+        )
+    }
 
     var body: some View {
         let nativeDims = ResolutionPreset.fullNative.dimensions(nativeSize: sizes.native, safeAreaSize: sizes.safeArea)
@@ -243,13 +270,45 @@ private struct VideoProfileRows: View {
             Stepper("Height: \(customDims.height) px", value: $profile.customHeight, in: 360...4320, step: 8)
         }
 
-        Picker("Frame Rate", selection: $profile.fps) {
+        Picker("Frame Rate", selection: fpsSelection) {
             ForEach(frameRates) { option in
-                Text(option.title).tag(option)
+                Text(option.title).tag(FrameRatePickerChoice.preset(option))
             }
+            Text("Custom (\(profile.fps.rawValue) fps)").tag(FrameRatePickerChoice.custom)
         }
         .onChange(of: profile.fps) { _, _ in
             profile.resetBitrateToAutomatic()
+        }
+
+        if showingCustomFPS {
+            HStack {
+                Text("Custom Frame Rate")
+                Spacer()
+                TextField(
+                    "FPS",
+                    value: Binding(
+                        get: { profile.fps.rawValue },
+                        set: { profile.fps = FrameRateOption($0) }
+                    ),
+                    format: .number
+                )
+                .keyboardType(.numberPad)
+                .multilineTextAlignment(.trailing)
+                .monospacedDigit()
+                .frame(width: 60)
+                Text("fps")
+                    .foregroundStyle(.secondary)
+                Stepper(
+                    "",
+                    value: Binding(
+                        get: { profile.fps.rawValue },
+                        set: { profile.fps = FrameRateOption($0) }
+                    ),
+                    in: FrameRateOption.minFPS...FrameRateOption.maxFPS,
+                    step: 1
+                )
+                .labelsHidden()
+            }
         }
 
         let shownKbps = profile.resolvedBitrateKbps(width: currentDims.width, height: currentDims.height)

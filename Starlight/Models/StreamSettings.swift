@@ -67,10 +67,25 @@ enum ResolutionPreset: String, Codable, CaseIterable, Identifiable, Sendable {
     }
 }
 
-enum FrameRateOption: Int, Codable, CaseIterable, Identifiable, Sendable {
-    case fps30 = 30
-    case fps60 = 60
-    case fps120 = 120
+struct FrameRateOption: RawRepresentable, Codable, Hashable, Comparable, Identifiable, Sendable {
+    static let minFPS = 10
+    static let maxFPS = 500
+
+    static let fps30 = FrameRateOption(30)
+    static let fps40 = FrameRateOption(40)
+    static let fps48 = FrameRateOption(48)
+    static let fps60 = FrameRateOption(60)
+    static let fps90 = FrameRateOption(90)
+    static let fps120 = FrameRateOption(120)
+    static let fps144 = FrameRateOption(144)
+    static let fps165 = FrameRateOption(165)
+    static let fps240 = FrameRateOption(240)
+
+    static let commonPresets: [FrameRateOption] = [
+        .fps30, .fps40, .fps48, .fps60, .fps90, .fps120, .fps144, .fps165, .fps240
+    ]
+
+    let rawValue: Int
 
     var id: Int { rawValue }
 
@@ -78,9 +93,41 @@ enum FrameRateOption: Int, Codable, CaseIterable, Identifiable, Sendable {
         "\(rawValue) fps"
     }
 
+    init(_ fps: Int) {
+        self.rawValue = Self.clamped(fps)
+    }
+
+    init(rawValue: Int) {
+        self.rawValue = Self.clamped(rawValue)
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let decoded = try container.decode(Int.self)
+        self.rawValue = Self.clamped(decoded)
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(rawValue)
+    }
+
+    static func clamped(_ fps: Int) -> Int {
+        min(max(fps, minFPS), maxFPS)
+    }
+
+    static func < (lhs: FrameRateOption, rhs: FrameRateOption) -> Bool {
+        lhs.rawValue < rhs.rawValue
+    }
+
     static func supported(maxDisplayFPS: Int) -> [FrameRateOption] {
-        let filtered = allCases.filter { $0.rawValue <= max(30, maxDisplayFPS) }
-        return filtered.isEmpty ? [.fps30, .fps60] : filtered
+        let cap = clamped(max(60, maxDisplayFPS))
+        var presets = commonPresets.filter { $0.rawValue <= cap }
+        if maxDisplayFPS > 60 && !presets.contains(where: { $0.rawValue == cap }) {
+            presets.append(FrameRateOption(cap))
+            presets.sort()
+        }
+        return presets.isEmpty ? [.fps30, .fps60] : presets
     }
 }
 
@@ -274,6 +321,7 @@ struct VideoProfile: Codable, Equatable, Sendable {
     }
 
     mutating func clamp() {
+        fps = FrameRateOption(fps.rawValue)
         bitrateKbps = min(max(bitrateKbps, StreamSettings.minBitrateKbps), StreamSettings.maxBitrateKbps)
         let aligned = ResolutionPreset.alignedDimensions(width: customWidth, height: customHeight)
         customWidth = aligned.width
@@ -510,15 +558,32 @@ struct StreamSettings: Codable, Equatable, Sendable {
             baseAt60 = interpolated
         }
 
-        let scaled: Int
-        if fps <= 30 {
-            scaled = max(1_000, Int((baseAt60 * 0.5).rounded()))
-        } else if fps >= 120 {
-            scaled = min(maxBitrateKbps, Int((baseAt60 * 1.5).rounded()))
-        } else {
-            scaled = Int(baseAt60.rounded())
-        }
+        let multiplier = bitrateMultiplier(forFPS: fps)
+        let scaled = min(maxBitrateKbps, max(1_000, Int((baseAt60 * multiplier).rounded())))
         return nearestBitrateStep(for: scaled)
+    }
+
+    static func bitrateMultiplier(forFPS fps: Int) -> Double {
+        let clamped = Double(FrameRateOption.clamped(fps))
+        let anchors: [(fps: Double, mult: Double)] = [
+            (10, 0.25),
+            (30, 0.5),
+            (60, 1.0),
+            (120, 1.5),
+            (240, 2.0),
+            (500, 2.5)
+        ]
+        if clamped <= anchors[0].fps { return anchors[0].mult }
+        if clamped >= anchors[anchors.count - 1].fps { return anchors[anchors.count - 1].mult }
+        for idx in 0..<(anchors.count - 1) {
+            let lo = anchors[idx]
+            let hi = anchors[idx + 1]
+            if clamped <= hi.fps {
+                let t = (clamped - lo.fps) / (hi.fps - lo.fps)
+                return lo.mult + t * (hi.mult - lo.mult)
+            }
+        }
+        return anchors[anchors.count - 1].mult
     }
 
     static func nearestBitrateStep(for kbps: Int) -> Int {
