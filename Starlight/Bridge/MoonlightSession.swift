@@ -75,6 +75,8 @@ struct LimelightConnectionDriver: NativeConnectionDriver {
             }
         }
 
+        MoonlightCallbackRegistry.shared.installLogBridgeIfNeeded()
+
         var clCallbacks = MoonlightCallbackRegistry.makeConnectionCallbacks()
         var drCallbacks = MoonlightCallbackRegistry.makeVideoCallbacks(
             capabilities: VideoCapabilityPolicy.capabilities(for: params.supportedVideoFormats)
@@ -713,9 +715,11 @@ final class MoonlightSession {
             var variance: UInt32 = 0
             let hasRTT = LiGetEstimatedRttInfo(&rtt, &variance)
             let counters = Self.readRTPCounters()
+            let idrRequests = MoonlightCallbackRegistry.shared.idrRequests
             let now = CFAbsoluteTimeGetCurrent()
             Task { @MainActor [weak self] in
                 guard let self else { return }
+                self.stats.idrRequests = idrRequests
                 if hasRTT {
                     self.stats.networkRTTMs = Int(rtt)
                     self.stats.networkRTTVarianceMs = Int(variance)
@@ -789,6 +793,8 @@ private final class MoonlightCallbackRegistry: @unchecked Sendable {
     private let lock = NSLock()
     private var activeBridge: MoonlightCallbackBridge?
     private var stageError: StreamError?
+    private var idrRequestCount = 0
+    private var logBridgeInstalled = false
 
     var bridge: MoonlightCallbackBridge? {
         lock.lock()
@@ -802,11 +808,47 @@ private final class MoonlightCallbackRegistry: @unchecked Sendable {
         return stageError
     }
 
+    var idrRequests: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return idrRequestCount
+    }
+
     func install(_ bridge: MoonlightCallbackBridge) {
         lock.lock()
         activeBridge = bridge
         stageError = nil
+        idrRequestCount = 0
         lock.unlock()
+    }
+
+    func installLogBridgeIfNeeded() {
+        let shouldInstall: Bool
+        lock.lock()
+        if logBridgeInstalled {
+            shouldInstall = false
+        } else {
+            logBridgeInstalled = true
+            shouldInstall = true
+        }
+        lock.unlock()
+        guard shouldInstall else { return }
+        starlight_set_log_bridge { rawMessage in
+            guard let rawMessage else { return }
+            let message = String(cString: rawMessage)
+            MoonlightCallbackRegistry.shared.recordLogMessage(message)
+        }
+    }
+
+    func recordLogMessage(_ message: String) {
+        if MoonlightLogParser.isIdrRequestSent(message) {
+            lock.lock()
+            idrRequestCount += 1
+            lock.unlock()
+        }
+        #if DEBUG
+        fputs(message, stdout)
+        #endif
     }
 
     func recordStageError(_ error: StreamError) {

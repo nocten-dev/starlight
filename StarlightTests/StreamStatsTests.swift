@@ -80,7 +80,7 @@ final class StreamStatsTests: XCTestCase {
     func testOverlayLinesBeforeAnyStatsArrive() {
         XCTAssertEqual(StreamStats().overlayLines, [
             "— · Video · — fps · decode — ms",
-            "— Mbps · host — · RTT —",
+            "— Mbps · host — · RTT — · 0 IDR",
             "audio loss 0.0% · 0 recovered · 0 out of order"
         ])
     }
@@ -94,6 +94,7 @@ final class StreamStatsTests: XCTestCase {
         stats.decodeLatencyMs = 2.34
         stats.droppedFrames = 5
         stats.totalFrames = 1000
+        stats.idrRequests = 4
         stats.hostLatencyMs = 3.25
         stats.networkRTTMs = 8
         stats.networkRTTVarianceMs = 2
@@ -103,8 +104,16 @@ final class StreamStatsTests: XCTestCase {
         stats.audioOutOfSequencePackets = 1
         XCTAssertEqual(stats.overlayLines, [
             "2560×1440 · HEVC · 120 fps · decode 2.3 ms · 5 dropped (0.5%)",
-            "45 Mbps · host 3.2 ms · RTT 8 ± 2 ms",
+            "45 Mbps · host 3.2 ms · RTT 8 ± 2 ms · 4 IDR",
             "audio loss 1.2% · 3 recovered · 1 out of order"
         ])
+    }
+
+    func testMoonlightLogParserMatchesOnlyIdrRequestSent() {
+        XCTAssertTrue(MoonlightLogParser.isIdrRequestSent("IDR frame request sent\n"))
+        XCTAssertTrue(MoonlightLogParser.isIdrRequestSent("IDR frame request sent"))
+        XCTAssertFalse(MoonlightLogParser.isIdrRequestSent("Request IDR Frame: Transaction failed: 5\n"))
+        XCTAssertFalse(MoonlightLogParser.isIdrRequestSent("Invalidate reference frame request sent (1 to 3)\n"))
+        XCTAssertFalse(MoonlightLogParser.isIdrRequestSent("Requesting IDR frame on behalf of DR\n"))
     }
 }

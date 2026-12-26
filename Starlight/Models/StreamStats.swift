@@ -16,6 +16,7 @@ struct StreamStats: Equatable, Sendable {
     var audioOutOfSequencePackets: Int = 0
     var droppedFrames: Int = 0
     var totalFrames: Int = 0
+    var idrRequests: Int = 0
     var isHDRActive: Bool = false
     var audioActive: Bool = true
     var isSlowConnection: Bool = false
@@ -110,12 +111,18 @@ extension StreamStats {
         } else {
             rtt = "—"
         }
-        let network = "\(Self.formatBitrate(kbps: bitrateKbps)) · host \(host) · RTT \(rtt)"
+        let network = "\(Self.formatBitrate(kbps: bitrateKbps)) · host \(host) · RTT \(rtt) · \(idrRequests) IDR"
 
         let audio = String(
             format: "audio loss %.1f%% · %d recovered · %d out of order",
             audioLossPercent, audioRecoveredPackets, audioOutOfSequencePackets
         )
         return [picture, network, audio]
+    }
+}
+
+enum MoonlightLogParser {
+    static func isIdrRequestSent(_ message: String) -> Bool {
+        message.trimmingCharacters(in: .whitespacesAndNewlines) == "IDR frame request sent"
     }
 }
