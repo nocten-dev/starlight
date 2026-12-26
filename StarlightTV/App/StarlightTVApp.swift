@@ -50,8 +50,7 @@ private struct TVRootView: View {
                         path.removeAll()
                     }
                 case .settings:
-                    Text("Settings")
-                        .font(.largeTitle)
+                    TVSettingsView(model: model)
                 }
             }
         }
