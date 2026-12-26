@@ -130,6 +130,11 @@ struct TouchMouseInputView: UIViewRepresentable {
         twoFingerScroll.minimumNumberOfTouches = 2
         twoFingerScroll.maximumNumberOfTouches = 2
 
+        // a pencil that draws as a pen must not also pan, tap, scroll or pull the edge swipe
+        for recognizer in [edgeSwipe, singleTap, twoFingerTap, oneFingerPan, twoFingerScroll] as [UIGestureRecognizer] {
+            recognizer.delegate = context.coordinator
+        }
+
         oneFingerPan.require(toFail: edgeSwipe)
         singleTap.require(toFail: twoFingerTap)
         singleTap.require(toFail: oneFingerPan)
@@ -158,6 +163,7 @@ struct TouchMouseInputView: UIViewRepresentable {
         context.coordinator.tracksPointer = tracksPointer
         context.coordinator.onEdgeSwipeDisconnect = onEdgeSwipeDisconnect
         context.coordinator.onTouchActivity = onTouchActivity
+        if !isEnabled { context.coordinator.cancelPencil() }
         context.coordinator.singleTapRecognizer?.isEnabled = (touchMode == .trackpad)
         context.coordinator.oneFingerPanRecognizer?.isEnabled = (touchMode == .trackpad)
     }
@@ -171,6 +177,11 @@ struct TouchMouseInputView: UIViewRepresentable {
                 return
             }
             coordinator.onTouchActivity()
+            let (pencils, touches) = coordinator.split(touches)
+            if let pencil = pencils.first {
+                coordinator.pencilBegan(pencil, in: self)
+            }
+            guard !touches.isEmpty else { return }
             // a mouse or trackpad click reaches the host through the mouse handlers, never as a finger
             if let pointer = touches.first(where: { $0.type == .indirectPointer }) {
                 coordinator.sendPointerPosition(point: pointer.location(in: self), in: bounds.size)
@@ -180,7 +191,7 @@ struct TouchMouseInputView: UIViewRepresentable {
                 return
             }
             let activeCount = event?.allTouches?.filter {
-                $0.type != .indirectPointer && $0.phase != .ended && $0.phase != .cancelled
+                $0.type != .indirectPointer && !coordinator.isPenTouch($0) && $0.phase != .ended && $0.phase != .cancelled
             }.count ?? touches.count
             if activeCount > 1 {
                 releaseDirectMouseIfNeeded()
@@ -200,6 +211,11 @@ struct TouchMouseInputView: UIViewRepresentable {
         override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
             super.touchesMoved(touches, with: event)
             guard let coordinator, coordinator.isEnabled else { return }
+            let (pencils, touches) = coordinator.split(touches)
+            if let pencil = pencils.first {
+                coordinator.pencilMoved(pencil, with: event, in: self)
+            }
+            guard !touches.isEmpty else { return }
             // hover stops while a button is down, so a drag with the mouse reports its position here
             if let pointer = touches.first(where: { $0.type == .indirectPointer }) {
                 coordinator.sendPointerPosition(point: pointer.location(in: self), in: bounds.size)
@@ -213,12 +229,26 @@ struct TouchMouseInputView: UIViewRepresentable {
 
         override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
             super.touchesEnded(touches, with: event)
-            releaseDirectMouseIfNeeded()
+            finish(touches, cancelled: false)
         }
 
         override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
             super.touchesCancelled(touches, with: event)
-            releaseDirectMouseIfNeeded()
+            finish(touches, cancelled: true)
+        }
+
+        private func finish(_ touches: Set<UITouch>, cancelled: Bool) {
+            guard let coordinator else {
+                releaseDirectMouseIfNeeded()
+                return
+            }
+            let (pencils, others) = coordinator.split(touches)
+            if let pencil = pencils.first {
+                coordinator.pencilEnded(pencil, cancelled: cancelled, in: self)
+            }
+            if pencils.isEmpty || !others.isEmpty {
+                releaseDirectMouseIfNeeded()
+            }
         }
 
         private func releaseDirectMouseIfNeeded() {
@@ -228,8 +258,12 @@ struct TouchMouseInputView: UIViewRepresentable {
         }
     }
 
+    static func dismantleUIView(_ uiView: DirectTouchSurfaceView, coordinator: Coordinator) {
+        coordinator.cancelPencil()
+    }
+
     @MainActor
-    final class Coordinator: NSObject {
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
         var isEnabled = true
         var touchMode: TouchInputMode
         var scalingMode: VideoScalingMode
@@ -242,6 +276,9 @@ struct TouchMouseInputView: UIViewRepresentable {
         weak var singleTapRecognizer: UITapGestureRecognizer?
         weak var oneFingerPanRecognizer: UIPanGestureRecognizer?
 
+        private var activePencil: UITouch?
+        private var lastPencilSample: PencilSample?
+        private var pencilHovering = false
         private var lastPanTranslation: CGPoint = .zero
         private var remainderX: CGFloat = 0
         private var remainderY: CGFloat = 0
@@ -288,8 +325,127 @@ struct TouchMouseInputView: UIViewRepresentable {
         }
 
         @objc func handleHover(_ gesture: UIHoverGestureRecognizer) {
-            guard gesture.state == .began || gesture.state == .changed, let view = gesture.view else { return }
+            guard let view = gesture.view else { return }
+            if handlePencilHover(gesture, in: view) { return }
+            guard gesture.state == .began || gesture.state == .changed else { return }
             sendPointerPosition(point: gesture.location(in: view), in: view.bounds.size)
+        }
+
+        // MARK: pencil
+
+        private var pencilRoute: PencilRoute {
+            guard tracksPointer else { return .finger }
+            return PencilPolicy.route(featureFlags: LiGetHostFeatureFlags(), pointerMode: pointerState.mode)
+        }
+
+        /// A touch the pen path owns, so the finger paths and the gesture recognizers leave it alone.
+        func isPenTouch(_ touch: UITouch) -> Bool {
+            guard touch.type == .pencil else { return false }
+            return touch === activePencil || pencilRoute != .finger
+        }
+
+        func split(_ touches: Set<UITouch>) -> (pencils: [UITouch], others: Set<UITouch>) {
+            let pencils = touches.filter { isPenTouch($0) }
+            return (Array(pencils), touches.subtracting(pencils))
+        }
+
+        func pencilBegan(_ touch: UITouch, in view: UIView) {
+            guard pencilRoute == .pen,
+                  let sample = contactSample(touch, phase: .began, in: view) else { return }
+            activePencil = touch
+            pencilHovering = false
+            send(sample)
+        }
+
+        func pencilMoved(_ touch: UITouch, with event: UIEvent?, in view: UIView) {
+            guard touch === activePencil else { return }
+            guard pencilRoute == .pen else {
+                cancelPencil()
+                return
+            }
+            // every sample since the last frame, so a fast stroke stays smooth
+            for sample in event?.coalescedTouches(for: touch) ?? [touch] {
+                if let mapped = contactSample(sample, phase: .moved, in: view) {
+                    send(mapped)
+                }
+            }
+        }
+
+        func pencilEnded(_ touch: UITouch, cancelled: Bool, in view: UIView) {
+            guard touch === activePencil else { return }
+            activePencil = nil
+            guard let sample = contactSample(touch, phase: cancelled ? .cancelled : .ended, in: view) else { return }
+            send(sample)
+        }
+
+        /// the stream stopped or input was released with the tip down or hovering: the host must not keep a stroke open
+        func cancelPencil() {
+            if activePencil != nil, let last = lastPencilSample {
+                activePencil = nil
+                send(last.with(eventType: PencilEventMapper.cancel))
+            } else if pencilHovering, let last = lastPencilSample {
+                send(last.with(eventType: PencilEventMapper.hoverLeave))
+            }
+            activePencil = nil
+            pencilHovering = false
+        }
+
+        private func handlePencilHover(_ gesture: UIHoverGestureRecognizer, in view: UIView) -> Bool {
+            let route = pencilRoute
+            guard route != .finger, pencilHovering || PencilPolicy.isPencilHover(zOffset: gesture.zOffset) else {
+                return false
+            }
+            switch gesture.state {
+            case .began, .changed:
+                if route == .dropped {
+                    cancelPencil()
+                    return true
+                }
+                // the tip is down: the contact events carry the position
+                guard activePencil == nil else { return true }
+                guard let sample = PencilEventMapper.hoverSample(
+                    point: gesture.location(in: view),
+                    in: view.bounds.size,
+                    videoSize: videoSize,
+                    scalingMode: scalingMode,
+                    zOffset: gesture.zOffset,
+                    altitudeAngle: gesture.altitudeAngle,
+                    azimuthAngle: gesture.azimuthAngle(in: view)
+                ) else { return true }
+                pencilHovering = true
+                send(sample)
+            case .ended, .cancelled, .failed:
+                if pencilHovering, let last = lastPencilSample {
+                    pencilHovering = false
+                    send(last.with(eventType: PencilEventMapper.hoverLeave))
+                }
+            default:
+                break
+            }
+            return true
+        }
+
+        private func contactSample(_ touch: UITouch, phase: UITouch.Phase, in view: UIView) -> PencilSample? {
+            PencilEventMapper.contactSample(
+                phase: phase,
+                point: touch.location(in: view),
+                in: view.bounds.size,
+                videoSize: videoSize,
+                scalingMode: scalingMode,
+                force: touch.force,
+                maximumPossibleForce: touch.maximumPossibleForce,
+                altitudeAngle: touch.altitudeAngle,
+                azimuthAngle: touch.azimuthAngle(in: view)
+            )
+        }
+
+        private func send(_ sample: PencilSample) {
+            lastPencilSample = sample
+            PencilSender.send(sample)
+        }
+
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            !isPenTouch(touch)
         }
 
         @objc func handleLeftEdgeSwipe(_ gesture: UIScreenEdgePanGestureRecognizer) {
