@@ -352,6 +352,7 @@ struct StreamSettings: Codable, Equatable, Sendable {
     var audioChannels: AudioChannelConfiguration
     var showStatsOverlay: Bool
     var networkMode: StreamNetworkMode
+    var controlLayoutConfig: OnScreenControlsConfiguration
 
     static let bitrateStepsKbps: [Int] = [
         500, 1_000, 1_500, 2_000, 2_500, 3_000, 4_000, 5_000,
@@ -384,7 +385,8 @@ struct StreamSettings: Codable, Equatable, Sendable {
         playAudioOnPC: false,
         audioChannels: .stereo,
         showStatsOverlay: false,
-        networkMode: .automatic
+        networkMode: .automatic,
+        controlLayoutConfig: .default
     )
 
     init(
@@ -409,7 +411,8 @@ struct StreamSettings: Codable, Equatable, Sendable {
         audioChannels: AudioChannelConfiguration,
         showStatsOverlay: Bool,
         networkMode: StreamNetworkMode = .automatic,
-        innerVideo: VideoProfile? = nil
+        innerVideo: VideoProfile? = nil,
+        controlLayoutConfig: OnScreenControlsConfiguration = .default
     ) {
         self.resolution = resolution
         self.customWidth = customWidth
@@ -440,6 +443,7 @@ struct StreamSettings: Codable, Equatable, Sendable {
         self.audioChannels = audioChannels
         self.showStatsOverlay = showStatsOverlay
         self.networkMode = networkMode
+        self.controlLayoutConfig = controlLayoutConfig
     }
 
     init(from decoder: Decoder) throws {
@@ -473,6 +477,7 @@ struct StreamSettings: Codable, Equatable, Sendable {
         audioChannels = try c.decode(AudioChannelConfiguration.self, forKey: .audioChannels)
         showStatsOverlay = try c.decode(Bool.self, forKey: .showStatsOverlay)
         networkMode = try c.decodeIfPresent(StreamNetworkMode.self, forKey: .networkMode) ?? .automatic
+        controlLayoutConfig = try c.decodeIfPresent(OnScreenControlsConfiguration.self, forKey: .controlLayoutConfig) ?? .default
     }
 
     var bitrateMbps: Double {
@@ -602,6 +607,7 @@ struct StreamSettings: Codable, Equatable, Sendable {
         primary.clamp()
         video = primary
         innerVideo.clamp()
+        controlLayoutConfig.clamp()
     }
 }
 
