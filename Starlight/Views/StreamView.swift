@@ -435,6 +435,7 @@ struct StreamView: View {
             .onHingeChange { _, new in
                 hinge = new.hinge
                 hingeReported = true
+                if new.hinge != nil, !model.hasHinge { model.hasHinge = true }
             }
             .onChange(of: foldPresent, initial: true) { _, present in
                 StarlightAppDelegate.lockLandscape(!present)
