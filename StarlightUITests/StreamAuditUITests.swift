@@ -79,7 +79,7 @@ final class StreamAuditUITests: PoseUITestCase {
         [
             Step(name: "landscape-left", pose: .landscape, screen: .single, angle: nil, orientation: .landscapeLeft, windowPortrait: false, statePose: "overlay", stateScreen: "single"),
             Step(name: "landscape-right", pose: .landscape, screen: .single, angle: nil, orientation: .landscapeRight, windowPortrait: false, statePose: "overlay", stateScreen: "single"),
-            Step(name: "portrait", pose: .portrait, screen: .single, angle: nil, orientation: .portrait, windowPortrait: true, statePose: "overlay", stateScreen: "single", optional: true)
+            Step(name: "portrait", pose: .portrait, screen: .single, angle: nil, orientation: .portrait, windowPortrait: true, statePose: "overlay", stateScreen: "single", optional: UIDevice.current.userInterfaceIdiom != .pad)
         ]
     }
 
@@ -213,7 +213,7 @@ final class StreamAuditUITests: PoseUITestCase {
             waited += 1.5
         }
         if step.optional {
-            notes.insert("\(deviceName) \(step.name): not reachable (the app locks streams to landscape on single screens)")
+            notes.insert("\(deviceName) \(step.name): not reachable (an iPhone locks streams to landscape)")
             return nil
         }
         let got = seen.map {
@@ -298,7 +298,7 @@ final class StreamAuditUITests: PoseUITestCase {
             }
         }
         if step.optional {
-            notes.insert("\(deviceName) \(step.name): not reachable (the app locks streams to landscape on single screens)")
+            notes.insert("\(deviceName) \(step.name): not reachable (an iPhone locks streams to landscape)")
             return nil
         }
         let got = seen.map {

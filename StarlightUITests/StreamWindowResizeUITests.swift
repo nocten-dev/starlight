@@ -10,6 +10,12 @@ final class StreamWindowResizeUITests: PoseUITestCase {
         try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad && XCUIDevice.shared.hinge == nil, "needs a regular iPad simulator with windowed apps")
     }
 
+    private func turnDevice(to orientation: UIDeviceOrientation) {
+        guard XCUIDevice.shared.orientation != orientation else { return }
+        XCUIDevice.shared.orientation = orientation
+        settle(2)
+    }
+
     private var springboard: XCUIApplication { XCUIApplication(bundleIdentifier: "com.apple.springboard") }
     private var screenSize: CGSize { UIScreen.main.bounds.size }
     private var videoCard: XCUIElement { app.descendants(matching: .any)["demo-video"].firstMatch }
@@ -108,8 +114,10 @@ final class StreamWindowResizeUITests: PoseUITestCase {
     }
 
     func testResizingTheWindowMidStreamOffersARestartOnlyWhenTheShapeChanges() {
+        turnDevice(to: .portrait)
         defer { maximizeWindow() }
         let start = floatTheWindow()
+        XCTAssertGreaterThan(start.height, start.width, "the window is not portrait: \(start)")
         startStream(in: start)
         XCTAssertFalse(restartItemShown(expected: false), "a stream that fits its window offers a restart")
 
