@@ -304,6 +304,14 @@ public struct StreamSettings: Codable, Equatable, Sendable {
     public static let minBitrateKbps = 500
     public static let maxBitrateKbps = 150_000
 
+    public static var defaultVideoScaling: VideoScalingMode {
+        #if os(macOS)
+        .fit
+        #else
+        .fill
+        #endif
+    }
+
     public static let `default` = StreamSettings(
         resolution: .fullNative,
         customWidth: 1920,
@@ -314,7 +322,7 @@ public struct StreamSettings: Codable, Equatable, Sendable {
         codec: .auto,
         enableHDR: false,
         framePacing: .lowestLatency,
-        videoScaling: .fill,
+        videoScaling: defaultVideoScaling,
         touchMode: .trackpad,
         onScreenControls: .auto,
         railMode: .autoHide,

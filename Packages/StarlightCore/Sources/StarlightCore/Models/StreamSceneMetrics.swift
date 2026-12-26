@@ -126,19 +126,30 @@ public struct StreamSceneMetrics: Equatable, Sendable, Codable {
     public let nativePixels: CGSize
     public let leadingInsetPixels: CGFloat
     public let trailingInsetPixels: CGFloat
+    public let topInsetPixels: CGFloat
+    public let bottomInsetPixels: CGFloat
     public let scale: CGFloat
 
     public var isLandscape: Bool { nativePixels.width >= nativePixels.height }
 
-    public init(nativePixels: CGSize, leadingInsetPixels: CGFloat, trailingInsetPixels: CGFloat, scale: CGFloat = 3) {
+    public init(
+        nativePixels: CGSize,
+        leadingInsetPixels: CGFloat,
+        trailingInsetPixels: CGFloat,
+        topInsetPixels: CGFloat = 0,
+        bottomInsetPixels: CGFloat = 0,
+        scale: CGFloat = 3
+    ) {
         self.nativePixels = nativePixels
         self.leadingInsetPixels = leadingInsetPixels
         self.trailingInsetPixels = trailingInsetPixels
+        self.topInsetPixels = topInsetPixels
+        self.bottomInsetPixels = bottomInsetPixels
         self.scale = scale
     }
 
     private enum CodingKeys: String, CodingKey {
-        case nativePixels, leadingInsetPixels, trailingInsetPixels, scale
+        case nativePixels, leadingInsetPixels, trailingInsetPixels, topInsetPixels, bottomInsetPixels, scale
     }
 
     public init(from decoder: Decoder) throws {
@@ -146,6 +157,8 @@ public struct StreamSceneMetrics: Equatable, Sendable, Codable {
         nativePixels = try values.decode(CGSize.self, forKey: .nativePixels)
         leadingInsetPixels = try values.decode(CGFloat.self, forKey: .leadingInsetPixels)
         trailingInsetPixels = try values.decode(CGFloat.self, forKey: .trailingInsetPixels)
+        topInsetPixels = try values.decodeIfPresent(CGFloat.self, forKey: .topInsetPixels) ?? 0
+        bottomInsetPixels = try values.decodeIfPresent(CGFloat.self, forKey: .bottomInsetPixels) ?? 0
         scale = try values.decodeIfPresent(CGFloat.self, forKey: .scale) ?? 3
     }
 
@@ -158,9 +171,13 @@ public struct StreamSceneMetrics: Equatable, Sendable, Codable {
 
         let camera = max(leadingInsetPixels, trailingInsetPixels)
         guard isLandscape, camera >= railWidthPixels else {
+            let clearance = Self.cornerClearance(radius: screen?.cornerRadiusPixels ?? 0)
             let size = safeAreaPixels(cornerRadiusPixels: screen?.cornerRadiusPixels ?? 0)
-            let origin = CGPoint(x: (nativePixels.width - size.width) / 2, y: (nativePixels.height - size.height) / 2)
-            return StreamSafeRect(rect: CGRect(origin: origin, size: size), strip: nil, edge: nil)
+            let originX = (nativePixels.width - size.width) / 2
+            let originY = (topInsetPixels > 0 || bottomInsetPixels > 0)
+                ? max(topInsetPixels, clearance)
+                : (nativePixels.height - size.height) / 2
+            return StreamSafeRect(rect: CGRect(origin: CGPoint(x: originX, y: originY), size: size), strip: nil, edge: nil)
         }
 
         let side: StreamStripEdge = leadingInsetPixels > trailingInsetPixels ? .leading : .trailing
@@ -212,9 +229,10 @@ public struct StreamSceneMetrics: Equatable, Sendable, Codable {
         let horizontalLoss = isLandscape
             ? max(leadingInsetPixels, clearance) + max(trailingInsetPixels, clearance)
             : 2 * clearance
+        let verticalLoss = max(topInsetPixels, clearance) + max(bottomInsetPixels, clearance)
         return CGSize(
             width: max(0, nativePixels.width - horizontalLoss),
-            height: max(0, nativePixels.height - 2 * clearance)
+            height: max(0, nativePixels.height - verticalLoss)
         )
     }
 }

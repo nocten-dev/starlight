@@ -47,4 +47,34 @@ final class CoreSplitTests: XCTestCase {
         XCTAssertTrue(model.hosts.isEmpty)
         XCTAssertNil(model.boxArtCGImage(hostID: UUID(), appID: 1))
     }
+
+    func testSceneMetricsSubtractsVerticalInsetsAndDecodesLegacyPayload() throws {
+        let notched = StreamSceneMetrics(
+            nativePixels: CGSize(width: 3024, height: 1964),
+            leadingInsetPixels: 0,
+            trailingInsetPixels: 0,
+            topInsetPixels: 74,
+            scale: 2
+        )
+        let safe = notched.safeRect(screen: nil)
+        XCTAssertEqual(safe.rect, CGRect(x: 0, y: 74, width: 3024, height: 1890))
+        XCTAssertEqual(notched.safeAreaPixels(cornerRadiusPixels: 0), CGSize(width: 3024, height: 1890))
+
+        let roundTripped = try JSONDecoder().decode(StreamSceneMetrics.self, from: JSONEncoder().encode(notched))
+        XCTAssertEqual(roundTripped, notched)
+
+        let legacy = Data(#"{"nativePixels":[1920,1080],"leadingInsetPixels":0,"trailingInsetPixels":0,"scale":2}"#.utf8)
+        let decoded = try JSONDecoder().decode(StreamSceneMetrics.self, from: legacy)
+        XCTAssertEqual(decoded.topInsetPixels, 0)
+        XCTAssertEqual(decoded.bottomInsetPixels, 0)
+        XCTAssertEqual(decoded.safeRect(screen: nil).rect, CGRect(x: 0, y: 0, width: 1920, height: 1080))
+    }
+
+    func testDefaultVideoScalingMatchesPlatform() {
+        #if os(macOS)
+        XCTAssertEqual(StreamSettings.default.videoScaling, .fit)
+        #else
+        XCTAssertEqual(StreamSettings.default.videoScaling, .fill)
+        #endif
+    }
 }
