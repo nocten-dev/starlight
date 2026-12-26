@@ -343,6 +343,10 @@ final class MoonlightSession {
         stats.height = height
         state = .streaming
     }
+
+    func enterDemoEnded(_ error: StreamError?) {
+        state = .ended(error)
+    }
     #endif
 
     func attach(displayLayer: AVSampleBufferDisplayLayer?) {

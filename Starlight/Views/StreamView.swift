@@ -449,10 +449,14 @@ struct StreamView: View {
                 if model.demoStream {
                     hasStarted = true
                     railRevealedByTouch = model.demoRailRevealed
-                    activeSession.enterDemoStreaming(
-                        width: Int(model.demoStreamPixels.width),
-                        height: Int(model.demoStreamPixels.height)
-                    )
+                    if model.demoRefused {
+                        activeSession.enterDemoEnded(.serverError(code: 599, message: "MOONSHINE_SERVER_BUSY"))
+                    } else {
+                        activeSession.enterDemoStreaming(
+                            width: Int(model.demoStreamPixels.width),
+                            height: Int(model.demoStreamPixels.height)
+                        )
+                    }
                 }
                 #endif
                 if !hasStarted {

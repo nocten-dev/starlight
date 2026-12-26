@@ -57,6 +57,7 @@ final class AppModel {
     private var inFlightBoxArtKeys: Set<String> = []
     private(set) var demoMode = false
     private(set) var demoStream = false
+    private(set) var demoRefused = false
     private(set) var demoVideoAspect: CGFloat = 16.0 / 9.0
     private(set) var demoStreamPixels = CGSize(width: 1920, height: 1080)
     private(set) var demoRailRevealed = false
@@ -574,6 +575,7 @@ final class AppModel {
             settings.onScreenControls = level
         }
         demoRailRevealed = args.contains("-demo-rail-revealed")
+        demoRefused = args.contains("-demo-refused")
         if let at = args.firstIndex(of: "-demo-rail"), at + 1 < args.count,
            let mode = StreamRailMode(rawValue: args[at + 1]) {
             settings.railMode = mode
