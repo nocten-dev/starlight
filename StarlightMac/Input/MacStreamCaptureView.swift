@@ -4,15 +4,18 @@ import SwiftUI
 
 struct MacStreamCaptureView: NSViewRepresentable {
     let controller: MacInputCaptureController
+    let videoSize: CGSize
 
     func makeNSView(context: Context) -> MacInputCaptureHostView {
         let view = MacInputCaptureHostView(frame: .zero)
         view.controller = controller
+        view.videoSize = videoSize
         return view
     }
 
     func updateNSView(_ nsView: MacInputCaptureHostView, context: Context) {
         nsView.controller = controller
+        nsView.videoSize = videoSize
     }
 
     static func dismantleNSView(_ nsView: MacInputCaptureHostView, coordinator: ()) {
@@ -22,11 +25,28 @@ struct MacStreamCaptureView: NSViewRepresentable {
 
 final class MacInputCaptureHostView: NSView {
     var controller: MacInputCaptureController?
+    var videoSize: CGSize = .zero
 
+    private var pointerTrackingArea: NSTrackingArea?
     nonisolated(unsafe) private var eventMonitor: Any?
     nonisolated(unsafe) private var notificationTokens: [NSObjectProtocol] = []
 
     override var acceptsFirstResponder: Bool { true }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let existing = pointerTrackingArea {
+            removeTrackingArea(existing)
+        }
+        let area = NSTrackingArea(
+            rect: .zero,
+            options: [.mouseMoved, .activeInKeyWindow, .inVisibleRect],
+            owner: self,
+            userInfo: nil
+        )
+        addTrackingArea(area)
+        pointerTrackingArea = area
+    }
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
@@ -37,13 +57,110 @@ final class MacInputCaptureHostView: NSView {
         }
     }
 
+    override func mouseMoved(with event: NSEvent) {
+        if !forwardAbsoluteMove(event) {
+            super.mouseMoved(with: event)
+        }
+    }
+
     override func mouseDown(with event: NSEvent) {
-        guard let controller, controller.isStreamActive, !controller.isCaptured else {
+        if !forwardAbsoluteButton(buttonNumber: 0, pressed: true, event: event) {
             super.mouseDown(with: event)
+        }
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        if !forwardAbsoluteMove(event) {
+            super.mouseDragged(with: event)
+        }
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        if !forwardAbsoluteButton(buttonNumber: 0, pressed: false, event: event) {
+            super.mouseUp(with: event)
+        }
+    }
+
+    override func rightMouseDown(with event: NSEvent) {
+        if !forwardAbsoluteButton(buttonNumber: 1, pressed: true, event: event) {
+            super.rightMouseDown(with: event)
+        }
+    }
+
+    override func rightMouseDragged(with event: NSEvent) {
+        if !forwardAbsoluteMove(event) {
+            super.rightMouseDragged(with: event)
+        }
+    }
+
+    override func rightMouseUp(with event: NSEvent) {
+        if !forwardAbsoluteButton(buttonNumber: 1, pressed: false, event: event) {
+            super.rightMouseUp(with: event)
+        }
+    }
+
+    override func otherMouseDown(with event: NSEvent) {
+        if !forwardAbsoluteButton(buttonNumber: event.buttonNumber, pressed: true, event: event) {
+            super.otherMouseDown(with: event)
+        }
+    }
+
+    override func otherMouseDragged(with event: NSEvent) {
+        if !forwardAbsoluteMove(event) {
+            super.otherMouseDragged(with: event)
+        }
+    }
+
+    override func otherMouseUp(with event: NSEvent) {
+        if !forwardAbsoluteButton(buttonNumber: event.buttonNumber, pressed: false, event: event) {
+            super.otherMouseUp(with: event)
+        }
+    }
+
+    override func scrollWheel(with event: NSEvent) {
+        guard let controller else {
+            super.scrollWheel(with: event)
             return
         }
-        window?.makeFirstResponder(self)
-        controller.enterCapture(warpTo: windowCenterInQuartzCoordinates())
+        let point = convert(event.locationInWindow, from: nil)
+        let handled = controller.handleAbsoluteScroll(
+            deltaX: event.scrollingDeltaX,
+            deltaY: event.scrollingDeltaY,
+            precise: event.hasPreciseScrollingDeltas,
+            at: point,
+            in: bounds.size,
+            videoSize: videoSize,
+            isWindowKey: window?.isKeyWindow ?? false
+        )
+        if !handled {
+            super.scrollWheel(with: event)
+        }
+    }
+
+    private func forwardAbsoluteMove(_ event: NSEvent) -> Bool {
+        guard let controller else { return false }
+        let point = convert(event.locationInWindow, from: nil)
+        return controller.handleAbsoluteMouseMoved(
+            point: point,
+            in: bounds.size,
+            videoSize: videoSize,
+            isWindowKey: window?.isKeyWindow ?? false,
+            isFlipped: isFlipped
+        )
+    }
+
+    private func forwardAbsoluteButton(buttonNumber: Int, pressed: Bool, event: NSEvent) -> Bool {
+        guard let controller else { return false }
+        let point = convert(event.locationInWindow, from: nil)
+        return controller.handleAbsoluteMouseButton(
+            buttonNumber: buttonNumber,
+            pressed: pressed,
+            at: point,
+            in: bounds.size,
+            videoSize: videoSize,
+            isWindowKey: window?.isKeyWindow ?? false,
+            isFlipped: isFlipped
+        )
     }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
@@ -73,16 +190,6 @@ final class MacInputCaptureHostView: NSView {
             center.removeObserver(token)
         }
         notificationTokens.removeAll()
-    }
-
-    func windowCenterInQuartzCoordinates() -> CGPoint? {
-        guard let window else { return nil }
-        let frame = window.frame
-        let mainHeight = CGDisplayBounds(CGMainDisplayID()).height
-        return CGPoint(
-            x: frame.midX,
-            y: mainHeight - frame.midY
-        )
     }
 
     private func installMonitors() {

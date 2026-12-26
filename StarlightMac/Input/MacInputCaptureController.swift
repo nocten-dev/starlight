@@ -6,6 +6,7 @@ import StarlightCore
 protocol MacInputEventSink: Sendable {
     func sendKey(vk: Int16, action: CChar, modifiers: CChar)
     func sendMouseMove(dx: Int16, dy: Int16)
+    func sendMousePosition(x: Int16, y: Int16, referenceWidth: Int16, referenceHeight: Int16)
     func sendMouseButton(action: CChar, button: Int32)
     func sendScroll(vertical: Int16, horizontal: Int16)
 }
@@ -17,6 +18,10 @@ struct LimelightMacInputSink: MacInputEventSink {
 
     func sendMouseMove(dx: Int16, dy: Int16) {
         LiSendMouseMoveEvent(dx, dy)
+    }
+
+    func sendMousePosition(x: Int16, y: Int16, referenceWidth: Int16, referenceHeight: Int16) {
+        LiSendMousePositionEvent(x, y, referenceWidth, referenceHeight)
     }
 
     func sendMouseButton(action: CChar, button: Int32) {
@@ -77,9 +82,21 @@ final class MacInputCaptureController {
     var isStreamActive = false {
         didSet {
             if !isStreamActive {
-                releaseCapture()
+                if isCaptured {
+                    releaseCapture()
+                } else {
+                    flushHeldInputs()
+                }
             }
         }
+    }
+
+    func pointerMode(isWindowKey: Bool = true) -> MacPointerMode {
+        MacPointerPolicy.mode(
+            isStreamActive: isStreamActive,
+            isCaptured: isCaptured,
+            isWindowKey: isWindowKey
+        )
     }
 
     @ObservationIgnored private let sink: any MacInputEventSink
@@ -98,6 +115,7 @@ final class MacInputCaptureController {
 
     func enterCapture(warpTo point: CGPoint? = nil) {
         guard isStreamActive, !isCaptured else { return }
+        flushHeldInputs()
         isCaptured = true
         cursorDriver.acquire(warpTo: point)
     }
@@ -118,11 +136,19 @@ final class MacInputCaptureController {
     }
 
     func handleWindowResignedKey() {
-        releaseCapture()
+        if isCaptured {
+            releaseCapture()
+        } else {
+            flushHeldInputs()
+        }
     }
 
     func handleAppResignedActive() {
-        releaseCapture()
+        if isCaptured {
+            releaseCapture()
+        } else {
+            flushHeldInputs()
+        }
     }
 
     func handlePerformKeyEquivalent(modifierFlags: NSEvent.ModifierFlags) -> Bool {
@@ -221,13 +247,118 @@ final class MacInputCaptureController {
 
     func handleScroll(deltaX: CGFloat, deltaY: CGFloat, precise: Bool) -> Bool {
         guard isCaptured else { return false }
+        sendScroll(deltaX: deltaX, deltaY: deltaY, precise: precise)
+        return true
+    }
+
+    func handleAbsoluteMouseMoved(
+        point: CGPoint,
+        in viewSize: CGSize,
+        videoSize: CGSize,
+        isWindowKey: Bool = true,
+        isFlipped: Bool = false
+    ) -> Bool {
+        guard let mapped = MacPointerPolicy.position(
+            of: point,
+            in: viewSize,
+            videoSize: videoSize,
+            mode: pointerMode(isWindowKey: isWindowKey),
+            isFlipped: isFlipped
+        ) else {
+            return false
+        }
+        sink.sendMousePosition(
+            x: mapped.x,
+            y: mapped.y,
+            referenceWidth: mapped.referenceWidth,
+            referenceHeight: mapped.referenceHeight
+        )
+        return true
+    }
+
+    func handleAbsoluteMouseButton(
+        buttonNumber: Int,
+        pressed: Bool,
+        at point: CGPoint,
+        in viewSize: CGSize,
+        videoSize: CGSize,
+        isWindowKey: Bool = true,
+        isFlipped: Bool = false
+    ) -> Bool {
+        let mode = pointerMode(isWindowKey: isWindowKey)
+        guard mode == .absolute,
+              let button = MacKeyCodeMap.mouseButton(forAppKitButtonNumber: buttonNumber) else {
+            return false
+        }
+
+        if pressed {
+            guard MacPointerPolicy.isOverPicture(point, in: viewSize, videoSize: videoSize),
+                  let mapped = MacPointerPolicy.position(
+                      of: point,
+                      in: viewSize,
+                      videoSize: videoSize,
+                      mode: mode,
+                      isFlipped: isFlipped
+                  ) else {
+                return false
+            }
+            sink.sendMousePosition(
+                x: mapped.x,
+                y: mapped.y,
+                referenceWidth: mapped.referenceWidth,
+                referenceHeight: mapped.referenceHeight
+            )
+            heldMouseButtons.insert(button)
+            sink.sendMouseButton(action: CChar(BUTTON_ACTION_PRESS), button: button)
+            return true
+        }
+
+        // Release drags that started over the picture even if the pointer moved onto a bar.
+        guard heldMouseButtons.remove(button) != nil else {
+            return false
+        }
+        if let mapped = MacPointerPolicy.position(
+            of: point,
+            in: viewSize,
+            videoSize: videoSize,
+            mode: mode,
+            isFlipped: isFlipped
+        ) {
+            sink.sendMousePosition(
+                x: mapped.x,
+                y: mapped.y,
+                referenceWidth: mapped.referenceWidth,
+                referenceHeight: mapped.referenceHeight
+            )
+        }
+        sink.sendMouseButton(action: CChar(BUTTON_ACTION_RELEASE), button: button)
+        return true
+    }
+
+    func handleAbsoluteScroll(
+        deltaX: CGFloat,
+        deltaY: CGFloat,
+        precise: Bool,
+        at point: CGPoint,
+        in viewSize: CGSize,
+        videoSize: CGSize,
+        isWindowKey: Bool = true
+    ) -> Bool {
+        guard pointerMode(isWindowKey: isWindowKey) == .absolute,
+              MacPointerPolicy.isOverPicture(point, in: viewSize, videoSize: videoSize) else {
+            return false
+        }
+        sendScroll(deltaX: deltaX, deltaY: deltaY, precise: precise)
+        return true
+    }
+
+    private func sendScroll(deltaX: CGFloat, deltaY: CGFloat, precise: Bool) {
         let scale: CGFloat = precise ? 10.0 : 120.0
         let v = Int16(clamping: Int((deltaY * scale).rounded()))
         let h = Int16(clamping: Int((-deltaX * scale).rounded()))
         if v != 0 || h != 0 {
             sink.sendScroll(vertical: v, horizontal: h)
         }
-        return true
     }
 
     private func flushHeldInputs() {

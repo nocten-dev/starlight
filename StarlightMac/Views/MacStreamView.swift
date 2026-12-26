@@ -161,7 +161,13 @@ struct MacStreamView: View {
                     }
                     #endif
 
-                    MacStreamCaptureView(controller: captureController)
+                    MacStreamCaptureView(
+                        controller: captureController,
+                        videoSize: CGSize(
+                            width: max(active.stats.width, 0),
+                            height: max(active.stats.height, 0)
+                        )
+                    )
                         .ignoresSafeArea()
 
                     MacStreamHUDView(
@@ -170,6 +176,7 @@ struct MacStreamView: View {
                         isFullScreen: isFullScreen,
                         isCaptured: captureController.isCaptured,
                         showCapturedNotice: showCapturedNotice,
+                        onToggleCapture: toggleCapture,
                         onToggleFullScreen: toggleFullScreen,
                         onToggleStats: {
                             showStatsOverlay.toggle()
@@ -332,6 +339,7 @@ private struct MacStreamHUDView: View {
     let isFullScreen: Bool
     let isCaptured: Bool
     let showCapturedNotice: Bool
+    let onToggleCapture: () -> Void
     let onToggleFullScreen: () -> Void
     let onToggleStats: () -> Void
     let onSendSpecialKey: (SpecialKeyShortcut) -> Void
@@ -369,12 +377,8 @@ private struct MacStreamHUDView: View {
 
                 Spacer(minLength: 0)
 
-                if session.state == .streaming {
-                    if showCapturedNotice {
-                        captureHintPill("Mouse and keyboard captured · Ctrl+Option+Shift to release")
-                    } else if !isCaptured {
-                        captureHintPill("Click video to capture mouse and keyboard · Ctrl+Option+Shift to release")
-                    }
+                if session.state == .streaming && showCapturedNotice {
+                    captureHintPill("Mouse and keyboard captured · Ctrl+Option+Shift to release")
                 }
             }
             .padding(16)
@@ -396,6 +400,13 @@ private struct MacStreamHUDView: View {
 
     private var controlsBar: some View {
         HStack(spacing: 6) {
+            Button(action: onToggleCapture) {
+                Image(systemName: "computermouse")
+                    .frame(width: 28, height: 28)
+            }
+            .buttonStyle(.plain)
+            .help("Capture Mouse & Keyboard")
+
             Button(action: onToggleStats) {
                 Image(systemName: "gauge.with.dots.needle.67percent")
                     .foregroundStyle(showStatsOverlay ? Color.accentColor : .primary)

@@ -17,6 +17,7 @@ private final class RecordingInputSink: MacInputEventSink, @unchecked Sendable {
 
     var keys: [KeyEvent] = []
     var moves: [(Int16, Int16)] = []
+    var positions: [MacPointerPosition] = []
     var buttons: [MouseButtonEvent] = []
     var scrolls: [(Int16, Int16)] = []
 
@@ -26,6 +27,10 @@ private final class RecordingInputSink: MacInputEventSink, @unchecked Sendable {
 
     func sendMouseMove(dx: Int16, dy: Int16) {
         moves.append((dx, dy))
+    }
+
+    func sendMousePosition(x: Int16, y: Int16, referenceWidth: Int16, referenceHeight: Int16) {
+        positions.append(MacPointerPosition(x: x, y: y, referenceWidth: referenceWidth, referenceHeight: referenceHeight))
     }
 
     func sendMouseButton(action: CChar, button: Int32) {
@@ -203,5 +208,108 @@ final class MacInputCaptureTests: XCTestCase {
         XCTAssertEqual(sink.scrolls[0].1, -15)
         XCTAssertEqual(sink.scrolls[1].0, -120)
         XCTAssertEqual(sink.scrolls[1].1, 0)
+    }
+
+    @MainActor
+    func testAbsoluteMouseMoveMapsOverWindowAndClampsOnBars() {
+        let sink = RecordingInputSink()
+        let cursor = RecordingCursorDriver()
+        let controller = MacInputCaptureController(sink: sink, cursorDriver: cursor)
+        let view = CGSize(width: 1920, height: 1200)
+        let video = CGSize(width: 1920, height: 1080)
+
+        XCTAssertFalse(controller.handleAbsoluteMouseMoved(point: CGPoint(x: 960, y: 600), in: view, videoSize: video))
+
+        controller.isStreamActive = true
+        XCTAssertEqual(controller.pointerMode(), .absolute)
+        XCTAssertTrue(controller.handleAbsoluteMouseMoved(point: CGPoint(x: 960, y: 600), in: view, videoSize: video))
+        XCTAssertTrue(controller.handleAbsoluteMouseMoved(point: CGPoint(x: 200, y: 1180), in: view, videoSize: video))
+        XCTAssertFalse(controller.handleAbsoluteMouseMoved(point: CGPoint(x: 960, y: 600), in: view, videoSize: video, isWindowKey: false))
+
+        XCTAssertEqual(sink.positions, [
+            MacPointerPosition(x: 960, y: 540, referenceWidth: 1920, referenceHeight: 1080),
+            MacPointerPosition(x: 200, y: 0, referenceWidth: 1920, referenceHeight: 1080)
+        ])
+    }
+
+    @MainActor
+    func testAbsoluteClicksAndScrollForwardOverPictureAndIgnoreBars() {
+        let sink = RecordingInputSink()
+        let cursor = RecordingCursorDriver()
+        let controller = MacInputCaptureController(sink: sink, cursorDriver: cursor)
+        controller.isStreamActive = true
+        let view = CGSize(width: 1920, height: 1200)
+        let video = CGSize(width: 1920, height: 1080)
+
+        XCTAssertFalse(controller.handleAbsoluteMouseButton(buttonNumber: 0, pressed: true, at: CGPoint(x: 500, y: 20), in: view, videoSize: video))
+        XCTAssertFalse(controller.handleAbsoluteScroll(deltaX: 0, deltaY: 1, precise: false, at: CGPoint(x: 500, y: 20), in: view, videoSize: video))
+        XCTAssertTrue(sink.buttons.isEmpty)
+        XCTAssertTrue(sink.scrolls.isEmpty)
+
+        XCTAssertTrue(controller.handleAbsoluteMouseButton(buttonNumber: 0, pressed: true, at: CGPoint(x: 480, y: 870), in: view, videoSize: video))
+        XCTAssertTrue(controller.handleAbsoluteMouseMoved(point: CGPoint(x: 480, y: 20), in: view, videoSize: video))
+        XCTAssertTrue(controller.handleAbsoluteMouseButton(buttonNumber: 0, pressed: false, at: CGPoint(x: 480, y: 20), in: view, videoSize: video))
+        XCTAssertFalse(controller.handleAbsoluteMouseButton(buttonNumber: 0, pressed: false, at: CGPoint(x: 480, y: 600), in: view, videoSize: video))
+
+        XCTAssertTrue(controller.handleAbsoluteMouseButton(buttonNumber: 1, pressed: true, at: CGPoint(x: 960, y: 600), in: view, videoSize: video))
+        XCTAssertTrue(controller.handleAbsoluteMouseButton(buttonNumber: 1, pressed: false, at: CGPoint(x: 960, y: 600), in: view, videoSize: video))
+        XCTAssertTrue(controller.handleAbsoluteScroll(deltaX: 1.5, deltaY: 2.0, precise: true, at: CGPoint(x: 960, y: 600), in: view, videoSize: video))
+
+        XCTAssertEqual(sink.buttons, [
+            .init(action: CChar(BUTTON_ACTION_PRESS), button: BUTTON_LEFT),
+            .init(action: CChar(BUTTON_ACTION_RELEASE), button: BUTTON_LEFT),
+            .init(action: CChar(BUTTON_ACTION_PRESS), button: BUTTON_RIGHT),
+            .init(action: CChar(BUTTON_ACTION_RELEASE), button: BUTTON_RIGHT)
+        ])
+        XCTAssertEqual(sink.positions.prefix(3), [
+            MacPointerPosition(x: 480, y: 270, referenceWidth: 1920, referenceHeight: 1080),
+            MacPointerPosition(x: 480, y: 1080, referenceWidth: 1920, referenceHeight: 1080),
+            MacPointerPosition(x: 480, y: 1080, referenceWidth: 1920, referenceHeight: 1080)
+        ])
+        XCTAssertEqual(sink.scrolls.count, 1)
+        XCTAssertEqual(sink.scrolls[0].0, 20)
+        XCTAssertEqual(sink.scrolls[0].1, -15)
+    }
+
+    @MainActor
+    func testReleaseChordMovesFromRelativeCaptureToAbsoluteMode() {
+        let sink = RecordingInputSink()
+        let cursor = RecordingCursorDriver()
+        let controller = MacInputCaptureController(sink: sink, cursorDriver: cursor)
+        controller.isStreamActive = true
+        let view = CGSize(width: 1920, height: 1080)
+        let video = CGSize(width: 1920, height: 1080)
+
+        controller.enterCapture()
+        XCTAssertEqual(controller.pointerMode(), .relative)
+        XCTAssertFalse(controller.handleAbsoluteMouseMoved(point: CGPoint(x: 500, y: 500), in: view, videoSize: video))
+        XCTAssertTrue(controller.handleMouseMoved(deltaX: 10, deltaY: -5))
+
+        XCTAssertTrue(controller.handleFlagsChanged(keyCode: 0x38, modifierFlags: [.control, .option, .shift]))
+        XCTAssertFalse(controller.isCaptured)
+        XCTAssertEqual(controller.pointerMode(), .absolute)
+
+        XCTAssertFalse(controller.handleMouseMoved(deltaX: 10, deltaY: -5))
+        XCTAssertTrue(controller.handleAbsoluteMouseMoved(point: CGPoint(x: 500, y: 540), in: view, videoSize: video))
+        XCTAssertEqual(sink.moves.count, 1)
+        XCTAssertEqual(sink.positions, [MacPointerPosition(x: 500, y: 540, referenceWidth: 1920, referenceHeight: 1080)])
+    }
+
+    @MainActor
+    func testResignKeyAndEnterCaptureFlushHeldAbsoluteButtons() {
+        let sink = RecordingInputSink()
+        let cursor = RecordingCursorDriver()
+        let controller = MacInputCaptureController(sink: sink, cursorDriver: cursor)
+        controller.isStreamActive = true
+        let view = CGSize(width: 1920, height: 1080)
+        let video = CGSize(width: 1920, height: 1080)
+
+        XCTAssertTrue(controller.handleAbsoluteMouseButton(buttonNumber: 0, pressed: true, at: CGPoint(x: 500, y: 500), in: view, videoSize: video))
+        controller.handleWindowResignedKey()
+        XCTAssertEqual(sink.buttons.last, .init(action: CChar(BUTTON_ACTION_RELEASE), button: BUTTON_LEFT))
+
+        XCTAssertTrue(controller.handleAbsoluteMouseButton(buttonNumber: 2, pressed: true, at: CGPoint(x: 500, y: 500), in: view, videoSize: video))
+        controller.enterCapture()
+        XCTAssertEqual(sink.buttons.last, .init(action: CChar(BUTTON_ACTION_RELEASE), button: BUTTON_MIDDLE))
     }
 }
