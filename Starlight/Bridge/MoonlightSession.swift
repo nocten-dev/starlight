@@ -628,6 +628,9 @@ final class MoonlightSession {
                 }
             )
 
+            let network = await StreamNetworkPolicy.profile(mode: settings.networkMode) {
+                await StreamPathProbe.isVPNActive()
+            }
             let startParams = NativeStartParameters(
                 address: resolvedHost.address,
                 appVersion: appVersion,
@@ -644,12 +647,10 @@ final class MoonlightSession {
                 supportedVideoFormats: negotiated.supportedVideoFormats,
                 colorSpace: negotiated.colorSpace,
                 colorRange: negotiated.colorRange,
-                encryptionFlags: Int32(ENCFLG_AUDIO),
+                encryptionFlags: StreamEncryptionPolicy.flags(network: network, hostAddress: resolvedHost.address),
                 riKey: riKey,
                 riKeyId: riKeyId,
-                network: await StreamNetworkPolicy.profile(mode: settings.networkMode) {
-                    await StreamPathProbe.isVPNActive()
-                }
+                network: network
             )
 
             let startStatus = await coordinator.start(
