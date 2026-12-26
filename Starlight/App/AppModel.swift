@@ -447,14 +447,20 @@ final class AppModel {
     }
 
     /// Quits what the host is running, then starts the app the user asked for.
-    /// A quit that fails leaves the banner error and starts nothing.
+    /// A quit that fails leaves the banner error and starts nothing; a host that
+    /// is still busy after a good quit says so.
     func confirmPendingSwitch() async {
         guard let pending = pendingSwitch else { return }
         pendingSwitch = nil
         await quitRunningApp(on: pending.host)
         await refreshHost(pending.host.id)
-        guard let updated = hosts.first(where: { $0.id == pending.host.id }),
-              updated.currentGameId == 0 else { return }
+        guard let updated = hosts.first(where: { $0.id == pending.host.id }) else { return }
+        guard updated.currentGameId == 0 else {
+            if bannerError == nil {
+                statusNotice = "\(updated.name) still has an app running. Try again in a moment."
+            }
+            return
+        }
         launchOrResume(host: updated, app: pending.app)
     }
 

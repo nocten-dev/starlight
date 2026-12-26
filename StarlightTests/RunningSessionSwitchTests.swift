@@ -7,6 +7,7 @@ private final class BusyHostTransport: HostTransport, @unchecked Sendable {
     private var runningID: Int
     private(set) var cancelCount = 0
     var cancelFails = false
+    var cancelKeepsRunning = false
 
     init(running: Int) {
         runningID = running
@@ -22,7 +23,7 @@ private final class BusyHostTransport: HostTransport, @unchecked Sendable {
             if cancelFails { throw StreamError.hostOffline(hostName: "Desk PC") }
             lock.withLock {
                 cancelCount += 1
-                runningID = 0
+                if !cancelKeepsRunning { runningID = 0 }
             }
             return Data("<root status_code=\"200\"><cancel>1</cancel></root>".utf8)
         case "/applist":
@@ -145,6 +146,22 @@ final class RunningSessionSwitchTests: XCTestCase {
         XCTAssertNil(model.activeStream)
         XCTAssertNil(model.pendingSwitch)
         XCTAssertNotNil(model.bannerError)
+        XCTAssertNil(model.statusNotice)
+    }
+
+    func testAHostThatStaysBusyAfterAGoodQuitSaysSo() async throws {
+        let transport = BusyHostTransport(running: 101)
+        transport.cancelKeepsRunning = true
+        let (model, _) = try makeModel(running: 101, transport: transport)
+        model.launchOrResume(host: model.hosts[0], app: hades)
+
+        await model.confirmPendingSwitch()
+
+        XCTAssertEqual(transport.cancelCount, 1)
+        XCTAssertNil(model.activeStream)
+        XCTAssertNil(model.pendingSwitch)
+        XCTAssertNil(model.bannerError)
+        XCTAssertEqual(model.statusNotice, "Desk PC still has an app running. Try again in a moment.")
     }
 
     func testCancellingTheDialogKeepsTheRunningApp() throws {
