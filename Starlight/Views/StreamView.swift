@@ -22,6 +22,9 @@ struct StreamView: View {
     @State private var hingeReported = false
     @State private var pose: StreamPose = .overlay
     @State private var deckMode: StreamDeckMode = .gamepad
+    @State private var activePresetKey: DuoPosePresetKey?
+    @State private var lastRestoredDeckMode: StreamDeckMode?
+    @State private var lastRestoredTouchMode: TouchInputMode?
     @State private var isEditingControls = false
     @State private var wasInputCapturedBeforeEditing = true
 
@@ -217,6 +220,92 @@ struct StreamView: View {
         }
     }
 
+    @ViewBuilder
+    private func streamControlsContent(
+        session: MoonlightSession,
+        activePose: StreamPose,
+        usesDeck: Bool,
+        railVisible: Bool,
+        availableModes: [StreamDeckMode],
+        width: CGFloat,
+        layoutShape: OnScreenControlLayoutShape
+    ) -> some View {
+        if usesDeck {
+            StreamControlDeck(
+                mode: $deckMode,
+                showSoftwareKeyboard: $showSoftwareKeyboard,
+                stats: session.stats,
+                availableModes: availableModes,
+                showsCornerToggle: !railVisible,
+                gamepad: {
+                    gamepadControls(session, pose: activePose, width: width, shape: layoutShape)
+                },
+                trackpad: {
+                    trackpadSurface(session)
+                }
+            )
+        } else if activePose == .book && model.hasHinge {
+            StreamBookDeck(
+                columnWidth: StreamBookMetrics.columnWidth(forWidth: width),
+                stats: session.stats,
+                availableModes: availableModes,
+                mode: $deckMode,
+                showSoftwareKeyboard: $showSoftwareKeyboard,
+                gamepad: {
+                    gamepadControls(session, pose: activePose, width: width, shape: layoutShape)
+                },
+                trackpad: {
+                    trackpadSurface(session)
+                }
+            )
+        } else if activePose == .tent && model.hasHinge {
+            StreamTentExtrasOverlay(
+                stats: session.stats,
+                mode: deckMode,
+                showSoftwareKeyboard: $showSoftwareKeyboard
+            )
+        } else {
+            gamepadControls(session, pose: activePose, width: width, shape: layoutShape)
+        }
+    }
+
+    @ViewBuilder
+    private func tentSwitcherOverlay(
+        activePose: StreamPose,
+        railVisible: Bool,
+        railRect: CGRect?,
+        windowSize: CGSize,
+        availableModes: [StreamDeckMode]
+    ) -> some View {
+        if activePose == .tent,
+           model.hasHinge,
+           railVisible,
+           !isEditingControls,
+           let railRect,
+           !availableModes.isEmpty {
+            let switcherWidth: CGFloat = 116
+            let switcherHeight: CGFloat = 42
+            let preferredX = railRect.maxX + 12
+            let maxX = max(preferredX, windowSize.width - 20 - switcherWidth)
+            let x = min(preferredX, maxX)
+            let y = railRect.midY - switcherHeight / 2
+
+            StreamDeckSwitcher(
+                modes: availableModes,
+                selection: Binding(
+                    get: { deckMode },
+                    set: { newMode in
+                        revealRailTemporarily()
+                        deckMode = newMode
+                    }
+                ),
+                compact: true
+            )
+            .frame(width: switcherWidth, height: switcherHeight)
+            .position(x: x + switcherWidth / 2, y: y + switcherHeight / 2)
+        }
+    }
+
     private func videoAspect(_ session: MoonlightSession) -> CGFloat {
         #if DEBUG
         if model.demoStream { return model.demoVideoAspect }
@@ -351,6 +440,16 @@ struct StreamView: View {
                             hasHinge: model.hasHinge,
                             size: full.size
                         )
+                        let availableDeckModes = StreamDeckPolicy.availableModes(
+                            for: activePose,
+                            hasHinge: model.hasHinge
+                        )
+                        let presetKey = DuoPosePresetKey.resolve(
+                            pose: activePose,
+                            screen: camera.screen,
+                            hasHinge: model.hasHinge,
+                            size: full.size
+                        )
                         let layout = StreamPoseLayouts.make(
                             for: activePose,
                             fold: inputs.fold,
@@ -364,23 +463,16 @@ struct StreamView: View {
                             videoSurface(session, pose: activePose)
                                 .streamRole(.video)
 
-                            if usesDeck {
-                                StreamControlDeck(
-                                    mode: $deckMode,
-                                    showSoftwareKeyboard: $showSoftwareKeyboard,
-                                    showsCornerToggle: !railVisible,
-                                    gamepad: {
-                                        gamepadControls(session, pose: activePose, width: full.size.width, shape: layoutShape)
-                                    },
-                                    trackpad: {
-                                        trackpadSurface(session)
-                                    }
-                                )
-                                .streamRole(.controls)
-                            } else {
-                                gamepadControls(session, pose: activePose, width: full.size.width, shape: layoutShape)
-                                    .streamRole(.controls)
-                            }
+                            streamControlsContent(
+                                session: session,
+                                activePose: activePose,
+                                usesDeck: usesDeck,
+                                railVisible: railVisible,
+                                availableModes: availableDeckModes,
+                                width: full.size.width,
+                                layoutShape: layoutShape
+                            )
+                            .streamRole(.controls)
 
                             StreamOverlayView(
                                 session: session,
@@ -447,6 +539,15 @@ struct StreamView: View {
                             }
                         }
                         .overlay {
+                            tentSwitcherOverlay(
+                                activePose: activePose,
+                                railVisible: railVisible,
+                                railRect: poseFrames.rail,
+                                windowSize: full.size,
+                                availableModes: availableDeckModes
+                            )
+                        }
+                        .overlay {
                             if isEditingControls {
                                 OnScreenControlsEditorView(
                                     controlsRect: poseFrames.controls,
@@ -481,6 +582,31 @@ struct StreamView: View {
                         .onChange(of: activePose, initial: true) { _, newPose in
                             pose = newPose
                         }
+                        .onChange(of: presetKey, initial: true) { _, newKey in
+                            activePresetKey = newKey
+                            let restoredDeck = DuoPosePresetPolicy.resolvedDeckMode(
+                                for: newKey,
+                                pose: activePose,
+                                hasHinge: model.hasHinge,
+                                presets: model.settings.duoPosePresets
+                            )
+                            let restoredTouch = DuoPosePresetPolicy.resolvedTouchMode(
+                                for: newKey,
+                                fallback: model.settings.touchMode,
+                                presets: model.settings.duoPosePresets
+                            )
+                            if deckMode != restoredDeck {
+                                lastRestoredDeckMode = restoredDeck
+                                deckMode = restoredDeck
+                            }
+                            if touchMode != restoredTouch {
+                                lastRestoredTouchMode = restoredTouch
+                                touchMode = restoredTouch
+                            }
+                            if !isEditingControls && StreamDeckPolicy.showsSwitcher(for: activePose, hasHinge: model.hasHinge) {
+                                showSoftwareKeyboard = StreamDeckPolicy.keyboardWanted(for: restoredDeck)
+                            }
+                        }
                     }
                     .ignoresSafeArea()
                     .onChange(of: session.lastControllerInputDate) { _, _ in
@@ -490,10 +616,34 @@ struct StreamView: View {
                 }
             }
             .onChange(of: showSoftwareKeyboard) { _, shown in
-                deckMode = StreamDeckPolicy.mode(keyboardShown: shown, current: deckMode)
+                guard StreamDeckPolicy.showsSwitcher(for: pose, hasHinge: model.hasHinge) else { return }
+                let defaultMode = StreamDeckPolicy.defaultMode(for: pose)
+                let next = StreamDeckPolicy.mode(keyboardShown: shown, current: deckMode, defaultMode: defaultMode)
+                if deckMode != next {
+                    deckMode = next
+                }
             }
             .onChange(of: deckMode) { _, mode in
-                showSoftwareKeyboard = StreamDeckPolicy.keyboardWanted(for: mode)
+                if StreamDeckPolicy.showsSwitcher(for: pose, hasHinge: model.hasHinge) {
+                    showSoftwareKeyboard = StreamDeckPolicy.keyboardWanted(for: mode)
+                }
+                if lastRestoredDeckMode == mode {
+                    lastRestoredDeckMode = nil
+                    return
+                }
+                if let key = activePresetKey,
+                   StreamDeckPolicy.availableModes(for: pose, hasHinge: model.hasHinge).contains(mode) {
+                    model.updateDuoPosePreset(for: key, deckMode: mode)
+                }
+            }
+            .onChange(of: touchMode) { _, mode in
+                if lastRestoredTouchMode == mode {
+                    lastRestoredTouchMode = nil
+                    return
+                }
+                if let key = activePresetKey {
+                    model.updateDuoPosePreset(for: key, touchMode: mode)
+                }
             }
             .background {
                 SceneOrientationProbe { orientation in

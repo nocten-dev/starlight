@@ -3,25 +3,40 @@ import SwiftUI
 struct StreamControlDeck<Gamepad: View, Trackpad: View>: View {
     @Binding var mode: StreamDeckMode
     @Binding var showSoftwareKeyboard: Bool
+    var stats: StreamStats = StreamStats()
+    var availableModes: [StreamDeckMode] = [.gamepad, .trackpad, .stats, .keyboard]
     var showsCornerToggle = false
     @ViewBuilder let gamepad: () -> Gamepad
     @ViewBuilder let trackpad: () -> Trackpad
 
     var body: some View {
-        VStack(spacing: 0) {
-            if showsCornerToggle {
-                cornerToggle
-            }
+        ZStack(alignment: .bottom) {
+            VStack(spacing: 0) {
+                if showsCornerToggle {
+                    cornerToggle
+                }
 
-            switch mode {
-            case .gamepad:
-                gamepad()
-            case .trackpad:
-                trackpadSurface
-            case .keyboard:
-                keyboardSurface
-            case .stats, .none:
-                EmptyView()
+                switch mode {
+                case .gamepad:
+                    gamepad()
+                case .trackpad:
+                    trackpadSurface
+                        .padding(.bottom, availableModes.isEmpty ? 0 : 54)
+                case .stats:
+                    statsSurface
+                        .padding(.bottom, availableModes.isEmpty ? 0 : 54)
+                case .keyboard:
+                    keyboardSurface
+                        .padding(.bottom, availableModes.isEmpty ? 0 : 54)
+                case .none:
+                    EmptyView()
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+            if !availableModes.isEmpty {
+                StreamDeckSwitcher(modes: availableModes, selection: $mode)
+                    .padding(.bottom, 12)
             }
         }
     }
@@ -68,6 +83,15 @@ struct StreamControlDeck<Gamepad: View, Trackpad: View>: View {
         .clipShape(RoundedRectangle(cornerRadius: 20))
         .padding(.horizontal, 16)
         .padding(.bottom, 16)
+    }
+
+    private var statsSurface: some View {
+        ScrollView {
+            StreamDeckStatsPanel(stats: stats, compact: false)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private var keyboardSurface: some View {

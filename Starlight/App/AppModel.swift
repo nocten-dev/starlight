@@ -245,6 +245,18 @@ final class AppModel {
         settingsStore.saveSettings(persisted)
     }
 
+    func updateDuoPosePreset(
+        for key: DuoPosePresetKey,
+        deckMode: StreamDeckMode? = nil,
+        touchMode: TouchInputMode? = nil
+    ) {
+        settings.duoPosePresets.update(deckMode: deckMode, touchMode: touchMode, for: key)
+        guard !demoMode else { return }
+        var persisted = settingsStore.loadSettings()
+        persisted.duoPosePresets.update(deckMode: deckMode, touchMode: touchMode, for: key)
+        settingsStore.saveSettings(persisted)
+    }
+
     func updateScene(_ metrics: StreamSceneMetrics) {
         guard metrics.nativePixels.width > 0, metrics.nativePixels.height > 0 else { return }
         if currentScene != metrics { currentScene = metrics }

@@ -386,6 +386,17 @@ final class MoonlightSession {
         isDemoSession = true
         stats.width = width
         stats.height = height
+        stats.codecName = "HEVC"
+        stats.renderedFPS = 60
+        stats.receivedFPS = 60
+        stats.decodeLatencyMs = 2.4
+        stats.hostLatencyMs = 3.1
+        stats.bitrateKbps = 20_000
+        stats.networkRTTMs = 4
+        stats.networkRTTVarianceMs = 1
+        stats.totalFrames = 3600
+        stats.idrRequests = 1
+        stats.audioActive = true
         state = .streaming
     }
 

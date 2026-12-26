@@ -154,4 +154,30 @@ final class DuoPosePresetsTests: XCTestCase {
         XCTAssertTrue(merged.settings.enableHDR)
         XCTAssertEqual(merged.settings.duoPosePresets, local.duoPosePresets)
     }
+
+    @MainActor
+    func testAppModelUpdateDuoPosePresetPersistsOnlyPresetsLocally() {
+        let suite = "starlight.test.duopose.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let store = SettingsStore(defaults: defaults)
+        var initial = StreamSettings.default
+        initial.railMode = .autoHide
+        store.saveSettings(initial)
+
+        let fakeKVS = FakeCloudKeyValueBacking()
+        let model = AppModel(settingsStore: store, cloudBacking: fakeKVS)
+        model.settings.railMode = .always
+
+        model.updateDuoPosePreset(for: .book, deckMode: .stats, touchMode: .direct)
+        model.updateDuoPosePreset(for: .laptop, deckMode: .trackpad)
+
+        let reloaded = store.loadSettings()
+        XCTAssertEqual(reloaded.railMode, .autoHide)
+        XCTAssertEqual(reloaded.duoPosePresets.preset(for: .book)?.deckMode, .stats)
+        XCTAssertEqual(reloaded.duoPosePresets.preset(for: .book)?.touchMode, .direct)
+        XCTAssertEqual(reloaded.duoPosePresets.preset(for: .laptop)?.deckMode, .trackpad)
+        XCTAssertTrue(fakeKVS.allKeys.isEmpty)
+    }
 }
