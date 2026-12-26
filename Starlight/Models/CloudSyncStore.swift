@@ -138,6 +138,8 @@ struct SyncedSettingsPayload: Codable, Equatable, Sendable {
     var networkMode: StreamNetworkMode
     var optimizeGameSettings: Bool
     var showStatsOverlay: Bool
+    var enablePictureInPicture: Bool
+    var backgroundGracePeriod: BackgroundGracePeriod
 
     init(from settings: StreamSettings) {
         self.codec = settings.codec
@@ -154,6 +156,28 @@ struct SyncedSettingsPayload: Codable, Equatable, Sendable {
         self.networkMode = settings.networkMode
         self.optimizeGameSettings = settings.optimizeGameSettings
         self.showStatsOverlay = settings.showStatsOverlay
+        self.enablePictureInPicture = settings.enablePictureInPicture
+        self.backgroundGracePeriod = settings.backgroundGracePeriod
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        codec = try c.decode(VideoCodecPreference.self, forKey: .codec)
+        enableHDR = try c.decode(Bool.self, forKey: .enableHDR)
+        fullColorRange = try c.decode(Bool.self, forKey: .fullColorRange)
+        framePacing = try c.decode(FramePacingMode.self, forKey: .framePacing)
+        audioChannels = try c.decode(AudioChannelConfiguration.self, forKey: .audioChannels)
+        playAudioOnPC = try c.decode(Bool.self, forKey: .playAudioOnPC)
+        touchMode = try c.decode(TouchInputMode.self, forKey: .touchMode)
+        onScreenControls = try c.decode(OnScreenControlsLevel.self, forKey: .onScreenControls)
+        railMode = try c.decode(StreamRailMode.self, forKey: .railMode)
+        multiController = try c.decode(Bool.self, forKey: .multiController)
+        swapABXYButtons = try c.decode(Bool.self, forKey: .swapABXYButtons)
+        networkMode = try c.decode(StreamNetworkMode.self, forKey: .networkMode)
+        optimizeGameSettings = try c.decode(Bool.self, forKey: .optimizeGameSettings)
+        showStatsOverlay = try c.decode(Bool.self, forKey: .showStatsOverlay)
+        enablePictureInPicture = try c.decodeIfPresent(Bool.self, forKey: .enablePictureInPicture) ?? true
+        backgroundGracePeriod = try c.decodeIfPresent(BackgroundGracePeriod.self, forKey: .backgroundGracePeriod) ?? .seconds60
     }
 
     func applying(to local: StreamSettings) -> StreamSettings {
@@ -172,6 +196,8 @@ struct SyncedSettingsPayload: Codable, Equatable, Sendable {
         copy.networkMode = networkMode
         copy.optimizeGameSettings = optimizeGameSettings
         copy.showStatsOverlay = showStatsOverlay
+        copy.enablePictureInPicture = enablePictureInPicture
+        copy.backgroundGracePeriod = backgroundGracePeriod
         return copy
     }
 }

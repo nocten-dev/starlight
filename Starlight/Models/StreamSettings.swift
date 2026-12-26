@@ -253,6 +253,30 @@ enum StreamRailMode: String, Codable, CaseIterable, Identifiable, Sendable {
     }
 }
 
+enum BackgroundGracePeriod: Int, Codable, CaseIterable, Identifiable, Sendable {
+    case off = 0
+    case seconds30 = 30
+    case seconds60 = 60
+    case seconds120 = 120
+    case seconds300 = 300
+
+    var id: Int { rawValue }
+
+    var duration: TimeInterval {
+        TimeInterval(rawValue)
+    }
+
+    var title: String {
+        switch self {
+        case .off: return "Off"
+        case .seconds30: return "30 seconds"
+        case .seconds60: return "60 seconds"
+        case .seconds120: return "2 minutes"
+        case .seconds300: return "5 minutes"
+        }
+    }
+}
+
 enum AudioChannelConfiguration: String, Codable, CaseIterable, Identifiable, Sendable {
     case stereo
     case surround51
@@ -354,6 +378,8 @@ struct StreamSettings: Codable, Equatable, Sendable {
     var networkMode: StreamNetworkMode
     var controlLayoutConfig: OnScreenControlsConfiguration
     var iCloudSyncEnabled: Bool
+    var enablePictureInPicture: Bool
+    var backgroundGracePeriod: BackgroundGracePeriod
 
     static let bitrateStepsKbps: [Int] = [
         500, 1_000, 1_500, 2_000, 2_500, 3_000, 4_000, 5_000,
@@ -388,7 +414,9 @@ struct StreamSettings: Codable, Equatable, Sendable {
         showStatsOverlay: false,
         networkMode: .automatic,
         controlLayoutConfig: .default,
-        iCloudSyncEnabled: true
+        iCloudSyncEnabled: true,
+        enablePictureInPicture: true,
+        backgroundGracePeriod: .seconds60
     )
 
     init(
@@ -415,7 +443,9 @@ struct StreamSettings: Codable, Equatable, Sendable {
         networkMode: StreamNetworkMode = .automatic,
         innerVideo: VideoProfile? = nil,
         controlLayoutConfig: OnScreenControlsConfiguration = .default,
-        iCloudSyncEnabled: Bool = true
+        iCloudSyncEnabled: Bool = true,
+        enablePictureInPicture: Bool = true,
+        backgroundGracePeriod: BackgroundGracePeriod = .seconds60
     ) {
         self.resolution = resolution
         self.customWidth = customWidth
@@ -448,6 +478,8 @@ struct StreamSettings: Codable, Equatable, Sendable {
         self.networkMode = networkMode
         self.controlLayoutConfig = controlLayoutConfig
         self.iCloudSyncEnabled = iCloudSyncEnabled
+        self.enablePictureInPicture = enablePictureInPicture
+        self.backgroundGracePeriod = backgroundGracePeriod
     }
 
     init(from decoder: Decoder) throws {
@@ -483,6 +515,8 @@ struct StreamSettings: Codable, Equatable, Sendable {
         networkMode = try c.decodeIfPresent(StreamNetworkMode.self, forKey: .networkMode) ?? .automatic
         controlLayoutConfig = try c.decodeIfPresent(OnScreenControlsConfiguration.self, forKey: .controlLayoutConfig) ?? .default
         iCloudSyncEnabled = try c.decodeIfPresent(Bool.self, forKey: .iCloudSyncEnabled) ?? true
+        enablePictureInPicture = try c.decodeIfPresent(Bool.self, forKey: .enablePictureInPicture) ?? true
+        backgroundGracePeriod = try c.decodeIfPresent(BackgroundGracePeriod.self, forKey: .backgroundGracePeriod) ?? .seconds60
     }
 
     var bitrateMbps: Double {
