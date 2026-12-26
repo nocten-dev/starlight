@@ -151,6 +151,7 @@ enum StreamNetworkMode: String, Codable, CaseIterable, Identifiable, Sendable {
 enum TouchInputMode: String, Codable, CaseIterable, Identifiable, Sendable {
     case trackpad
     case direct
+    case touch
 
     var id: String { rawValue }
 
@@ -158,6 +159,15 @@ enum TouchInputMode: String, Codable, CaseIterable, Identifiable, Sendable {
         switch self {
         case .trackpad: return "Trackpad"
         case .direct: return "Touchscreen"
+        case .touch: return "Native Touch"
+        }
+    }
+
+    var nextMode: TouchInputMode {
+        switch self {
+        case .trackpad: return .direct
+        case .direct: return .touch
+        case .touch: return .trackpad
         }
     }
 }
