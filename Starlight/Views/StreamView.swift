@@ -117,6 +117,7 @@ struct StreamView: View {
         guard !leaving else { return }
         leaving = true
         session.disconnect()
+        model.clearEndedStream(id: context.id)
         closeStream()
     }
 
@@ -127,6 +128,7 @@ struct StreamView: View {
                 model.bannerError = err
             }
             await model.refreshHost(context.host.id)
+            model.clearEndedStream(id: context.id)
             closeStream()
         }
     }
@@ -138,6 +140,7 @@ struct StreamView: View {
         Task {
             await model.quitRunningApp(on: context.host)
             await model.refreshHost(context.host.id)
+            model.clearEndedStream(id: context.id)
             closeStream()
         }
     }
@@ -438,53 +441,53 @@ struct StreamView: View {
             }
             .onAppear {
                 UIApplication.shared.isIdleTimerDisabled = true
-                let activeSession: MoonlightSession
-                if let existing = session {
-                    activeSession = existing
-                } else {
-                    let created = MoonlightSession(httpClient: model.httpClient)
-                    session = created
-                    activeSession = created
-                }
-                #if DEBUG
-                if model.demoStream {
+                let activeSession = model.ensureSession(for: context)
+                session = activeSession
+                if activeSession.state == .idle && !hasStarted {
                     hasStarted = true
-                    railRevealedByTouch = model.demoRailRevealed
-                    if model.demoRefused {
-                        activeSession.enterDemoEnded(.serverError(code: 599, message: "MOONSHINE_SERVER_BUSY"))
-                    } else {
-                        activeSession.enterDemoStreaming(
-                            width: Int(model.demoStreamPixels.width),
-                            height: Int(model.demoStreamPixels.height)
+                    #if DEBUG
+                    if model.demoStream {
+                        railRevealedByTouch = model.demoRailRevealed
+                        if model.demoRefused {
+                            activeSession.enterDemoEnded(.serverError(code: 599, message: "MOONSHINE_SERVER_BUSY"))
+                        } else {
+                            activeSession.enterDemoStreaming(
+                                width: Int(model.demoStreamPixels.width),
+                                height: Int(model.demoStreamPixels.height)
+                            )
+                        }
+                    }
+                    #endif
+                    if !model.demoStream {
+                        let sizes = streamSizes(in: proxy)
+                        model.recordStreamScene(sizes.metrics)
+                        activeSession.start(
+                            host: context.host,
+                            app: context.app,
+                            settings: model.settingsForStream(nativePixels: sizes.pixelSize),
+                            nativeSize: sizes.nativeForStream,
+                            safeAreaSize: sizes.safePixelSize,
+                            displaySupportsHDR: model.displaySupportsHDR,
+                            isResume: context.isResume
                         )
                     }
-                }
-                #endif
-                if !hasStarted {
+                } else {
                     hasStarted = true
-                    let sizes = streamSizes(in: proxy)
-                    model.recordStreamScene(sizes.metrics)
-                    activeSession.start(
-                        host: context.host,
-                        app: context.app,
-                        settings: model.settingsForStream(nativePixels: sizes.pixelSize),
-                        nativeSize: sizes.nativeForStream,
-                        safeAreaSize: sizes.safePixelSize,
-                        displaySupportsHDR: model.displaySupportsHDR,
-                        isResume: context.isResume
-                    )
                 }
             }
             .onDisappear {
                 railDimTask?.cancel()
-                UIApplication.shared.isIdleTimerDisabled = false
                 StarlightAppDelegate.lockLandscape(false)
-                if let session, session.state != .idle {
-                    session.disconnect()
+                let movedToExternal = model.activeStream?.id == context.id && model.streamDisplayTarget == .externalDisplay
+                if !movedToExternal {
+                    UIApplication.shared.isIdleTimerDisabled = false
+                    if let session, session.state != .idle {
+                        session.disconnect()
+                    }
                 }
             }
             .onChange(of: scenePhase) { _, newPhase in
-                if newPhase == .background {
+                if newPhase == .background && model.streamDisplayTarget != .externalDisplay {
                     session?.handleDidEnterBackground()
                 }
             }
@@ -494,6 +497,7 @@ struct StreamView: View {
                     Task { await model.refreshHost(context.host.id) }
                 }
                 if case .ended(nil) = newState {
+                    model.clearEndedStream(id: context.id)
                     closeStream()
                 }
             }

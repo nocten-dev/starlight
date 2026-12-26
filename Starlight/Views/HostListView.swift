@@ -2,6 +2,8 @@ import SwiftUI
 
 struct HostListView: View {
     @Bindable var model: AppModel
+    @Binding var selectedHostID: UUID?
+    var windowID: UUID? = nil
     var isSplitSidebar: Bool = false
     @State private var hostPendingRemoval: Host?
 
@@ -14,14 +16,14 @@ struct HostListView: View {
                     Text("Add a PC running Sunshine or Moonshine, or wait for nearby hosts on your network.")
                 } actions: {
                     Button {
-                        model.isShowingAddHost = true
+                        model.presentAddHost(in: windowID)
                     } label: {
                         Label("Add Host", systemImage: "plus")
                     }
                     .buttonStyle(.borderedProminent)
                 }
             } else {
-                List(selection: $model.selectedHostID) {
+                List(selection: $selectedHostID) {
                     if !model.hosts.isEmpty {
                         Section("Hosts") {
                             ForEach(model.hosts) { host in
@@ -44,7 +46,7 @@ struct HostListView: View {
                                             .tint(.green)
                                         } else if !host.isPaired {
                                             Button {
-                                                model.pairingTargetHost = host
+                                                model.presentPairing(for: host, in: windowID)
                                             } label: {
                                                 Label("Pair", systemImage: "lock.open")
                                             }
@@ -60,7 +62,7 @@ struct HostListView: View {
                                     }
                                     .contextMenu {
                                         Button {
-                                            model.selectedHostID = host.id
+                                            selectedHostID = host.id
                                         } label: {
                                             Label("Open", systemImage: "arrow.forward.circle")
                                         }
@@ -75,7 +77,7 @@ struct HostListView: View {
 
                                         if !host.isPaired {
                                             Button {
-                                                model.pairingTargetHost = host
+                                                model.presentPairing(for: host, in: windowID)
                                             } label: {
                                                 Label("Pair Host", systemImage: "lock.shield")
                                             }
@@ -88,6 +90,7 @@ struct HostListView: View {
                                         }
 
                                         Button {
+                                            model.modalWindowID = windowID
                                             model.beginRenameHost(host)
                                         } label: {
                                             Label("Rename Host", systemImage: "pencil")
@@ -158,7 +161,7 @@ struct HostListView: View {
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {
                 Button {
-                    model.isShowingSettings = true
+                    model.presentSettings(in: windowID)
                 } label: {
                     Label("Settings", systemImage: "gearshape")
                 }
@@ -180,7 +183,7 @@ struct HostListView: View {
                         }
                     case .addHost:
                         Button {
-                            model.isShowingAddHost = true
+                            model.presentAddHost(in: windowID)
                         } label: {
                             Label("Add Host", systemImage: "plus")
                         }

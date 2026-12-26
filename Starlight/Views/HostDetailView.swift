@@ -3,6 +3,7 @@ import SwiftUI
 struct HostDetailView: View {
     let host: Host
     @Bindable var model: AppModel
+    var windowID: UUID? = nil
 
     @State private var searchText = ""
     @State private var showHiddenApps = false
@@ -45,7 +46,7 @@ struct HostDetailView: View {
                     Text("Pair this device with \(host.name) before viewing apps or starting a stream.")
                 } actions: {
                     Button {
-                        model.pairingTargetHost = host
+                        model.presentPairing(for: host, in: windowID)
                     } label: {
                         Label("Pair with \(host.name)", systemImage: "lock.open")
                     }
@@ -128,7 +129,7 @@ struct HostDetailView: View {
                                     isHidden: isHidden,
                                     boxArt: model.boxArtImage(hostID: host.id, appID: app.id),
                                     onSelect: {
-                                        model.launchOrResume(host: host, app: app)
+                                        model.launchOrResume(host: host, app: app, fromWindowID: windowID)
                                     },
                                     onQuit: {
                                         showQuitConfirmation = true
@@ -159,6 +160,7 @@ struct HostDetailView: View {
         .navigationSubtitle(host.displayAddress)
         .toolbarTitleMenu {
             Button {
+                model.modalWindowID = windowID
                 model.beginRenameHost(host)
             } label: {
                 Label("Rename Host", systemImage: "pencil")
@@ -184,13 +186,13 @@ struct HostDetailView: View {
                         }
                     case .pairHost:
                         Button {
-                            model.pairingTargetHost = host
+                            model.presentPairing(for: host, in: windowID)
                         } label: {
                             Label("Pair Host", systemImage: "lock.shield")
                         }
                     case .resumeApp:
                         Button {
-                            model.launchOrResume(host: host, app: resumeTarget)
+                            model.launchOrResume(host: host, app: resumeTarget, fromWindowID: windowID)
                         } label: {
                             Label("Resume App", systemImage: "play.fill")
                         }
@@ -234,7 +236,10 @@ struct HostDetailView: View {
         .confirmationDialog(
             switchDialogTitle,
             isPresented: Binding(
-                get: { model.pendingSwitch != nil },
+                get: {
+                    let isTarget = windowID.map { model.isModalTarget(windowID: $0) } ?? true
+                    return isTarget && model.pendingSwitch != nil
+                },
                 set: { if !$0 { model.pendingSwitch = nil } }
             ),
             titleVisibility: .visible,
@@ -310,7 +315,7 @@ struct HostDetailView: View {
     private var runningActions: some View {
         HStack(spacing: 10) {
             Button {
-                model.launchOrResume(host: host, app: resumeTarget)
+                model.launchOrResume(host: host, app: resumeTarget, fromWindowID: windowID)
             } label: {
                 Label("Resume", systemImage: "play.fill")
             }

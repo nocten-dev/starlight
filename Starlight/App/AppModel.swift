@@ -8,6 +8,7 @@ struct ActiveStreamContext: Identifiable, Equatable {
     let host: Host
     let app: StreamApp
     let isResume: Bool
+    var ownerWindowID: UUID? = nil
 }
 
 struct PendingAppSwitch: Identifiable, Equatable {
@@ -15,6 +16,15 @@ struct PendingAppSwitch: Identifiable, Equatable {
     let host: Host
     let app: StreamApp
     let runningTitle: String
+    var requestingWindowID: UUID? = nil
+}
+
+struct PendingStreamReplacement: Identifiable, Equatable {
+    let id = UUID()
+    let current: StreamSummary
+    let targetHost: Host
+    let targetApp: StreamApp
+    let requestingWindowID: UUID?
 }
 
 @MainActor
@@ -40,10 +50,29 @@ final class AppModel {
     var pairingTargetHost: Host?
     var hostPendingRename: Host?
     var renameHostDraft = ""
-    var activeStream: ActiveStreamContext?
+    var activeStream: ActiveStreamContext? {
+        didSet {
+            if let activeStream {
+                if streamDisplayTarget == .window(nil) || activeStream.id != oldValue?.id {
+                    streamDisplayTarget = .window(activeStream.ownerWindowID)
+                }
+            } else {
+                streamDisplayTarget = .window(nil)
+            }
+        }
+    }
     var pendingSwitch: PendingAppSwitch?
+    var pendingStreamReplacement: PendingStreamReplacement?
     var bannerError: StreamError?
     var statusNotice: String?
+
+    private(set) var openWindowIDs: [UUID] = []
+    private(set) var activeWindowID: UUID?
+    var modalWindowID: UUID?
+    private(set) var activeSession: MoonlightSession?
+    private var activeSessionContextID: UUID?
+    var streamDisplayTarget: StreamDisplayTarget = .window(nil)
+    private var hasBootstrapped = false
 
     var shortcutContext: KeyboardShortcutContext {
         KeyboardShortcutContext(
@@ -441,19 +470,159 @@ final class AppModel {
         }
     }
 
-    func launchOrResume(host: Host, app: StreamApp) {
+    var activeStreamSummary: StreamSummary? {
+        guard let activeStream else { return nil }
+        return StreamSummary(
+            windowID: activeStream.ownerWindowID,
+            hostID: activeStream.host.id,
+            hostName: activeStream.host.name,
+            appID: activeStream.app.id,
+            appTitle: activeStream.app.title
+        )
+    }
+
+    func registerWindow(_ id: UUID) {
+        if !openWindowIDs.contains(id) {
+            openWindowIDs.insert(id, at: 0)
+        }
+        if activeWindowID == nil {
+            activeWindowID = id
+        }
+    }
+
+    func activateWindow(_ id: UUID) {
+        openWindowIDs.removeAll { $0 == id }
+        openWindowIDs.insert(id, at: 0)
+        activeWindowID = id
+    }
+
+    func unregisterWindow(_ id: UUID) {
+        openWindowIDs.removeAll { $0 == id }
+        if activeWindowID == id {
+            activeWindowID = openWindowIDs.first
+        }
+        if modalWindowID == id {
+            modalWindowID = nil
+        }
+        if streamDisplayTarget == .window(id), activeStream != nil {
+            endActiveStream()
+        }
+    }
+
+    func isModalTarget(windowID: UUID) -> Bool {
+        let target = modalWindowID ?? activeWindowID ?? openWindowIDs.first
+        return target == nil || target == windowID
+    }
+
+    func presentAddHost(in windowID: UUID? = nil) {
+        modalWindowID = windowID ?? activeWindowID
+        isShowingAddHost = true
+    }
+
+    func presentSettings(in windowID: UUID? = nil) {
+        modalWindowID = windowID ?? activeWindowID
+        isShowingSettings = true
+    }
+
+    func presentPairing(for host: Host, in windowID: UUID? = nil) {
+        modalWindowID = windowID ?? activeWindowID
+        pairingTargetHost = host
+    }
+
+    func bootstrapIfNeeded() -> Bool {
+        guard !hasBootstrapped else { return false }
+        hasBootstrapped = true
+        return true
+    }
+
+    func ensureSession(for context: ActiveStreamContext) -> MoonlightSession {
+        if activeSessionContextID == context.id, let activeSession {
+            return activeSession
+        }
+        let created = MoonlightSession(httpClient: httpClient)
+        activeSession = created
+        activeSessionContextID = context.id
+        return created
+    }
+
+    func endActiveStream() {
+        let session = activeSession
+        activeSession = nil
+        activeSessionContextID = nil
+        activeStream = nil
+        if let session, session.state != .idle {
+            session.disconnect()
+        }
+    }
+
+    func endActiveStreamAndWait() async {
+        let session = activeSession
+        activeSession = nil
+        activeSessionContextID = nil
+        activeStream = nil
+        if let session, session.state != .idle {
+            await session.disconnectAndWait()
+        }
+    }
+
+    func clearEndedStream(id: UUID) {
+        guard activeStream?.id == id else { return }
+        activeSession = nil
+        activeSessionContextID = nil
+        activeStream = nil
+    }
+
+    func closeStreamIfOwned(by windowID: UUID) {
+        guard activeStream != nil,
+              ExternalDisplayRoutingPolicy.showsInWindow(target: streamDisplayTarget, windowID: windowID) else {
+            return
+        }
+        endActiveStream()
+    }
+
+    func launchOrResume(host: Host, app: StreamApp, fromWindowID: UUID? = nil) {
         guard host.isPaired else {
+            modalWindowID = fromWindowID ?? activeWindowID
             bannerError = .notPaired(hostName: host.name)
+            return
+        }
+        if case .askToEndCurrent(let current) = StreamConcurrencyPolicy.decision(
+            active: activeStreamSummary,
+            requestedFromWindowID: fromWindowID,
+            hostID: host.id,
+            appID: app.id
+        ) {
+            modalWindowID = fromWindowID ?? activeWindowID
+            pendingStreamReplacement = PendingStreamReplacement(
+                current: current,
+                targetHost: host,
+                targetApp: app,
+                requestingWindowID: fromWindowID
+            )
             return
         }
         switch RunningSessionPolicy.decision(host: host, app: app, apps: appsByHostID[host.id] ?? []) {
         case .launch:
-            activeStream = ActiveStreamContext(host: host, app: app, isResume: false)
+            activeStream = ActiveStreamContext(host: host, app: app, isResume: false, ownerWindowID: fromWindowID)
         case .resume:
-            activeStream = ActiveStreamContext(host: host, app: app, isResume: true)
+            activeStream = ActiveStreamContext(host: host, app: app, isResume: true, ownerWindowID: fromWindowID)
         case .switchApps(let runningTitle):
-            pendingSwitch = PendingAppSwitch(host: host, app: app, runningTitle: runningTitle)
+            modalWindowID = fromWindowID ?? activeWindowID
+            pendingSwitch = PendingAppSwitch(
+                host: host,
+                app: app,
+                runningTitle: runningTitle,
+                requestingWindowID: fromWindowID
+            )
         }
+    }
+
+    func confirmPendingStreamReplacement() async {
+        guard let pending = pendingStreamReplacement else { return }
+        pendingStreamReplacement = nil
+        await endActiveStreamAndWait()
+        let latestHost = hosts.first(where: { $0.id == pending.targetHost.id }) ?? pending.targetHost
+        launchOrResume(host: latestHost, app: pending.targetApp, fromWindowID: pending.requestingWindowID)
     }
 
     /// Quits what the host is running, then starts the app the user asked for.
@@ -471,7 +640,7 @@ final class AppModel {
             }
             return
         }
-        launchOrResume(host: updated, app: pending.app)
+        launchOrResume(host: updated, app: pending.app, fromWindowID: pending.requestingWindowID)
     }
 
     func quitRunningApp(on host: Host) async {

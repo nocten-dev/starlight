@@ -2,6 +2,8 @@ import SwiftUI
 
 struct AddHostSheet: View {
     @Bindable var model: AppModel
+    var windowID: UUID? = nil
+    var onHostAdded: (Host) -> Void = { _ in }
     @Environment(\.dismiss) private var dismiss
 
     @State private var address = ""
@@ -132,9 +134,10 @@ struct AddHostSheet: View {
                 httpPort: port,
                 customName: displayName
             )
+            onHostAdded(added)
             dismiss()
             if !added.isPaired && added.state == .online {
-                model.pairingTargetHost = added
+                model.presentPairing(for: added, in: windowID)
             }
         } catch let error as StreamError {
             validationError = error.localizedDescription

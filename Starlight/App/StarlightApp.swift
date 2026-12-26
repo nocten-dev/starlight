@@ -5,11 +5,10 @@ import UIKit
 struct StarlightApp: App {
     @UIApplicationDelegateAdaptor(StarlightAppDelegate.self) private var appDelegate
     @State private var model = AppModel()
-    @State private var columnVisibility: NavigationSplitViewVisibility = .all
 
     var body: some Scene {
         WindowGroup {
-            RootContentView(model: model, columnVisibility: $columnVisibility)
+            RootContentView(model: model)
         }
         .commands { LibraryCommands(model: model) }
     }
@@ -21,12 +20,12 @@ private struct LibraryCommands: Commands {
     var body: some Commands {
         let context = model.shortcutContext
         CommandGroup(replacing: .newItem) {
-            Button("Add Host") { model.isShowingAddHost = true }
+            Button("Add Host") { model.presentAddHost() }
                 .keyboardShortcut("n")
                 .disabled(!context.isEnabled(.addHost))
         }
         CommandGroup(replacing: .appSettings) {
-            Button("Settings") { model.isShowingSettings = true }
+            Button("Settings") { model.presentSettings() }
                 .keyboardShortcut(",")
                 .disabled(!context.isEnabled(.settings))
         }
@@ -40,19 +39,55 @@ private struct LibraryCommands: Commands {
 
 private struct RootContentView: View {
     @Bindable var model: AppModel
-    @Binding var columnVisibility: NavigationSplitViewVisibility
+    @State private var windowID = UUID()
+    @State private var columnVisibility: NavigationSplitViewVisibility = .all
+    @State private var selectedHostID: UUID?
     @Environment(\.displayScale) private var displayScale
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.scenePhase) private var scenePhase
     @Environment(\.openURL) private var openURL
+
+    private var selectedHost: Host? {
+        guard let selectedHostID else { return nil }
+        return model.hosts.first(where: { $0.id == selectedHostID })
+    }
+
+    private var windowStreamBinding: Binding<ActiveStreamContext?> {
+        Binding(
+            get: {
+                guard let active = model.activeStream,
+                      ExternalDisplayRoutingPolicy.showsInWindow(target: model.streamDisplayTarget, windowID: windowID) else {
+                    return nil
+                }
+                return active
+            },
+            set: { newValue in
+                if newValue == nil {
+                    model.closeStreamIfOwned(by: windowID)
+                }
+            }
+        )
+    }
+
+    private var replacementDialogTitle: String {
+        guard let pending = model.pendingStreamReplacement else { return "" }
+        return "End \(pending.current.appTitle) and start \(pending.targetApp.title)?"
+    }
 
     var body: some View {
         let scale = displayScale
+        let isModalWindow = model.isModalTarget(windowID: windowID)
         return LibraryPoseContainer {
             NavigationSplitView(columnVisibility: $columnVisibility) {
-                HostListView(model: model, isSplitSidebar: horizontalSizeClass == .regular)
+                HostListView(
+                    model: model,
+                    selectedHostID: $selectedHostID,
+                    windowID: windowID,
+                    isSplitSidebar: horizontalSizeClass == .regular
+                )
             } detail: {
-                if let host = model.selectedHost {
-                    HostDetailView(host: host, model: model)
+                if let host = selectedHost {
+                    HostDetailView(host: host, model: model, windowID: windowID)
                 } else {
                     ContentUnavailableView {
                         Label("Select a Host", systemImage: "desktopcomputer")
@@ -78,7 +113,9 @@ private struct RootContentView: View {
         .onGeometryChange(for: StreamSceneMetrics.self) { proxy in
             StreamSceneMetrics(sizeInsideSafeArea: proxy.size, safeAreaInsets: proxy.safeAreaInsets, scale: scale)
         } action: { metrics in
-            model.updateScene(metrics)
+            if model.activeWindowID == nil || model.activeWindowID == windowID {
+                model.updateScene(metrics)
+            }
         }
         .onHingeChange { _, new in
             if new.hinge != nil, !model.hasHinge { model.hasHinge = true }
@@ -90,26 +127,55 @@ private struct RootContentView: View {
             }
             #endif
         }
-        .sheet(isPresented: $model.isShowingAddHost) {
-            AddHostSheet(model: model)
+        .sheet(isPresented: Binding(
+            get: { isModalWindow && model.isShowingAddHost },
+            set: { if !$0 { model.isShowingAddHost = false } }
+        )) {
+            AddHostSheet(model: model, windowID: windowID) { added in
+                selectedHostID = added.id
+            }
         }
-        .sheet(isPresented: $model.isShowingSettings) {
+        .sheet(isPresented: Binding(
+            get: { isModalWindow && model.isShowingSettings },
+            set: { if !$0 { model.isShowingSettings = false } }
+        )) {
             SettingsView(model: model)
         }
-        .sheet(item: $model.pairingTargetHost) { host in
+        .sheet(item: Binding(
+            get: { isModalWindow ? model.pairingTargetHost : nil },
+            set: { if $0 == nil { model.pairingTargetHost = nil } }
+        )) { host in
             PairingSheet(host: host, model: model)
         }
         .background(
-            StreamFullScreenPresenter(item: $model.activeStream) { streamContext, onClose in
+            StreamFullScreenPresenter(item: windowStreamBinding) { streamContext, onClose in
                 StreamView(context: streamContext, model: model, onClose: onClose)
             }
             .frame(width: 0, height: 0)
             .allowsHitTesting(false)
         )
+        .confirmationDialog(
+            replacementDialogTitle,
+            isPresented: Binding(
+                get: { isModalWindow && model.pendingStreamReplacement != nil },
+                set: { if !$0 { model.pendingStreamReplacement = nil } }
+            ),
+            titleVisibility: .visible,
+            presenting: model.pendingStreamReplacement
+        ) { _ in
+            Button("End Current Stream and Start", role: .destructive) {
+                Task { await model.confirmPendingStreamReplacement() }
+            }
+            Button("Cancel", role: .cancel) {
+                model.pendingStreamReplacement = nil
+            }
+        } message: { pending in
+            Text("Starlight runs one stream at a time. Ending \(pending.current.appTitle) on \(pending.current.hostName) disconnects that window without quitting the app on the PC.")
+        }
         .alert(
             model.bannerError?.title ?? "Error",
             isPresented: Binding(
-                get: { model.bannerError != nil },
+                get: { isModalWindow && model.bannerError != nil },
                 set: { if !$0 { model.bannerError = nil } }
             ),
             presenting: model.bannerError
@@ -123,7 +189,7 @@ private struct RootContentView: View {
         .alert(
             model.networkTestResult?.title ?? "Network Test",
             isPresented: Binding(
-                get: { model.networkTestResult != nil },
+                get: { isModalWindow && model.networkTestResult != nil },
                 set: { if !$0 { model.networkTestResult = nil } }
             ),
             presenting: model.networkTestResult
@@ -143,7 +209,7 @@ private struct RootContentView: View {
         .alert(
             "Rename Host",
             isPresented: Binding(
-                get: { model.hostPendingRename != nil },
+                get: { isModalWindow && model.hostPendingRename != nil },
                 set: { if !$0 { model.hostPendingRename = nil } }
             ),
             presenting: model.hostPendingRename
@@ -163,7 +229,7 @@ private struct RootContentView: View {
         .alert(
             "Host Status",
             isPresented: Binding(
-                get: { model.statusNotice != nil },
+                get: { isModalWindow && model.statusNotice != nil },
                 set: { if !$0 { model.statusNotice = nil } }
             ),
             presenting: model.statusNotice
@@ -174,18 +240,39 @@ private struct RootContentView: View {
         } message: { notice in
             Text(notice)
         }
+        .onChange(of: scenePhase) { _, newPhase in
+            if newPhase == .active {
+                model.activateWindow(windowID)
+            }
+        }
+        .onChange(of: selectedHostID) { _, newID in
+            if model.activeWindowID == windowID {
+                model.selectedHostID = newID
+            }
+        }
         .onAppear {
+            model.registerWindow(windowID)
+            if model.bootstrapIfNeeded() {
+                #if DEBUG
+                model.applyLaunchArguments()
+                #endif
+                model.startDiscovery()
+                Task { await model.refreshAllHosts() }
+            }
+            if selectedHostID == nil {
+                selectedHostID = model.selectedHostID
+            }
             #if DEBUG
-            model.applyLaunchArguments()
-            if model.demoMode, model.selectedHost != nil {
+            if model.demoMode, selectedHost != nil {
                 Task { @MainActor in
                     try? await Task.sleep(for: .milliseconds(400))
                     columnVisibility = .detailOnly
                 }
             }
             #endif
-            model.startDiscovery()
-            Task { await model.refreshAllHosts() }
+        }
+        .onDisappear {
+            model.unregisterWindow(windowID)
         }
     }
 }
