@@ -2,8 +2,11 @@ import XCTest
 @testable import Starlight
 
 final class StreamControlDeckTests: XCTestCase {
-    func testDeckDefaultsToGamepadAndListsThreeInputs() {
-        XCTAssertEqual(StreamDeckMode.allCases, [.gamepad, .trackpad, .keyboard])
+    func testDeckDefaultsToGamepadAndListsDeckModes() {
+        XCTAssertEqual(StreamDeckMode.allCases, [.none, .gamepad, .trackpad, .stats, .keyboard])
+        XCTAssertEqual(StreamDeckPolicy.defaultMode(for: .laptop), .gamepad)
+        XCTAssertEqual(StreamDeckPolicy.defaultMode(for: .book), .gamepad)
+        XCTAssertEqual(StreamDeckPolicy.defaultMode(for: .tent), .none)
     }
 
     func testShowingTheKeyboardSwitchesTheDeckToKeyboard() {

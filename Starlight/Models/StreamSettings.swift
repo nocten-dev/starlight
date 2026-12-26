@@ -380,6 +380,7 @@ struct StreamSettings: Codable, Equatable, Sendable {
     var iCloudSyncEnabled: Bool
     var enablePictureInPicture: Bool
     var backgroundGracePeriod: BackgroundGracePeriod
+    var duoPosePresets: DuoPosePresets
 
     static let bitrateStepsKbps: [Int] = [
         500, 1_000, 1_500, 2_000, 2_500, 3_000, 4_000, 5_000,
@@ -416,7 +417,8 @@ struct StreamSettings: Codable, Equatable, Sendable {
         controlLayoutConfig: .default,
         iCloudSyncEnabled: true,
         enablePictureInPicture: true,
-        backgroundGracePeriod: .seconds60
+        backgroundGracePeriod: .seconds60,
+        duoPosePresets: .empty
     )
 
     init(
@@ -445,7 +447,8 @@ struct StreamSettings: Codable, Equatable, Sendable {
         controlLayoutConfig: OnScreenControlsConfiguration = .default,
         iCloudSyncEnabled: Bool = true,
         enablePictureInPicture: Bool = true,
-        backgroundGracePeriod: BackgroundGracePeriod = .seconds60
+        backgroundGracePeriod: BackgroundGracePeriod = .seconds60,
+        duoPosePresets: DuoPosePresets = .empty
     ) {
         self.resolution = resolution
         self.customWidth = customWidth
@@ -480,6 +483,7 @@ struct StreamSettings: Codable, Equatable, Sendable {
         self.iCloudSyncEnabled = iCloudSyncEnabled
         self.enablePictureInPicture = enablePictureInPicture
         self.backgroundGracePeriod = backgroundGracePeriod
+        self.duoPosePresets = duoPosePresets
     }
 
     init(from decoder: Decoder) throws {
@@ -517,6 +521,7 @@ struct StreamSettings: Codable, Equatable, Sendable {
         iCloudSyncEnabled = try c.decodeIfPresent(Bool.self, forKey: .iCloudSyncEnabled) ?? true
         enablePictureInPicture = try c.decodeIfPresent(Bool.self, forKey: .enablePictureInPicture) ?? true
         backgroundGracePeriod = try c.decodeIfPresent(BackgroundGracePeriod.self, forKey: .backgroundGracePeriod) ?? .seconds60
+        duoPosePresets = try c.decodeIfPresent(DuoPosePresets.self, forKey: .duoPosePresets) ?? .empty
     }
 
     var bitrateMbps: Double {

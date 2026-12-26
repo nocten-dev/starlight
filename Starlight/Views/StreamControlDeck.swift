@@ -1,45 +1,5 @@
 import SwiftUI
 
-enum StreamDeckMode: String, CaseIterable, Identifiable, Equatable, Sendable {
-    case gamepad
-    case trackpad
-    case keyboard
-
-    var id: String { rawValue }
-
-    var title: String {
-        switch self {
-        case .gamepad: return "Gamepad"
-        case .trackpad: return "Trackpad"
-        case .keyboard: return "Keyboard"
-        }
-    }
-}
-
-enum StreamDeckControl: Equatable, Sendable {
-    case keyboard
-    case trackpad
-}
-
-enum StreamDeckPolicy {
-    static func mode(afterTapping control: StreamDeckControl, current: StreamDeckMode) -> StreamDeckMode {
-        switch (control, current) {
-        case (.keyboard, .keyboard), (.trackpad, .trackpad): return .gamepad
-        case (.keyboard, _): return .keyboard
-        case (.trackpad, _): return .trackpad
-        }
-    }
-
-    static func mode(keyboardShown: Bool, current: StreamDeckMode) -> StreamDeckMode {
-        if keyboardShown { return .keyboard }
-        return current == .keyboard ? .gamepad : current
-    }
-
-    static func keyboardWanted(for mode: StreamDeckMode) -> Bool {
-        mode == .keyboard
-    }
-}
-
 struct StreamControlDeck<Gamepad: View, Trackpad: View>: View {
     @Binding var mode: StreamDeckMode
     @Binding var showSoftwareKeyboard: Bool
@@ -60,6 +20,8 @@ struct StreamControlDeck<Gamepad: View, Trackpad: View>: View {
                 trackpadSurface
             case .keyboard:
                 keyboardSurface
+            case .stats, .none:
+                EmptyView()
             }
         }
     }
