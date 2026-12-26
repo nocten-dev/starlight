@@ -46,11 +46,8 @@ private struct TVRootView: View {
             .navigationDestination(for: TVDestination.self) { destination in
                 switch destination {
                 case .host(let hostID):
-                    if let host = model.hosts.first(where: { $0.id == hostID }) {
-                        Text(host.name)
-                            .font(.largeTitle)
-                    } else {
-                        ContentUnavailableView("Host Removed", systemImage: "desktopcomputer")
+                    TVHostDetailView(hostID: hostID, model: model) {
+                        path.removeAll()
                     }
                 case .settings:
                     Text("Settings")
