@@ -61,21 +61,20 @@ struct StreamOverlayView: View {
     }
 
     private var statsPill: some View {
-        let stats = session.stats
-        let resText = stats.width > 0 ? "\(stats.width)×\(stats.height)" : "—"
-        let codecText = stats.codecName.isEmpty ? "Video" : stats.codecName
-        let fpsText = stats.renderedFPS > 0 ? String(format: "%.0f fps", stats.renderedFPS) : "— fps"
-        let decodeText = stats.decodeLatencyMs > 0 ? String(format: "%.1f ms", stats.decodeLatencyMs) : "— ms"
-        let rttText = stats.networkRTTMs > 0 ? "\(stats.networkRTTMs) ms RTT" : "—"
-        let dropText = stats.droppedFrames > 0 ? String(format: " · %d dropped (%.1f%%)", stats.droppedFrames, stats.droppedPercent) : ""
+        let lines = session.stats.overlayLines
 
-        return Text("\(resText) · \(codecText) · \(fpsText) · \(decodeText) · \(rttText)\(dropText)")
-            .font(.caption.monospacedDigit())
-            .foregroundStyle(.primary)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-            .modifier(GlassSurfaceModifier(reduceTransparency: reduceTransparency, interactive: false))
-            .accessibilityLabel("Stream stats: \(resText), \(codecText), \(fpsText), decode latency \(decodeText), network latency \(rttText)")
+        return VStack(alignment: .leading, spacing: 2) {
+            ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
+                Text(line)
+            }
+        }
+        .font(.caption.monospacedDigit())
+        .foregroundStyle(.primary)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .modifier(GlassSurfaceModifier(reduceTransparency: reduceTransparency, interactive: false, rounded: true))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Stream stats: \(lines.joined(separator: ", "))")
     }
 
     private func audioMutedNotice(message: String) -> some View {
@@ -223,12 +222,23 @@ struct StreamOverlayView: View {
 private struct GlassSurfaceModifier: ViewModifier {
     let reduceTransparency: Bool
     let interactive: Bool
+    var rounded = false
+
+    private static let corner: CGFloat = 16
 
     func body(content: Content) -> some View {
         if reduceTransparency {
-            content
-                .background(Color(.systemBackground), in: Capsule())
-                .overlay(Capsule().strokeBorder(Color(.separator), lineWidth: 1))
+            if rounded {
+                content
+                    .background(Color(.systemBackground), in: RoundedRectangle(cornerRadius: Self.corner))
+                    .overlay(RoundedRectangle(cornerRadius: Self.corner).strokeBorder(Color(.separator), lineWidth: 1))
+            } else {
+                content
+                    .background(Color(.systemBackground), in: Capsule())
+                    .overlay(Capsule().strokeBorder(Color(.separator), lineWidth: 1))
+            }
+        } else if rounded {
+            content.glassEffect(.regular, in: .rect(cornerRadius: Self.corner))
         } else if interactive {
             content.glassEffect(.regular.interactive(), in: .capsule)
         } else {

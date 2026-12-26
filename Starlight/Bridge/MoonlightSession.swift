@@ -273,6 +273,7 @@ final class MoonlightSession {
     private var activeSafeAreaSize: CGSize?
     private var displaySupportsHDR = false
     private var statsTimer: Timer?
+    private var lastRTPSample: (counters: RTPCounters, time: CFAbsoluteTime)?
     private var isStopping = false
     private var activeTask: Task<Void, Never>?
     private var pendingStopTask: Task<Void, Never>?
@@ -299,6 +300,7 @@ final class MoonlightSession {
                 self.stats.receivedFPS = snapshot.receivedFPS
                 self.stats.renderedFPS = snapshot.renderedFPS
                 self.stats.decodeLatencyMs = snapshot.decodeLatencyMs
+                self.stats.hostLatencyMs = snapshot.hostLatencyMs
                 self.stats.droppedFrames = snapshot.droppedFrames
                 self.stats.totalFrames = snapshot.totalFrames
                 self.stats.isHDRActive = snapshot.isHDRActive
@@ -366,6 +368,7 @@ final class MoonlightSession {
         self.isStopping = false
         self.isConnectionPoor = false
         self.stats = StreamStats()
+        self.lastRTPSample = nil
         self.state = isResume ? .reconnecting : .connecting(stage: "Starting \(app.title)…")
 
         videoDecoder.setFramePacing(settings.framePacing)
@@ -673,15 +676,43 @@ final class MoonlightSession {
 
     private func startStatsTimer() {
         stopStatsTimer()
+        lastRTPSample = nil
         statsTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
             var rtt: UInt32 = 0
             var variance: UInt32 = 0
             let hasRTT = LiGetEstimatedRttInfo(&rtt, &variance)
+            let counters = Self.readRTPCounters()
+            let now = CFAbsoluteTimeGetCurrent()
             Task { @MainActor [weak self] in
-                guard let self, hasRTT else { return }
-                self.stats.networkRTTMs = Int(rtt)
+                guard let self else { return }
+                if hasRTT {
+                    self.stats.networkRTTMs = Int(rtt)
+                    self.stats.networkRTTVarianceMs = Int(variance)
+                }
+                if let last = self.lastRTPSample {
+                    let window = RTPWindow(from: last.counters, to: counters, seconds: now - last.time)
+                    self.stats.bitrateKbps = window.bitrateKbps
+                    self.stats.audioLossPercent = window.audioLossPercent
+                    self.stats.audioRecoveredPackets = window.audioRecoveredPackets
+                    self.stats.audioOutOfSequencePackets = window.audioOutOfSequencePackets
+                }
+                self.lastRTPSample = (counters, now)
             }
         }
+    }
+
+    nonisolated private static func readRTPCounters() -> RTPCounters {
+        var video = RTP_VIDEO_STATS()
+        var audio = RTP_AUDIO_STATS()
+        LiGetRTPVideoStats(&video)
+        LiGetRTPAudioStats(&audio)
+        return RTPCounters(
+            videoBytes: video.byteCountReceived,
+            audioPackets: audio.packetCountAudio,
+            audioFecRecovered: audio.packetCountFecRecovered,
+            audioFecFailed: audio.packetCountFecFailed,
+            audioOutOfSequence: audio.packetCountOOS
+        )
     }
 
     private func stopStatsTimer() {

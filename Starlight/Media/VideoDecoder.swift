@@ -11,6 +11,7 @@ struct VideoMetricsSnapshot: Sendable {
     let receivedFPS: Double
     let renderedFPS: Double
     let decodeLatencyMs: Double
+    let hostLatencyMs: Double
     let droppedFrames: Int
     let totalFrames: Int
     let isHDRActive: Bool
@@ -71,6 +72,8 @@ final class VideoDecoder: @unchecked Sendable {
     private var lastReceivedFPS: Double = 0
     private var lastRenderedFPS: Double = 0
     private var smoothedDecodeMs: Double = 0
+    private var hostLatencyWindow = HostLatencyWindow()
+    private var lastHostLatencyMs: Double = 0
 
     private var _onMetrics: (@Sendable (VideoMetricsSnapshot) -> Void)?
 
@@ -161,6 +164,8 @@ final class VideoDecoder: @unchecked Sendable {
             self.lastReceivedFPS = 0
             self.lastRenderedFPS = 0
             self.smoothedDecodeMs = 0
+            self.hostLatencyWindow.reset()
+            self.lastHostLatencyMs = 0
             return previous
         }
         Self.invalidateSessionUnlocked(oldSession)
@@ -196,6 +201,7 @@ final class VideoDecoder: @unchecked Sendable {
             let result = lock.withLock { () -> (Int32?, (Data, CMVideoFormatDescription, VTDecompressionSession, UInt32)?, VTDecompressionSession?) in
                 receivedFrameCount += 1
                 totalFrameCount += 1
+                hostLatencyWindow.add(tenthsOfMs: du.frameHostProcessingLatency)
                 updateMetricsWindowLocked()
 
                 var staleSession: VTDecompressionSession?
@@ -250,6 +256,7 @@ final class VideoDecoder: @unchecked Sendable {
             let result = lock.withLock { () -> (Int32?, (Data, CMVideoFormatDescription, VTDecompressionSession, UInt32)?, VTDecompressionSession?) in
                 receivedFrameCount += 1
                 totalFrameCount += 1
+                hostLatencyWindow.add(tenthsOfMs: du.frameHostProcessingLatency)
                 updateMetricsWindowLocked()
 
                 for (k, v) in newParamSets {
@@ -692,6 +699,8 @@ final class VideoDecoder: @unchecked Sendable {
 
         lastReceivedFPS = Double(receivedFrameCount) / elapsed
         lastRenderedFPS = Double(renderedFrameCount) / elapsed
+        if let average = hostLatencyWindow.averageMs { lastHostLatencyMs = average }
+        hostLatencyWindow.reset()
         let slowConnection = receivedFrameCount > 10 &&
             (Double(windowDroppedCount) / Double(receivedFrameCount) > 0.08 ||
              (lastReceivedFPS > 0 && lastRenderedFPS < lastReceivedFPS * 0.8))
@@ -709,6 +718,7 @@ final class VideoDecoder: @unchecked Sendable {
             receivedFPS: lastReceivedFPS,
             renderedFPS: lastRenderedFPS,
             decodeLatencyMs: smoothedDecodeMs,
+            hostLatencyMs: lastHostLatencyMs,
             droppedFrames: droppedFrameCount,
             totalFrames: totalFrameCount,
             isHDRActive: hdrEnabled,
