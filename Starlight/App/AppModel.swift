@@ -45,6 +45,15 @@ final class AppModel {
     var bannerError: StreamError?
     var statusNotice: String?
 
+    var shortcutContext: KeyboardShortcutContext {
+        KeyboardShortcutContext(
+            streamActive: activeStream != nil,
+            addHostShowing: isShowingAddHost,
+            settingsShowing: isShowingSettings,
+            pairingShowing: pairingTargetHost != nil
+        )
+    }
+
     var isRunningNetworkTest = false
     var networkTestResult: NetworkTestResult?
 

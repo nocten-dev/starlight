@@ -11,6 +11,30 @@ struct StarlightApp: App {
         WindowGroup {
             RootContentView(model: model, columnVisibility: $columnVisibility)
         }
+        .commands { LibraryCommands(model: model) }
+    }
+}
+
+private struct LibraryCommands: Commands {
+    let model: AppModel
+
+    var body: some Commands {
+        let context = model.shortcutContext
+        CommandGroup(replacing: .newItem) {
+            Button("Add Host") { model.isShowingAddHost = true }
+                .keyboardShortcut("n")
+                .disabled(!context.isEnabled(.addHost))
+        }
+        CommandGroup(replacing: .appSettings) {
+            Button("Settings") { model.isShowingSettings = true }
+                .keyboardShortcut(",")
+                .disabled(!context.isEnabled(.settings))
+        }
+        CommandMenu("Hosts") {
+            Button("Refresh Hosts") { Task { await model.refreshAllHosts() } }
+                .keyboardShortcut("r")
+                .disabled(!context.isEnabled(.refreshHosts))
+        }
     }
 }
 
