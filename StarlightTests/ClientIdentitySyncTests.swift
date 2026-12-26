@@ -18,7 +18,10 @@ final class ClientIdentitySyncTests: XCTestCase {
         XCTAssertEqual(privateKeyAttrs[kSecAttrSynchronizable] as? Bool, true)
         XCTAssertEqual(privateKeyAttrs[kSecAttrAccessible] as? String, kSecAttrAccessibleAfterFirstUnlock as String)
 
-        let importAttrs = ClientIdentityStore.privateKeyImportAttributes(service: service, keyData: Data([0x01]))
+        let sampleKey = try XCTUnwrap(
+            SecKeyCreateRandomKey([kSecAttrKeyType: kSecAttrKeyTypeRSA, kSecAttrKeySizeInBits: 2048] as CFDictionary, nil)
+        )
+        let importAttrs = ClientIdentityStore.privateKeyImportAttributes(service: service, privateKey: sampleKey)
         XCTAssertEqual(importAttrs[kSecAttrSynchronizable] as? Bool, true)
         XCTAssertEqual(importAttrs[kSecAttrAccessible] as? String, kSecAttrAccessibleAfterFirstUnlock as String)
 
@@ -64,6 +67,9 @@ final class ClientIdentitySyncTests: XCTestCase {
         let loaded = try store.loadOrCreate()
         XCTAssertEqual(loaded.uniqueId, legacyUniqueId)
         XCTAssertEqual(loaded.certificateDER, legacyCertDER)
+        XCTAssertNotNil(loaded.identity)
+        store.invalidateCache()
+        XCTAssertNotNil(try store.loadOrCreate().identity)
 
         let probe = Data([0x11, 0x22, 0x33, 0x44])
         let sig = try PairingCrypto.signSecret(probe, with: loaded.privateKey)
@@ -113,6 +119,42 @@ final class ClientIdentitySyncTests: XCTestCase {
             kSecMatchLimit: kSecMatchLimitOne
         ] as CFDictionary, &remainingLegacy)
         XCTAssertEqual(legacyStatus, errSecItemNotFound)
+    }
+
+    func testAKeyMigratedAsRawDataIsRepairedOnLoad() throws {
+        let service = "com.patrickhere.starlight.relabel.\(UUID().uuidString)"
+        let store = ClientIdentityStore(service: service)
+        defer { store.deleteAll() }
+
+        var keyError: Unmanaged<CFError>?
+        let sourceKey = try XCTUnwrap(
+            SecKeyCreateRandomKey([kSecAttrKeyType: kSecAttrKeyTypeRSA, kSecAttrKeySizeInBits: 2048] as CFDictionary, &keyError)
+        )
+        let keyData = try XCTUnwrap(SecKeyCopyExternalRepresentation(sourceKey, nil) as Data?)
+        let rawKeyAdd: [CFString: Any] = [
+            kSecClass: kSecClassKey,
+            kSecAttrKeyType: kSecAttrKeyTypeRSA,
+            kSecAttrKeyClass: kSecAttrKeyClassPrivate,
+            kSecAttrApplicationTag: ClientIdentityStore.keyTag(for: service),
+            kSecValueData: keyData,
+            kSecAttrAccessible: kSecAttrAccessibleAfterFirstUnlock,
+            kSecAttrSynchronizable: kCFBooleanTrue!
+        ]
+        XCTAssertEqual(SecItemAdd(rawKeyAdd as CFDictionary, nil), errSecSuccess)
+        let certDER = try SelfSignedX509Builder.buildDER(
+            privateKey: sourceKey,
+            commonName: "NVIDIA GameStream Client",
+            validityDays: 365 * 20
+        )
+        let cert = try XCTUnwrap(SecCertificateCreateWithData(nil, certDER as CFData))
+        XCTAssertEqual(
+            SecItemAdd(ClientIdentityStore.certificateAddAttributes(service: service, certificate: cert) as CFDictionary, nil),
+            errSecSuccess
+        )
+
+        let loaded = try store.loadOrCreate()
+        XCTAssertEqual(loaded.certificateDER, certDER)
+        XCTAssertNotNil(loaded.identity)
     }
 
     func testNewClientIdentityPersistsAsSynchronizableAndLoadsAcrossInstances() throws {

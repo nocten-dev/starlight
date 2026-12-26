@@ -51,7 +51,10 @@ final class ClientIdentityStore: @unchecked Sendable {
             if let privateKey = loadPrivateKey(synchronizable: true),
                let cert = loadCertificate(synchronizable: true),
                let certDER = SecCertificateCopyData(cert) as Data? {
-                let material = try makeMaterial(uniqueId: uniqueId, privateKey: privateKey, certDER: certDER)
+                var material = try makeMaterial(uniqueId: uniqueId, privateKey: privateKey, certDER: certDER)
+                if material.identity == nil, readdSyncedKey(privateKey) {
+                    material = try makeMaterial(uniqueId: uniqueId, privateKey: privateKey, certDER: certDER)
+                }
                 cached = material
                 return material
             }
@@ -156,15 +159,13 @@ final class ClientIdentityStore: @unchecked Sendable {
         ]
     }
 
-    static func privateKeyImportAttributes(service: String, keyData: Data, synchronizable: Bool = true) -> [CFString: Any] {
+    // added as raw key data the key never pairs with its certificate, so
+    // there is no TLS identity. a SecKey ref gets the attributes it needs
+    static func privateKeyImportAttributes(service: String, privateKey: SecKey, synchronizable: Bool = true) -> [CFString: Any] {
         [
             kSecClass: kSecClassKey,
-            kSecAttrKeyType: kSecAttrKeyTypeRSA,
-            kSecAttrKeyClass: kSecAttrKeyClassPrivate,
-            kSecAttrKeySizeInBits: 2048,
+            kSecValueRef: privateKey,
             kSecAttrApplicationTag: keyTag(for: service),
-            kSecAttrIsPermanent: true,
-            kSecValueData: keyData,
             kSecAttrAccessible: synchronizable
                 ? kSecAttrAccessibleAfterFirstUnlock
                 : kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
@@ -343,13 +344,46 @@ final class ClientIdentityStore: @unchecked Sendable {
         SecItemDelete(certQuery as CFDictionary)
     }
 
+    private static func detachedCopy(of privateKey: SecKey) -> SecKey? {
+        guard let keyData = SecKeyCopyExternalRepresentation(privateKey, nil) else { return nil }
+        let attributes: [CFString: Any] = [
+            kSecAttrKeyType: kSecAttrKeyTypeRSA,
+            kSecAttrKeyClass: kSecAttrKeyClassPrivate
+        ]
+        return SecKeyCreateWithData(keyData, attributes as CFDictionary, nil)
+    }
+
+    // build 28 migrated the key as raw data, which left no identity and made
+    // hosts see an unpaired client. add it again the way that works
+    private func readdSyncedKey(_ privateKey: SecKey) -> Bool {
+        guard let copy = Self.detachedCopy(of: privateKey),
+              let keyData = SecKeyCopyExternalRepresentation(privateKey, nil) as Data? else {
+            return false
+        }
+        let query: [CFString: Any] = [
+            kSecClass: kSecClassKey,
+            kSecAttrApplicationTag: Self.keyTag(for: service),
+            kSecAttrKeyClass: kSecAttrKeyClassPrivate,
+            kSecAttrSynchronizable: kCFBooleanTrue!
+        ]
+        guard SecItemDelete(query as CFDictionary) == errSecSuccess else { return false }
+        if SecItemAdd(Self.privateKeyImportAttributes(service: service, privateKey: copy) as CFDictionary, nil) == errSecSuccess {
+            return true
+        }
+        var fallback = query
+        fallback[kSecValueData] = keyData
+        fallback[kSecAttrKeyType] = kSecAttrKeyTypeRSA
+        fallback[kSecAttrAccessible] = kSecAttrAccessibleAfterFirstUnlock
+        SecItemAdd(fallback as CFDictionary, nil)
+        return false
+    }
+
     private func migrateLegacyKeyAndCert(legacyKey: SecKey, legacyCert: SecCertificate) -> Bool {
-        var exportError: Unmanaged<CFError>?
-        guard let keyData = SecKeyCopyExternalRepresentation(legacyKey, &exportError) as Data? else {
+        guard let copy = Self.detachedCopy(of: legacyKey) else {
             return false
         }
 
-        let keyAttrs = Self.privateKeyImportAttributes(service: service, keyData: keyData, synchronizable: true)
+        let keyAttrs = Self.privateKeyImportAttributes(service: service, privateKey: copy, synchronizable: true)
         let keyStatus = SecItemAdd(keyAttrs as CFDictionary, nil)
         guard keyStatus == errSecSuccess || keyStatus == errSecDuplicateItem else {
             return false
