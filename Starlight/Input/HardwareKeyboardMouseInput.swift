@@ -9,6 +9,11 @@ final class HardwareKeyboardMouseInput: @unchecked Sendable {
     private var capture = StreamKeyboardCapture()
     private var heldKeys: [GCKeyCode: HeldKey] = [:]
     private var heldButtons: Set<Int32> = []
+    private let pointerState: StreamPointerState
+
+    init(pointerState: StreamPointerState = .shared) {
+        self.pointerState = pointerState
+    }
 
     private struct HeldKey {
         let vk: Int16
@@ -27,6 +32,7 @@ final class HardwareKeyboardMouseInput: @unchecked Sendable {
         isActive = true
         modifiers = 0
         capture.reset()
+        pointerState.setCaptured(true)
         heldKeys.removeAll()
         heldButtons.removeAll()
         lock.unlock()
@@ -58,6 +64,7 @@ final class HardwareKeyboardMouseInput: @unchecked Sendable {
         tokens.removeAll()
         modifiers = 0
         capture.reset()
+        pointerState.setCaptured(true)
         heldKeys.removeAll()
         heldButtons.removeAll()
         lock.unlock()
@@ -91,7 +98,7 @@ final class HardwareKeyboardMouseInput: @unchecked Sendable {
         guard let mouseInput = (GCMouse.current ?? GCMouse.mice().first)?.mouseInput else { return }
 
         mouseInput.mouseMovedHandler = { [weak self] _, deltaX, deltaY in
-            guard self?.isCaptured == true else { return }
+            guard let self, pointerState.mode == .relative else { return }
             let dx = Int16(clamping: Int(deltaX.rounded()))
             let dy = Int16(clamping: Int((-deltaY).rounded()))
             if dx != 0 || dy != 0 {
@@ -137,7 +144,6 @@ final class HardwareKeyboardMouseInput: @unchecked Sendable {
         defer { lock.unlock() }
         return isActive && capture.isCaptured
     }
-
     private func sendButton(_ button: Int32, pressed: Bool) {
         lock.lock()
         let send = isActive && capture.isCaptured
@@ -165,9 +171,11 @@ final class HardwareKeyboardMouseInput: @unchecked Sendable {
         case .drop:
             lock.unlock()
         case .recapture:
+            pointerState.setCaptured(true)
             lock.unlock()
             announceCapture(true)
         case .release:
+            pointerState.setCaptured(false)
             let keys = heldKeys
             let buttons = heldButtons
             heldKeys.removeAll()

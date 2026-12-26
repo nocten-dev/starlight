@@ -76,6 +76,7 @@ final class StreamHostingController<Content: View>: UIHostingController<Content>
 
     private var inputCaptured = true
     private var captureObserver: NSObjectProtocol?
+    private var lockObserver: NSObjectProtocol?
 
     /// Only there so the Cmd-hold overlay lists the combo: a combo of modifiers alone cannot be a key command.
     override var keyCommands: [UIKeyCommand]? {
@@ -98,16 +99,36 @@ final class StreamHostingController<Content: View>: UIHostingController<Content>
                 self?.setNeedsUpdateOfPrefersPointerLocked()
             }
         }
+        lockObserver = NotificationCenter.default.addObserver(
+            forName: UIPointerLockState.didChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] note in
+            let scene = note.object as? UIScene
+            MainActor.assumeIsolated {
+                guard let self, let scene, scene === self.view.window?.windowScene else { return }
+                self.publishPointerLock()
+            }
+        }
     }
 
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
         if let captureObserver { NotificationCenter.default.removeObserver(captureObserver) }
         captureObserver = nil
+        if let lockObserver { NotificationCenter.default.removeObserver(lockObserver) }
+        lockObserver = nil
+        StreamPointerState.shared.setLocked(false)
+    }
+
+    /// What the system says, not what prefersPointerLocked asked for: slide over and small windows refuse the lock.
+    private func publishPointerLock() {
+        StreamPointerState.shared.setLocked(view.window?.windowScene?.pointerLockState?.isLocked ?? false)
     }
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        publishPointerLock()
         becomeFirstResponder()
         setNeedsStatusBarAppearanceUpdate()
         setNeedsUpdateOfHomeIndicatorAutoHidden()
@@ -119,6 +140,7 @@ final class StreamHostingController<Content: View>: UIHostingController<Content>
         super.viewWillTransition(to: size, with: coordinator)
         coordinator.animate(alongsideTransition: nil) { [weak self] _ in
             guard let scene = self?.view.window?.windowScene else { return }
+            self?.publishPointerLock()
             NotificationCenter.default.post(name: .streamSceneDidTransition, object: scene)
         }
     }

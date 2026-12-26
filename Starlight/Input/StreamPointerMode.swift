@@ -1,0 +1,46 @@
+import Foundation
+
+enum StreamPointerMode: Equatable, Sendable {
+    /// the pointer is locked to the stream: raw deltas go to the host
+    case relative
+    /// the ipad keeps the pointer (slide over, small window): where it is goes to the host
+    case absolute
+    /// released with ctrl+option+shift: nothing goes to the host
+    case released
+}
+
+enum StreamPointerPolicy {
+    /// `isLocked` is what the system says about the stream's scene, not what the app asked for.
+    static func mode(isCaptured: Bool, isLocked: Bool) -> StreamPointerMode {
+        guard isCaptured else { return .released }
+        return isLocked ? .relative : .absolute
+    }
+
+}
+
+/// One answer for the keyboard/mouse input and the touch surface about who owns the pointer.
+final class StreamPointerState: @unchecked Sendable {
+    static let shared = StreamPointerState()
+
+    private let lock = NSLock()
+    private var captured = true
+    private var locked = false
+
+    var mode: StreamPointerMode {
+        lock.lock()
+        defer { lock.unlock() }
+        return StreamPointerPolicy.mode(isCaptured: captured, isLocked: locked)
+    }
+
+    func setCaptured(_ value: Bool) {
+        lock.lock()
+        captured = value
+        lock.unlock()
+    }
+
+    func setLocked(_ value: Bool) {
+        lock.lock()
+        locked = value
+        lock.unlock()
+    }
+}
