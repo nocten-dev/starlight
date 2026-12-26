@@ -293,6 +293,7 @@ public struct StreamSettings: Codable, Equatable, Sendable {
     public var audioChannels: AudioChannelConfiguration
     public var showStatsOverlay: Bool
     public var networkMode: StreamNetworkMode
+    public var openStreamInNewWindow: Bool
 
     public static let bitrateStepsKbps: [Int] = [
         500, 1_000, 1_500, 2_000, 2_500, 3_000, 4_000, 5_000,
@@ -332,7 +333,8 @@ public struct StreamSettings: Codable, Equatable, Sendable {
         playAudioOnPC: false,
         audioChannels: .stereo,
         showStatsOverlay: false,
-        networkMode: .automatic
+        networkMode: .automatic,
+        openStreamInNewWindow: false
     )
 
     public init(
@@ -356,6 +358,7 @@ public struct StreamSettings: Codable, Equatable, Sendable {
         audioChannels: AudioChannelConfiguration,
         showStatsOverlay: Bool,
         networkMode: StreamNetworkMode = .automatic,
+        openStreamInNewWindow: Bool = false,
         innerVideo: VideoProfile? = nil
     ) {
         self.resolution = resolution
@@ -386,6 +389,7 @@ public struct StreamSettings: Codable, Equatable, Sendable {
         self.audioChannels = audioChannels
         self.showStatsOverlay = showStatsOverlay
         self.networkMode = networkMode
+        self.openStreamInNewWindow = openStreamInNewWindow
     }
 
     public init(from decoder: Decoder) throws {
@@ -418,6 +422,7 @@ public struct StreamSettings: Codable, Equatable, Sendable {
         audioChannels = try c.decode(AudioChannelConfiguration.self, forKey: .audioChannels)
         showStatsOverlay = try c.decode(Bool.self, forKey: .showStatsOverlay)
         networkMode = try c.decodeIfPresent(StreamNetworkMode.self, forKey: .networkMode) ?? .automatic
+        openStreamInNewWindow = try c.decodeIfPresent(Bool.self, forKey: .openStreamInNewWindow) ?? false
     }
 
     public var bitrateMbps: Double {

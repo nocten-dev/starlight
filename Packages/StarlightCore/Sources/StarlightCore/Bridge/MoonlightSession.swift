@@ -489,6 +489,11 @@ public final class MoonlightSession {
         }
     }
 
+    public func disconnectAndWait() async {
+        disconnect()
+        await pendingStopTask?.value
+    }
+
     public func quitAppAndDisconnect() async -> StreamError? {
         isStopping = true
         activeTask?.cancel()

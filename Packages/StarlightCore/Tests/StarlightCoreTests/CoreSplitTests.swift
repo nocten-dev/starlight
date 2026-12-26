@@ -77,4 +77,27 @@ final class CoreSplitTests: XCTestCase {
         XCTAssertEqual(StreamSettings.default.videoScaling, .fill)
         #endif
     }
+
+    func testOpenStreamInNewWindowDefaultsOffAndDecodesLegacyPayload() throws {
+        XCTAssertFalse(StreamSettings.default.openStreamInNewWindow)
+
+        var updated = StreamSettings.default
+        updated.openStreamInNewWindow = true
+        let encoded = try JSONEncoder().encode(updated)
+        let roundTripped = try JSONDecoder().decode(StreamSettings.self, from: encoded)
+        XCTAssertTrue(roundTripped.openStreamInNewWindow)
+
+        var raw = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+        raw.removeValue(forKey: "openStreamInNewWindow")
+        let legacyData = try JSONSerialization.data(withJSONObject: raw)
+        let legacyDecoded = try JSONDecoder().decode(StreamSettings.self, from: legacyData)
+        XCTAssertFalse(legacyDecoded.openStreamInNewWindow)
+    }
+
+    @MainActor
+    func testDisconnectAndWaitCompletesCleanlyOnIdleSession() async {
+        let session = MoonlightSession()
+        await session.disconnectAndWait()
+        XCTAssertEqual(session.state, .ended(nil))
+    }
 }
