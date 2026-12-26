@@ -100,4 +100,41 @@ final class HostAddressTests: XCTestCase {
         XCTAssertEqual(info.externalAddress, "203.0.113.9")
         XCTAssertEqual(info.externalPort, 47989)
     }
+
+    func testEndpointsOrderLocalThenManualThenAutomaticExternalAddress() {
+        let rig = Host(
+            name: "Gaming Rig",
+            address: "10.0.0.10",
+            alternateAddresses: [HostAddress(address: "wg.example.dev", port: 47989)],
+            externalAddress: HostAddress(address: "203.0.113.20", port: 47989)
+        )
+        XCTAssertEqual(rig.endpoints.map(\.address), ["10.0.0.10", "wg.example.dev", "203.0.113.20"])
+
+        let lanWithAuto = Host(
+            name: "Gaming Rig",
+            address: "10.0.0.10",
+            externalAddress: HostAddress(address: "203.0.113.20", port: 47989)
+        )
+        XCTAssertEqual(lanWithAuto.endpoints.map(\.address), ["10.0.0.10", "203.0.113.20"])
+        XCTAssertEqual(lanWithAuto.resolvedExternalAddress?.source, .automatic)
+        XCTAssertEqual(lanWithAuto.resolvedExternalAddress?.detailLine, "External: 203.0.113.20 (found automatically)")
+
+        XCTAssertEqual(rig.resolvedExternalAddress?.source, .manual)
+        XCTAssertEqual(rig.resolvedExternalAddress?.detailLine, "External: wg.example.dev (manual)")
+
+        let swapped = lanWithAuto.using(HostAddress(address: "203.0.113.20", port: 47989))
+        XCTAssertEqual(swapped.endpoints.map(\.address), ["203.0.113.20"])
+        XCTAssertNil(swapped.externalAddress)
+    }
+
+    func testAddingSameAddressManuallyPromotesAutomaticExternalToManual() {
+        var rig = Host(
+            name: "Gaming Rig",
+            address: "10.0.0.10",
+            externalAddress: HostAddress(address: "203.0.113.25", port: 47989)
+        )
+        rig.addAlternate(HostAddress(address: "203.0.113.25", port: 47989))
+        XCTAssertEqual(rig.resolvedExternalAddress?.source, .manual)
+        XCTAssertEqual(rig.endpoints.map(\.address), ["10.0.0.10", "203.0.113.25"])
+    }
 }

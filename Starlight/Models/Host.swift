@@ -1,5 +1,32 @@
 import Foundation
 
+enum ExternalAddressSource: String, Codable, Hashable, Sendable {
+    case automatic
+    case manual
+}
+
+struct ResolvedExternalAddress: Equatable, Sendable {
+    let endpoint: HostAddress
+    let source: ExternalAddressSource
+
+    var displayAddress: String {
+        endpoint.port == 47989 ? endpoint.address : "\(endpoint.address):\(endpoint.port)"
+    }
+
+    var sourceLabel: String {
+        switch source {
+        case .manual:
+            return "manual"
+        case .automatic:
+            return "found automatically"
+        }
+    }
+
+    var detailLine: String {
+        "External: \(displayAddress) (\(sourceLabel))"
+    }
+}
+
 struct Host: Identifiable, Codable, Hashable, Sendable {
     var id: UUID
     var name: String
@@ -17,6 +44,8 @@ struct Host: Identifiable, Codable, Hashable, Sendable {
     var currentGameId: Int
     var state: HostReachability
     var alternateAddresses: [HostAddress]
+    var externalAddress: HostAddress?
+    var lastStunLookupAt: Date?
 
     enum HostReachability: String, Codable, Hashable, Sendable {
         case unknown
@@ -40,7 +69,9 @@ struct Host: Identifiable, Codable, Hashable, Sendable {
         isPaired: Bool = false,
         currentGameId: Int = 0,
         state: HostReachability = .unknown,
-        alternateAddresses: [HostAddress] = []
+        alternateAddresses: [HostAddress] = [],
+        externalAddress: HostAddress? = nil,
+        lastStunLookupAt: Date? = nil
     ) {
         self.id = id
         self.name = name
@@ -58,6 +89,8 @@ struct Host: Identifiable, Codable, Hashable, Sendable {
         self.currentGameId = currentGameId
         self.state = state
         self.alternateAddresses = alternateAddresses
+        self.externalAddress = externalAddress
+        self.lastStunLookupAt = lastStunLookupAt
     }
 
     init(from decoder: Decoder) throws {
@@ -78,6 +111,8 @@ struct Host: Identifiable, Codable, Hashable, Sendable {
         currentGameId = try c.decode(Int.self, forKey: .currentGameId)
         state = try c.decode(HostReachability.self, forKey: .state)
         alternateAddresses = try c.decodeIfPresent([HostAddress].self, forKey: .alternateAddresses) ?? []
+        externalAddress = try c.decodeIfPresent(HostAddress.self, forKey: .externalAddress)
+        lastStunLookupAt = try c.decodeIfPresent(Date.self, forKey: .lastStunLookupAt)
     }
 
     var displayAddress: String {
@@ -128,13 +163,31 @@ extension Host {
         HostAddress(address: address, port: httpPort)
     }
 
+    var manualExternalAddress: HostAddress? {
+        ([primaryEndpoint] + alternateAddresses).first { !$0.isLocal }
+    }
+
+    var resolvedExternalAddress: ResolvedExternalAddress? {
+        if let manual = manualExternalAddress {
+            return ResolvedExternalAddress(endpoint: manual, source: .manual)
+        }
+        if let automatic = externalAddress {
+            return ResolvedExternalAddress(endpoint: automatic, source: .automatic)
+        }
+        return nil
+    }
+
     var endpoints: [HostAddress] {
         var seen = Set<String>()
-        var unique: [HostAddress] = []
+        var manualUnique: [HostAddress] = []
         for endpoint in [primaryEndpoint] + alternateAddresses where seen.insert(endpoint.key).inserted {
-            unique.append(endpoint)
+            manualUnique.append(endpoint)
         }
-        return unique.filter(\.isLocal) + unique.filter { !$0.isLocal }
+        var ordered = manualUnique.filter(\.isLocal) + manualUnique.filter { !$0.isLocal }
+        if let externalAddress, seen.insert(externalAddress.key).inserted {
+            ordered.append(externalAddress)
+        }
+        return ordered
     }
 
     func using(_ endpoint: HostAddress) -> Host {
@@ -142,11 +195,13 @@ extension Host {
         copy.address = endpoint.address
         copy.httpPort = endpoint.port
         copy.alternateAddresses = []
+        copy.externalAddress = nil
         return copy
     }
 
     mutating func addAlternate(_ endpoint: HostAddress) {
-        guard !endpoints.contains(where: { $0.key == endpoint.key }) else { return }
+        let existingManual = [primaryEndpoint] + alternateAddresses
+        guard !existingManual.contains(where: { $0.key == endpoint.key }) else { return }
         alternateAddresses.append(endpoint)
     }
 
