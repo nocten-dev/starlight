@@ -48,13 +48,24 @@ enum MacHostMenuPolicy {
 
 @main
 struct StarlightMacApp: App {
+    @NSApplicationDelegateAdaptor(StarlightMacAppDelegate.self) private var appDelegate
     @State private var model = AppModel()
     @State private var streamCommands = MacStreamCommandBridge()
+    @State private var windowCoordinator = MacStreamWindowCoordinator()
+
+    private var libraryCommandsDisabled: Bool {
+        windowCoordinator.showsStreamInMainWindow(hasActiveStream: model.activeStream != nil)
+    }
 
     var body: some Scene {
         WindowGroup {
-            MacRootContentView(model: model, streamCommands: streamCommands)
-                .frame(minWidth: 760, minHeight: 500)
+            MacRootContentView(
+                model: model,
+                streamCommands: streamCommands,
+                windowCoordinator: windowCoordinator,
+                appDelegate: appDelegate
+            )
+            .frame(minWidth: 760, minHeight: 500)
         }
         .defaultSize(width: 1180, height: 760)
         .windowResizability(.contentMinSize)
@@ -64,7 +75,7 @@ struct StarlightMacApp: App {
                     model.isShowingAddHost = true
                 }
                 .keyboardShortcut("n", modifiers: .command)
-                .disabled(streamCommands.isStreaming)
+                .disabled(libraryCommandsDisabled)
             }
 
             CommandMenu("Host") {
@@ -72,7 +83,7 @@ struct StarlightMacApp: App {
                     Task { await model.refreshAllHosts() }
                 }
                 .keyboardShortcut("r", modifiers: .command)
-                .disabled(model.refreshingHosts || streamCommands.isStreaming)
+                .disabled(model.refreshingHosts || libraryCommandsDisabled)
 
                 Divider()
 
@@ -80,18 +91,18 @@ struct StarlightMacApp: App {
                     guard let host = model.selectedHost else { return }
                     Task { await model.wakeHost(host) }
                 }
-                .disabled(!MacHostMenuPolicy.canWake(model.selectedHost) || streamCommands.isStreaming)
+                .disabled(!MacHostMenuPolicy.canWake(model.selectedHost) || libraryCommandsDisabled)
 
                 Button("Pair Host...") {
                     model.pairingTargetHost = model.selectedHost
                 }
-                .disabled(!MacHostMenuPolicy.canPair(model.selectedHost) || streamCommands.isStreaming)
+                .disabled(!MacHostMenuPolicy.canPair(model.selectedHost) || libraryCommandsDisabled)
 
                 Button("Rename Host...") {
                     guard let host = model.selectedHost else { return }
                     model.beginRenameHost(host)
                 }
-                .disabled(model.selectedHost == nil || streamCommands.isStreaming)
+                .disabled(model.selectedHost == nil || libraryCommandsDisabled)
 
                 if MacHostMenuPolicy.canQuitRunningApp(model.selectedHost) {
                     Divider()
@@ -99,7 +110,10 @@ struct StarlightMacApp: App {
                         guard let host = model.selectedHost else { return }
                         Task { await model.quitRunningApp(on: host) }
                     }
-                    .disabled(streamCommands.isStreaming)
+                    .disabled(
+                        libraryCommandsDisabled
+                            || (streamCommands.isStreaming && model.selectedHost?.id == model.activeStream?.host.id)
+                    )
                 }
             }
 
@@ -165,6 +179,23 @@ struct StarlightMacApp: App {
             }
         }
 
+        Window("Stream", id: MacStreamWindowID.stream) {
+            MacStreamWindowView(
+                model: model,
+                streamCommands: streamCommands,
+                windowCoordinator: windowCoordinator,
+                appDelegate: appDelegate
+            )
+            .frame(
+                minWidth: MacStreamWindowPolicy.minimumWindowSize.width,
+                minHeight: MacStreamWindowPolicy.minimumWindowSize.height
+            )
+        }
+        .defaultLaunchBehavior(.suppressed)
+        .restorationBehavior(.disabled)
+        .windowResizability(.contentMinSize)
+        .commandsRemoved()
+
         Settings {
             MacSettingsView(model: model)
         }
@@ -174,8 +205,12 @@ struct StarlightMacApp: App {
 private struct MacRootContentView: View {
     @Bindable var model: AppModel
     @Bindable var streamCommands: MacStreamCommandBridge
+    @Bindable var windowCoordinator: MacStreamWindowCoordinator
+    let appDelegate: StarlightMacAppDelegate
     @Environment(\.displayScale) private var displayScale
     @Environment(\.openURL) private var openURL
+    @Environment(\.openWindow) private var openWindow
+    @Environment(\.dismissWindow) private var dismissWindow
     @State private var columnVisibility: NavigationSplitViewVisibility = .all
     @State private var displayCapabilities = MacDisplayCapabilities.default
     @State private var windowContentSize: CGSize = .zero
@@ -195,22 +230,32 @@ private struct MacRootContentView: View {
 
     var body: some View {
         Group {
-            if let streamContext = model.activeStream {
+            if let streamContext = model.activeStream,
+               windowCoordinator.showsStreamInMainWindow(hasActiveStream: true) {
                 MacStreamView(
                     context: streamContext,
                     model: model,
                     streamCommands: streamCommands,
-                    displayCapabilities: displayCapabilities
+                    displayCapabilities: displayCapabilities,
+                    windowCoordinator: windowCoordinator
                 ) {
-                    model.activeStream = nil
+                    windowCoordinator.clearStream(ifMatches: streamContext.id)
+                    if model.activeStream?.id == streamContext.id {
+                        model.activeStream = nil
+                    }
                 }
+                .id(streamContext.id)
             } else {
                 NavigationSplitView(columnVisibility: $columnVisibility) {
                     MacHostListView(model: model)
                         .navigationSplitViewColumnWidth(min: 220, ideal: 260, max: 320)
                 } detail: {
                     if let host = model.selectedHost {
-                        MacHostDetailView(host: host, model: model)
+                        MacHostDetailView(
+                            host: host,
+                            model: model,
+                            windowCoordinator: windowCoordinator
+                        )
                     } else {
                         ContentUnavailableView {
                             Label("Select a Host", systemImage: "desktopcomputer")
@@ -322,12 +367,32 @@ private struct MacRootContentView: View {
             Text(notice)
         }
         .onAppear {
+            appDelegate.windowCoordinator = windowCoordinator
             #if DEBUG
             model.applyLaunchArguments()
+            if ProcessInfo.processInfo.arguments.contains("-demo-new-window") {
+                model.settings.openStreamInNewWindow = true
+            }
+            #endif
+            windowCoordinator.syncExternalStream(
+                model.activeStream,
+                openInNewWindow: model.settings.openStreamInNewWindow,
+                openStreamWindow: { openWindow(id: MacStreamWindowID.stream) },
+                dismissStreamWindow: { dismissWindow(id: MacStreamWindowID.stream) }
+            )
+            #if DEBUG
             scheduleMacDebugScreenshotIfRequested()
             #endif
             model.startDiscovery()
             Task { await model.refreshAllHosts() }
+        }
+        .onChange(of: model.activeStream?.id) { _, _ in
+            windowCoordinator.syncExternalStream(
+                model.activeStream,
+                openInNewWindow: model.settings.openStreamInNewWindow,
+                openStreamWindow: { openWindow(id: MacStreamWindowID.stream) },
+                dismissStreamWindow: { dismissWindow(id: MacStreamWindowID.stream) }
+            )
         }
     }
 
@@ -359,7 +424,9 @@ private struct MacRootContentView: View {
                 try? await Task.sleep(for: .milliseconds(500))
             }
             try? await Task.sleep(for: .milliseconds(700))
-            let targetWindow = NSApp.windows.first(where: { $0.isVisible && $0.isSheet }) ?? mainWindow
+            let targetWindow = NSApp.windows.first(where: { $0.isVisible && $0.isSheet })
+                ?? windowCoordinator.streamWindow
+                ?? mainWindow
             if let targetWindow, let targetView = targetWindow.contentView {
                 targetView.layoutSubtreeIfNeeded()
 
@@ -369,7 +436,11 @@ private struct MacRootContentView: View {
                     let inspectURL = inspectArg.contains("/")
                         ? URL(fileURLWithPath: inspectArg)
                         : FileManager.default.temporaryDirectory.appendingPathComponent(inspectArg)
-                    let report = Self.inspectWindowTree(targetWindow)
+                    let visibleSummary = NSApp.windows
+                        .filter { $0.isVisible }
+                        .map { "visibleWindow title=\($0.title.debugDescription) frame=\($0.frame) content=\($0.contentView?.bounds.size ?? .zero)" }
+                        .joined(separator: "\n")
+                    let report = visibleSummary + "\n" + Self.inspectWindowTree(targetWindow)
                     try? report.write(to: inspectURL, atomically: true, encoding: .utf8)
                 }
 
@@ -447,4 +518,138 @@ private struct MacRootContentView: View {
         return lines.joined(separator: "\n") + "\n"
     }
     #endif
+}
+
+private struct MacStreamWindowView: View {
+    @Bindable var model: AppModel
+    @Bindable var streamCommands: MacStreamCommandBridge
+    @Bindable var windowCoordinator: MacStreamWindowCoordinator
+    let appDelegate: StarlightMacAppDelegate
+
+    @Environment(\.dismissWindow) private var dismissWindow
+    @State private var displayCapabilities = MacDisplayCapabilities.default
+    @State private var streamWindow: NSWindow?
+    @State private var sizedStreamID: UUID?
+
+    private func prepareWindow(_ window: NSWindow, for context: ActiveStreamContext) {
+        streamWindow = window
+        windowCoordinator.streamWindow = window
+        window.title = "\(context.app.title) · \(context.host.name)"
+
+        let screen = window.screen ?? NSScreen.main
+        if let screen {
+            let caps = MacDisplayCapabilities.from(screen: screen, window: window)
+            if displayCapabilities != caps {
+                displayCapabilities = caps
+            }
+            if sizedStreamID != context.id {
+                let targetPixels = MacStreamWindowPolicy.targetStreamPixelSize(
+                    settings: model.settings,
+                    screenNativePixels: caps.safeArea.nativePixelSize,
+                    screenSafeAreaPixels: caps.safeArea.safeAreaPixelSize
+                )
+                let targetSize = MacStreamWindowPolicy.initialWindowSize(
+                    streamPixelSize: targetPixels,
+                    backingScale: screen.backingScaleFactor,
+                    visibleScreenSize: screen.visibleFrame.size
+                )
+                let shouldCenter = (sizedStreamID == nil)
+                window.resizeStreamContent(to: targetSize, centerOnScreen: shouldCenter)
+                sizedStreamID = context.id
+                displayCapabilities = MacDisplayCapabilities.from(screen: screen, window: window)
+            }
+        } else if sizedStreamID != context.id {
+            sizedStreamID = context.id
+        }
+    }
+
+    var body: some View {
+        Group {
+            if let context = model.activeStream,
+               windowCoordinator.presentation == .separateWindow {
+                if sizedStreamID == context.id {
+                    MacStreamView(
+                        context: context,
+                        model: model,
+                        streamCommands: streamCommands,
+                        displayCapabilities: displayCapabilities,
+                        windowCoordinator: windowCoordinator,
+                        managesWindowTitle: true
+                    ) {
+                        let switching = windowCoordinator.isSwitchingStream
+                        let terminating = windowCoordinator.isTerminating
+                        windowCoordinator.clearStream(ifMatches: context.id)
+                        if model.activeStream?.id == context.id {
+                            model.activeStream = nil
+                        }
+                        if !switching && !terminating {
+                            dismissWindow(id: MacStreamWindowID.stream)
+                        }
+                    }
+                    .id(context.id)
+                } else {
+                    Color.black
+                        .ignoresSafeArea()
+                }
+            } else {
+                Color.black
+                    .ignoresSafeArea()
+            }
+        }
+        .background(
+            MacDisplayCapabilitiesObserver { caps in
+                if displayCapabilities != caps {
+                    displayCapabilities = caps
+                }
+                if model.maxDisplayFPS != caps.maxFPS {
+                    model.maxDisplayFPS = caps.maxFPS
+                }
+                if model.displaySupportsHDR != caps.supportsHDR {
+                    model.displaySupportsHDR = caps.supportsHDR
+                }
+            }
+            .frame(width: 0, height: 0)
+            .allowsHitTesting(false)
+        )
+        .background(
+            MacWindowLookupView { window in
+                streamWindow = window
+                windowCoordinator.streamWindow = window
+                if let context = model.activeStream,
+                   windowCoordinator.presentation == .separateWindow {
+                    prepareWindow(window, for: context)
+                }
+            }
+            .frame(width: 0, height: 0)
+            .allowsHitTesting(false)
+        )
+        .onAppear {
+            appDelegate.windowCoordinator = windowCoordinator
+            if model.activeStream == nil || windowCoordinator.presentation != .separateWindow {
+                if !windowCoordinator.isSwitchingStream {
+                    dismissWindow(id: MacStreamWindowID.stream)
+                }
+            } else if let context = model.activeStream, let window = streamWindow {
+                prepareWindow(window, for: context)
+            }
+        }
+        .onChange(of: model.activeStream?.id) { _, _ in
+            if let context = model.activeStream,
+               windowCoordinator.presentation == .separateWindow {
+                if let window = streamWindow {
+                    prepareWindow(window, for: context)
+                }
+            } else if !windowCoordinator.isSwitchingStream {
+                sizedStreamID = nil
+                dismissWindow(id: MacStreamWindowID.stream)
+            }
+        }
+        .onDisappear {
+            sizedStreamID = nil
+            if windowCoordinator.streamWindow === streamWindow {
+                windowCoordinator.streamWindow = nil
+            }
+            streamWindow = nil
+        }
+    }
 }

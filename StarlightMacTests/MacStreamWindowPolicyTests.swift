@@ -1,3 +1,4 @@
+import AppKit
 import CoreGraphics
 import StarlightCore
 import XCTest
@@ -225,5 +226,183 @@ final class MacStreamWindowPolicyTests: XCTestCase {
         XCTAssertEqual(crossHostBusy.title, "Disconnect Steam and start Cyberpunk 2077?")
         XCTAssertTrue(crossHostBusy.message.contains("Elden Ring"))
         XCTAssertTrue(crossHostBusy.isDestructive)
+    }
+
+    @MainActor
+    func testCoordinatorRoutesAndLatchesPresentationUntilStreamEnds() {
+        let coordinator = MacStreamWindowCoordinator()
+        let host = Host(name: "Desk PC", address: "192.0.2.10", isPaired: true, state: .online)
+        let app = StreamApp(id: 101, title: "Steam")
+        let first = ActiveStreamContext(host: host, app: app, isResume: false)
+
+        var openCount = 0
+        var dismissCount = 0
+
+        coordinator.beginStream(
+            first,
+            openInNewWindow: false,
+            openStreamWindow: { openCount += 1 },
+            dismissStreamWindow: { dismissCount += 1 }
+        )
+        XCTAssertEqual(coordinator.presentation, .mainWindow)
+        XCTAssertTrue(coordinator.showsStreamInMainWindow(hasActiveStream: true))
+        XCTAssertFalse(coordinator.showsLibraryInMainWindow(hasActiveStream: true))
+        XCTAssertEqual(openCount, 0)
+
+        // Changing the setting while streaming does not re-route the already-active stream.
+        coordinator.syncExternalStream(
+            first,
+            openInNewWindow: true,
+            openStreamWindow: { openCount += 1 },
+            dismissStreamWindow: { dismissCount += 1 }
+        )
+        XCTAssertEqual(coordinator.presentation, .mainWindow)
+        XCTAssertEqual(openCount, 0)
+
+        coordinator.clearStream(ifMatches: first.id)
+        XCTAssertNil(coordinator.presentation)
+        XCTAssertTrue(coordinator.showsLibraryInMainWindow(hasActiveStream: false))
+
+        let second = ActiveStreamContext(host: host, app: app, isResume: false)
+        coordinator.beginStream(
+            second,
+            openInNewWindow: true,
+            openStreamWindow: { openCount += 1 },
+            dismissStreamWindow: { dismissCount += 1 }
+        )
+        XCTAssertEqual(coordinator.presentation, .separateWindow)
+        XCTAssertFalse(coordinator.showsStreamInMainWindow(hasActiveStream: true))
+        XCTAssertTrue(coordinator.showsLibraryInMainWindow(hasActiveStream: true))
+        XCTAssertEqual(openCount, 1)
+
+        // Switching to a main-window stream dismisses the separate window.
+        let third = ActiveStreamContext(host: host, app: app, isResume: false)
+        coordinator.beginStream(
+            third,
+            openInNewWindow: false,
+            openStreamWindow: { openCount += 1 },
+            dismissStreamWindow: { dismissCount += 1 }
+        )
+        XCTAssertEqual(coordinator.presentation, .mainWindow)
+        XCTAssertEqual(dismissCount, 1)
+    }
+
+    @MainActor
+    func testCoordinatorTerminationDisconnectsCleanlyAndRespectsTimeout() async {
+        let coordinator = MacStreamWindowCoordinator()
+        let delegate = StarlightMacAppDelegate()
+        delegate.windowCoordinator = coordinator
+        XCTAssertEqual(delegate.applicationShouldTerminate(NSApp), .terminateNow)
+
+        let streamID = UUID()
+        var prepared = false
+        var disconnected = false
+        coordinator.registerSession(
+            streamID: streamID,
+            onPrepareForTermination: { prepared = true },
+            onDisconnectAndWait: { disconnected = true },
+            onQuitAndDisconnect: { nil }
+        )
+        XCTAssertTrue(coordinator.hasActiveSession)
+
+        coordinator.prepareForTermination()
+        XCTAssertTrue(prepared)
+        XCTAssertTrue(coordinator.isTerminating)
+
+        await coordinator.disconnectForTermination(timeout: .seconds(1))
+        XCTAssertTrue(disconnected)
+        XCTAssertFalse(coordinator.hasActiveSession)
+        XCTAssertEqual(delegate.applicationShouldTerminate(NSApp), .terminateNow)
+
+        // A stalled disconnect yields once the timeout elapses instead of hanging quit.
+        let stalledID = UUID()
+        coordinator.registerSession(
+            streamID: stalledID,
+            onPrepareForTermination: {},
+            onDisconnectAndWait: {
+                try? await Task.sleep(for: .seconds(5))
+            },
+            onQuitAndDisconnect: { nil }
+        )
+        let start = ContinuousClock.now
+        await coordinator.disconnectForTermination(timeout: .milliseconds(50))
+        let elapsed = start.duration(to: .now)
+        XCTAssertLessThan(elapsed, .seconds(1))
+        XCTAssertFalse(coordinator.hasActiveSession)
+    }
+
+    @MainActor
+    func testCoordinatorReplacementEndsActiveStreamBeforeStartingNext() async {
+        let suite = "StarlightMacWindowCoordTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        let identityStore = ClientIdentityStore(service: suite)
+        defer {
+            identityStore.deleteAll()
+            defaults.removePersistentDomain(forName: suite)
+        }
+        let model = AppModel(settingsStore: SettingsStore(defaults: defaults), identityStore: identityStore)
+        let host = Host(name: "Desk PC", address: "192.0.2.10", isPaired: true, state: .online)
+        let app = StreamApp(id: 101, title: "Steam")
+        let first = ActiveStreamContext(host: host, app: app, isResume: false)
+        model.activeStream = first
+
+        let coordinator = MacStreamWindowCoordinator()
+        var dismissed = 0
+        coordinator.beginStream(
+            first,
+            openInNewWindow: true,
+            openStreamWindow: {},
+            dismissStreamWindow: { dismissed += 1 }
+        )
+
+        var disconnectCalls = 0
+        var quitCalls = 0
+        coordinator.registerSession(
+            streamID: first.id,
+            onPrepareForTermination: {},
+            onDisconnectAndWait: { disconnectCalls += 1 },
+            onQuitAndDisconnect: {
+                quitCalls += 1
+                return nil
+            }
+        )
+
+        await coordinator.endActiveStreamForReplacement(quitApp: false, model: model)
+        XCTAssertEqual(disconnectCalls, 1)
+        XCTAssertEqual(quitCalls, 0)
+        XCTAssertNil(model.activeStream)
+        XCTAssertTrue(coordinator.isSwitchingStream)
+        // Window stays open while replacement starts so it does not flash closed.
+        XCTAssertEqual(dismissed, 0)
+
+        // Aborted replacement dismisses the separate stream window cleanly.
+        coordinator.finishReplacement(startedNewStream: false) { dismissed += 1 }
+        XCTAssertFalse(coordinator.isSwitchingStream)
+        XCTAssertNil(coordinator.presentation)
+        XCTAssertEqual(dismissed, 1)
+    }
+
+    @MainActor
+    func testStreamWindowResizeAndCloseNotification() {
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 800, height: 600),
+            styleMask: [.titled, .closable, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+
+        window.resizeStreamContent(to: CGSize(width: 960, height: 540), centerOnScreen: false)
+        XCTAssertEqual(window.contentRect(forFrameRect: window.frame).size.width, 960, accuracy: 1)
+        XCTAssertEqual(window.contentRect(forFrameRect: window.frame).size.height, 540, accuracy: 1)
+
+        let adapter = MacStreamWindowAdapter.AdapterView(frame: .zero)
+        var closeCount = 0
+        adapter.onWindowWillClose = { closeCount += 1 }
+        window.contentView?.addSubview(adapter)
+
+        window.close()
+        XCTAssertEqual(closeCount, 1)
+        adapter.restoreWindow()
     }
 }

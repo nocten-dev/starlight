@@ -7,6 +7,8 @@ struct MacStreamView: View {
     @Bindable var model: AppModel
     @Bindable var streamCommands: MacStreamCommandBridge
     let displayCapabilities: MacDisplayCapabilities
+    var windowCoordinator: MacStreamWindowCoordinator? = nil
+    var managesWindowTitle = false
     let onClose: () -> Void
 
     @Environment(\.displayScale) private var displayScale
@@ -26,12 +28,16 @@ struct MacStreamView: View {
         model: AppModel,
         streamCommands: MacStreamCommandBridge,
         displayCapabilities: MacDisplayCapabilities = .default,
+        windowCoordinator: MacStreamWindowCoordinator? = nil,
+        managesWindowTitle: Bool = false,
         onClose: @escaping () -> Void
     ) {
         self.context = context
         self.model = model
         self.streamCommands = streamCommands
         self.displayCapabilities = displayCapabilities
+        self.windowCoordinator = windowCoordinator
+        self.managesWindowTitle = managesWindowTitle
         self.onClose = onClose
         _showStatsOverlay = State(initialValue: model.settings.showStatsOverlay)
     }
@@ -44,7 +50,12 @@ struct MacStreamView: View {
         captureController.isStreamActive = false
         activityGuard.end()
         streamCommands.reset()
+        windowCoordinator?.unregisterSession(streamID: context.id)
         active.disconnect()
+        if !model.demoMode, !(windowCoordinator?.isTerminating ?? false) {
+            let hostID = context.host.id
+            Task { await model.refreshHost(hostID) }
+        }
         onClose()
     }
 
@@ -56,6 +67,7 @@ struct MacStreamView: View {
         captureController.isStreamActive = false
         activityGuard.end()
         streamCommands.reset()
+        windowCoordinator?.unregisterSession(streamID: context.id)
         Task {
             let err = await active.quitAppAndDisconnect()
             if let err {
@@ -74,6 +86,7 @@ struct MacStreamView: View {
         captureController.isStreamActive = false
         activityGuard.end()
         streamCommands.reset()
+        windowCoordinator?.unregisterSession(streamID: context.id)
         active.disconnect()
         Task {
             await model.quitRunningApp(on: context.host)
@@ -102,6 +115,9 @@ struct MacStreamView: View {
     }
 
     private func toggleCapture() {
+        if !captureController.isCaptured {
+            hostWindow?.makeKeyAndOrderFront(nil)
+        }
         let warpPoint: CGPoint? = hostWindow.map { window in
             let mainHeight = CGDisplayBounds(CGMainDisplayID()).height
             return CGPoint(x: window.frame.midX, y: mainHeight - window.frame.midY)
@@ -110,6 +126,7 @@ struct MacStreamView: View {
     }
 
     private func toggleFullScreen() {
+        hostWindow?.makeKeyAndOrderFront(nil)
         hostWindow?.toggleFullScreen(nil)
     }
 
@@ -239,9 +256,22 @@ struct MacStreamView: View {
                 MacStreamWindowAdapter(
                     onWindowReady: { window in
                         hostWindow = window
+                        if managesWindowTitle {
+                            window.title = "\(context.app.title) · \(context.host.name)"
+                        }
                     },
                     onFullScreenChanged: { fullScreen in
                         isFullScreen = fullScreen
+                    },
+                    onWindowWillClose: {
+                        if let active = session {
+                            disconnect(active)
+                        } else if !leaving {
+                            leaving = true
+                            streamCommands.reset()
+                            windowCoordinator?.unregisterSession(streamID: context.id)
+                            onClose()
+                        }
                     }
                 )
                 .frame(width: 0, height: 0)
@@ -259,6 +289,35 @@ struct MacStreamView: View {
                 }
 
                 wireCommands(for: activeSession)
+                windowCoordinator?.registerSession(
+                    streamID: context.id,
+                    onPrepareForTermination: {
+                        leaving = true
+                        captureNoticeTask?.cancel()
+                        captureController.releaseCapture()
+                        captureController.isStreamActive = false
+                        activityGuard.end()
+                        streamCommands.reset()
+                    },
+                    onDisconnectAndWait: {
+                        leaving = true
+                        captureNoticeTask?.cancel()
+                        captureController.releaseCapture()
+                        captureController.isStreamActive = false
+                        activityGuard.end()
+                        streamCommands.reset()
+                        await activeSession.disconnectAndWait()
+                    },
+                    onQuitAndDisconnect: {
+                        leaving = true
+                        captureNoticeTask?.cancel()
+                        captureController.releaseCapture()
+                        captureController.isStreamActive = false
+                        activityGuard.end()
+                        streamCommands.reset()
+                        return await activeSession.quitAppAndDisconnect()
+                    }
+                )
 
                 #if DEBUG
                 if model.demoStream {
@@ -273,13 +332,16 @@ struct MacStreamView: View {
                     let metrics = activeWindowMetrics(proxy: proxy).metrics
                     let sizes = model.streamSizes(for: metrics)
                     model.recordStreamScene(metrics)
+                    let supportsHDR = displayCapabilities.safeArea.screenFrame.width > 0
+                        ? displayCapabilities.supportsHDR
+                        : model.displaySupportsHDR
                     activeSession.start(
                         host: context.host,
                         app: context.app,
                         settings: model.settingsForStream(nativePixels: sizes.pixelSize),
                         nativeSize: sizes.nativeForStream,
                         safeAreaSize: sizes.safePixelSize,
-                        displaySupportsHDR: model.displaySupportsHDR,
+                        displaySupportsHDR: supportsHDR,
                         isResume: context.isResume
                     )
                 }
@@ -308,10 +370,13 @@ struct MacStreamView: View {
                     Task { await model.refreshHost(context.host.id) }
                 }
                 if case .ended(nil) = newState {
+                    guard !leaving else { return }
+                    leaving = true
                     captureNoticeTask?.cancel()
                     captureController.releaseCapture()
                     activityGuard.end()
                     streamCommands.reset()
+                    windowCoordinator?.unregisterSession(streamID: context.id)
                     onClose()
                 }
             }
@@ -320,10 +385,14 @@ struct MacStreamView: View {
                 captureController.releaseCapture()
                 captureController.isStreamActive = false
                 activityGuard.end()
-                streamCommands.reset()
-                if !leaving, let active = session, active.state != .idle {
+                if !leaving {
                     leaving = true
-                    active.disconnect()
+                    streamCommands.reset()
+                    windowCoordinator?.unregisterSession(streamID: context.id)
+                    if let active = session, active.state != .idle {
+                        active.disconnect()
+                    }
+                    onClose()
                 }
             }
         }

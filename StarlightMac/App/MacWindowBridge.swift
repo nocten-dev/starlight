@@ -148,6 +148,20 @@ extension NSWindow {
         let inWindow = contentView.convert(contentView.bounds, to: nil)
         return convertToScreen(inWindow)
     }
+
+    func resizeStreamContent(to targetSize: CGSize, centerOnScreen: Bool) {
+        guard !styleMask.contains(.fullScreen),
+              targetSize.width > 0,
+              targetSize.height > 0 else {
+            return
+        }
+        setContentSize(targetSize)
+        if centerOnScreen, let visible = (screen ?? NSScreen.main)?.visibleFrame {
+            let clampedX = max(visible.minX, min(visible.midX - frame.width / 2, visible.maxX - frame.width))
+            let clampedY = max(visible.minY, min(visible.midY - frame.height / 2, visible.maxY - frame.height))
+            setFrameOrigin(CGPoint(x: clampedX.rounded(), y: clampedY.rounded()))
+        }
+    }
 }
 
 struct MacDisplayCapabilities: Equatable, Sendable {
@@ -298,20 +312,57 @@ struct MacDisplayCapabilitiesObserver: NSViewRepresentable {
     }
 }
 
+struct MacWindowLookupView: NSViewRepresentable {
+    let onWindowReady: (NSWindow) -> Void
+
+    func makeNSView(context: Context) -> LookupView {
+        let view = LookupView()
+        view.onWindowReady = onWindowReady
+        return view
+    }
+
+    func updateNSView(_ nsView: LookupView, context: Context) {
+        nsView.onWindowReady = onWindowReady
+        nsView.reportIfNeeded()
+    }
+
+    final class LookupView: NSView {
+        var onWindowReady: ((NSWindow) -> Void)?
+        private weak var reportedWindow: NSWindow?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            reportIfNeeded()
+        }
+
+        func reportIfNeeded() {
+            guard let window, reportedWindow !== window else { return }
+            reportedWindow = window
+            DispatchQueue.main.async { [weak self, weak window] in
+                guard let self, let window, self.window === window else { return }
+                self.onWindowReady?(window)
+            }
+        }
+    }
+}
+
 struct MacStreamWindowAdapter: NSViewRepresentable {
     let onWindowReady: (NSWindow) -> Void
     let onFullScreenChanged: (Bool) -> Void
+    var onWindowWillClose: (() -> Void)? = nil
 
     func makeNSView(context: Context) -> AdapterView {
         let view = AdapterView()
         view.onWindowReady = onWindowReady
         view.onFullScreenChanged = onFullScreenChanged
+        view.onWindowWillClose = onWindowWillClose
         return view
     }
 
     func updateNSView(_ nsView: AdapterView, context: Context) {
         nsView.onWindowReady = onWindowReady
         nsView.onFullScreenChanged = onFullScreenChanged
+        nsView.onWindowWillClose = onWindowWillClose
         nsView.attachIfNeeded()
     }
 
@@ -322,6 +373,7 @@ struct MacStreamWindowAdapter: NSViewRepresentable {
     final class AdapterView: NSView {
         var onWindowReady: ((NSWindow) -> Void)?
         var onFullScreenChanged: ((Bool) -> Void)?
+        var onWindowWillClose: (() -> Void)?
 
         private weak var configuredWindow: NSWindow?
         private var savedTitleVisibility: NSWindow.TitleVisibility?
@@ -373,7 +425,16 @@ struct MacStreamWindowAdapter: NSViewRepresentable {
                     self?.onFullScreenChanged?(false)
                 }
             }
-            tokens = [enterToken, exitToken]
+            let closeToken = center.addObserver(
+                forName: NSWindow.willCloseNotification,
+                object: window,
+                queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.onWindowWillClose?()
+                }
+            }
+            tokens = [enterToken, exitToken, closeToken]
 
             onFullScreenChanged?(window.styleMask.contains(.fullScreen))
             onWindowReady?(window)

@@ -209,6 +209,7 @@ struct MacSettingsView: View {
             Section("Stream") {
                 Toggle("Optimize Game Settings", isOn: $draft.optimizeGameSettings)
                 Toggle("Show Performance Stats", isOn: $draft.showStatsOverlay)
+                Toggle("Open streams in a new window", isOn: $draft.openStreamInNewWindow)
             }
         }
         .formStyle(.grouped)

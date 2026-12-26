@@ -15,13 +15,25 @@ enum MacLibraryGridMetrics {
 }
 
 struct MacHostDetailView: View {
+    private struct PendingStreamSwitch: Identifiable {
+        let id = UUID()
+        let targetApp: StreamApp
+        let prompt: MacStreamReplacementPrompt
+        let replacesActiveStream: Bool
+        let quitsActiveHostApp: Bool
+        let quitsTargetHostApp: Bool
+    }
+
     let host: Host
     @Bindable var model: AppModel
+    @Bindable var windowCoordinator: MacStreamWindowCoordinator
 
+    @Environment(\.openWindow) private var openWindow
+    @Environment(\.dismissWindow) private var dismissWindow
     @State private var searchText = ""
     @State private var showHiddenApps = false
     @State private var showQuitConfirmation = false
-    @State private var pendingSwitchApp: StreamApp?
+    @State private var pendingSwitch: PendingStreamSwitch?
     @State private var gridWidth: CGFloat = 0
 
     private var allApps: [StreamApp] {
@@ -196,7 +208,7 @@ struct MacHostDetailView: View {
                     case .resumeApp:
                         Button {
                             let target = runningApp ?? StreamApp(id: host.currentGameId, title: "Running App")
-                            model.launchOrResume(host: host, app: target)
+                            select(target)
                         } label: {
                             Label("Resume Running App", systemImage: "play.fill")
                         }
@@ -251,47 +263,115 @@ struct MacHostDetailView: View {
             Text("Quitting closes the current game or desktop session on \(host.name). Any unsaved progress will be lost.")
         }
         .confirmationDialog(
-            switchDialogTitle,
+            pendingSwitch?.prompt.title ?? "",
             isPresented: Binding(
-                get: { pendingSwitchApp != nil },
-                set: { if !$0 { pendingSwitchApp = nil } }
+                get: { pendingSwitch != nil },
+                set: { if !$0 { pendingSwitch = nil } }
             ),
             titleVisibility: .visible,
-            presenting: pendingSwitchApp
-        ) { app in
-            Button("Quit and Start \(app.title)", role: .destructive) {
-                Task { await quitThenLaunch(app) }
+            presenting: pendingSwitch
+        ) { pending in
+            Button(
+                pending.prompt.confirmButtonTitle,
+                role: pending.prompt.isDestructive ? .destructive : nil
+            ) {
+                Task { await confirmSwitch(pending) }
             }
             Button("Cancel", role: .cancel) {}
-        } message: { _ in
-            Text("\(host.name) runs one stream at a time. Quitting closes \(runningTitleText) on \(host.name), and any unsaved progress there will be lost.")
+        } message: { pending in
+            Text(pending.prompt.message)
         }
-    }
-
-    private var runningTitleText: String {
-        MacRunningSessionPolicy.runningTitle(host: host, apps: allApps) ?? "the running app"
-    }
-
-    private var switchDialogTitle: String {
-        guard let app = pendingSwitchApp else { return "" }
-        return "Quit \(runningTitleText) and start \(app.title)?"
     }
 
     private func select(_ app: StreamApp) {
-        switch MacRunningSessionPolicy.decision(host: host, app: app, apps: allApps) {
+        switch MacStreamWindowPolicy.startAction(
+            activeStream: model.activeStream,
+            targetHost: host,
+            targetApp: app,
+            targetApps: allApps
+        ) {
         case .launch, .resume:
-            model.launchOrResume(host: host, app: app)
-        case .switchApps:
-            pendingSwitchApp = app
+            startStream(host: host, app: app)
+        case .focusExistingStream:
+            windowCoordinator.focusStreamWindow {
+                openWindow(id: MacStreamWindowID.stream)
+            }
+        case .confirmSwitchHostApp(let runningTitle):
+            pendingSwitch = PendingStreamSwitch(
+                targetApp: app,
+                prompt: MacStreamReplacementPrompt(
+                    title: "Quit \(runningTitle) and start \(app.title)?",
+                    message: "\(host.name) runs one stream at a time. Quitting closes \(runningTitle) on \(host.name), and any unsaved progress there will be lost.",
+                    confirmButtonTitle: "Quit and Start \(app.title)",
+                    isDestructive: true
+                ),
+                replacesActiveStream: false,
+                quitsActiveHostApp: false,
+                quitsTargetHostApp: true
+            )
+        case .confirmReplaceActiveStream(let activeHostName, let activeAppTitle, let quitsActiveHostApp, let quitsTargetHostApp):
+            let prompt = MacStreamWindowPolicy.replacementPrompt(
+                activeHostName: activeHostName,
+                activeAppTitle: activeAppTitle,
+                targetHostName: host.name,
+                targetAppTitle: app.title,
+                quitsActiveHostApp: quitsActiveHostApp,
+                quitsTargetHostApp: quitsTargetHostApp
+            )
+            pendingSwitch = PendingStreamSwitch(
+                targetApp: app,
+                prompt: prompt,
+                replacesActiveStream: true,
+                quitsActiveHostApp: quitsActiveHostApp,
+                quitsTargetHostApp: quitsTargetHostApp != nil
+            )
         }
     }
 
-    private func quitThenLaunch(_ app: StreamApp) async {
-        await model.quitRunningApp(on: host)
-        await model.refreshHost(host.id)
-        guard let updated = model.hosts.first(where: { $0.id == host.id }),
-              updated.currentGameId == 0 else { return }
-        model.launchOrResume(host: updated, app: app)
+    private func startStream(host: Host, app: StreamApp) {
+        model.launchOrResume(host: host, app: app)
+        guard let active = model.activeStream else { return }
+        windowCoordinator.beginStream(
+            active,
+            openInNewWindow: model.settings.openStreamInNewWindow,
+            openStreamWindow: { openWindow(id: MacStreamWindowID.stream) },
+            dismissStreamWindow: { dismissWindow(id: MacStreamWindowID.stream) }
+        )
+    }
+
+    private func confirmSwitch(_ pending: PendingStreamSwitch) async {
+        var startedNew = false
+        if pending.replacesActiveStream {
+            await windowCoordinator.endActiveStreamForReplacement(
+                quitApp: pending.quitsActiveHostApp,
+                model: model
+            )
+        }
+        defer {
+            if pending.replacesActiveStream {
+                windowCoordinator.finishReplacement(startedNewStream: startedNew) {
+                    dismissWindow(id: MacStreamWindowID.stream)
+                }
+            }
+        }
+
+        if pending.quitsTargetHostApp {
+            await model.quitRunningApp(on: host)
+            await model.refreshHost(host.id)
+        }
+
+        if pending.quitsActiveHostApp || pending.quitsTargetHostApp {
+            guard let updated = model.hosts.first(where: { $0.id == host.id }),
+                  updated.currentGameId == 0 else {
+                return
+            }
+            startStream(host: updated, app: pending.targetApp)
+            startedNew = (model.activeStream != nil)
+        } else {
+            let latest = model.hosts.first(where: { $0.id == host.id }) ?? host
+            startStream(host: latest, app: pending.targetApp)
+            startedNew = (model.activeStream != nil)
+        }
     }
 
     private var runningSessionBanner: some View {
@@ -313,7 +393,7 @@ struct MacHostDetailView: View {
 
             Button {
                 let target = runningApp ?? StreamApp(id: host.currentGameId, title: "Running App")
-                model.launchOrResume(host: host, app: target)
+                select(target)
             } label: {
                 Label("Resume", systemImage: "play.fill")
             }
