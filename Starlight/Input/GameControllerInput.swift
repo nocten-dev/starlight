@@ -285,6 +285,7 @@ final class GameControllerInput: @unchecked Sendable {
         }
         for controller in controllers {
             controller.extendedGamepad?.valueChangedHandler = nil
+            Self.clearExtraHandlers(on: controller)
             if let ds = controller.extendedGamepad as? GCDualSenseGamepad {
                 ds.touchpadPrimary.valueChangedHandler = nil
                 ds.touchpadSecondary.valueChangedHandler = nil
@@ -523,12 +524,26 @@ final class GameControllerInput: @unchecked Sendable {
         if gamepad is GCDualSenseGamepad {
             supportedButtons |= UInt32(TOUCHPAD_FLAG)
         }
+        let extras = ExtraControllerButton.inputs(of: controller.physicalInputProfile)
+        supportedButtons |= ExtraControllerButton.supportedFlags(present: Set(extras.keys))
 
         LiSendControllerArrivalEvent(slot, activeMask, controllerType, supportedButtons, capabilities)
         reportBattery(controller: controller, slot: slot)
 
         gamepad.valueChangedHandler = { [weak self] pad, _ in
-            self?.sendState(pad: pad, slot: slot)
+            self?.sendState(pad: pad, slot: slot, extras: extras)
+        }
+        // paddles and the misc button are not elements of the extended gamepad, so its handler
+        // does not fire for them
+        for input in extras.values.joined() {
+            input.valueChangedHandler = { [weak self, weak gamepad] _, _, _ in
+                guard let self, let gamepad else { return }
+                self.sendState(pad: gamepad, slot: slot, extras: extras)
+            }
+        }
+        // the share button is a system screenshot gesture unless the app takes it
+        for input in extras[.misc] ?? [] {
+            input.preferredSystemGestureState = .disabled
         }
 
         if let dualSense = gamepad as? GCDualSenseGamepad {
@@ -546,6 +561,7 @@ final class GameControllerInput: @unchecked Sendable {
     private func detach(controller: GCController) {
         let key = ObjectIdentifier(controller)
         controller.extendedGamepad?.valueChangedHandler = nil
+        Self.clearExtraHandlers(on: controller)
         if let ds = controller.extendedGamepad as? GCDualSenseGamepad {
             ds.touchpadPrimary.valueChangedHandler = nil
             ds.touchpadSecondary.valueChangedHandler = nil
@@ -649,7 +665,11 @@ final class GameControllerInput: @unchecked Sendable {
         LiSendControllerBatteryEvent(slot, state, percentage)
     }
 
-    private func sendState(pad: GCExtendedGamepad, slot: UInt8) {
+    private func sendState(
+        pad: GCExtendedGamepad,
+        slot: UInt8,
+        extras: [ExtraControllerButton: [GCControllerButtonInput]] = [:]
+    ) {
         lock.lock()
         guard isActive else {
             lock.unlock()
@@ -681,6 +701,7 @@ final class GameControllerInput: @unchecked Sendable {
         if let dualSense = pad as? GCDualSenseGamepad, dualSense.touchpadButton.isPressed {
             flags |= Int32(TOUCHPAD_FLAG)
         }
+        flags |= ExtraControllerButton.flags(pressed: ExtraControllerButton.pressed(in: extras))
 
         // Exit stream button combo (Start + Select + L1 + R1), matching Moonlight iOS.
         let exitMask = Int32(PLAY_FLAG | BACK_FLAG | LB_FLAG | RB_FLAG)
@@ -717,6 +738,13 @@ final class GameControllerInput: @unchecked Sendable {
             abs(Int(leftX)) > 4000 || abs(Int(leftY)) > 4000 ||
             abs(Int(rightX)) > 4000 || abs(Int(rightY)) > 4000 {
             activityCallback?()
+        }
+    }
+
+    private static func clearExtraHandlers(on controller: GCController) {
+        for input in ExtraControllerButton.inputs(of: controller.physicalInputProfile).values.joined() {
+            input.valueChangedHandler = nil
+            input.preferredSystemGestureState = .enabled
         }
     }
 
