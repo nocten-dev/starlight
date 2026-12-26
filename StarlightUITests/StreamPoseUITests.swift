@@ -306,4 +306,70 @@ final class StreamPoseUITests: PoseUITestCase {
         XCTAssertTrue(app.buttons["Show Keyboard"].exists)
         XCTAssertTrue(app.buttons["Disconnect"].exists)
     }
+
+    func testBookSwitcherShowsStatsAndKeyboardAndPreservesPoseAcrossLaptop() throws {
+        try enter(angle: 1.8, portrait: false)
+        let statsButton = app.buttons["deck-mode-stats"].firstMatch
+        XCTAssertTrue(statsButton.waitForExistence(timeout: 5))
+        XCTAssertFalse(statsButton.frame.intersects(video), "book switcher \(statsButton.frame) covered video \(video)")
+
+        statsButton.tap()
+        let statsPanel = app.descendants(matching: .any)["deck-stats-panel"].firstMatch
+        XCTAssertTrue(statsPanel.waitForExistence(timeout: 3))
+        XCTAssertTrue(app.staticTexts["Resolution"].exists)
+        XCTAssertTrue(app.staticTexts["IDR Requests"].exists)
+        XCTAssertFalse(app.buttons["A"].exists)
+        snapshot("job31-book-stats")
+
+        // Rotate to laptop: laptop keeps its own default gamepad while book remembers stats.
+        for orientation in [UIDeviceOrientation.landscapeRight, .portrait, .landscapeLeft] {
+            if window.height > window.width { break }
+            XCUIDevice.shared.orientation = orientation
+            settle(2)
+        }
+        XCTAssertGreaterThan(window.height, window.width)
+        XCTAssertTrue(app.buttons["A"].waitForExistence(timeout: 5))
+        app.buttons["deck-mode-stats"].firstMatch.tap()
+        XCTAssertTrue(statsPanel.waitForExistence(timeout: 3))
+        snapshot("job31-laptop-stats")
+        app.buttons["deck-mode-trackpad"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["Drag to move, tap to click, two fingers to scroll or right click"].waitForExistence(timeout: 3))
+
+        // Rotate back to book: book automatically restores stats.
+        for orientation in [UIDeviceOrientation.portrait, .landscapeLeft, .landscapeRight] {
+            if window.width > window.height { break }
+            XCUIDevice.shared.orientation = orientation
+            settle(2)
+        }
+        XCTAssertGreaterThan(window.width, window.height)
+        XCTAssertTrue(statsPanel.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["A"].exists)
+
+        app.buttons["deck-mode-keyboard"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["Typing goes to the PC"].waitForExistence(timeout: 3))
+        snapshot("job31-book-keyboard")
+    }
+
+    func testTentSwitcherShowsStatsAndKeyboardWhenBarIsRevealed() throws {
+        app.launchArguments += ["-demo-rail", "always"]
+        try enter(angle: 0.5, portrait: false)
+
+        let statsButton = app.buttons["deck-mode-stats"].firstMatch
+        XCTAssertTrue(statsButton.waitForExistence(timeout: 5))
+        XCTAssertFalse(statsButton.frame.intersects(video), "tent switcher \(statsButton.frame) covered video \(video)")
+        XCTAssertFalse(statsButton.frame.intersects(railFrame), "tent switcher \(statsButton.frame) covered rail \(railFrame)")
+
+        statsButton.tap()
+        let statsPanel = app.descendants(matching: .any)["deck-stats-panel"].firstMatch
+        XCTAssertTrue(statsPanel.waitForExistence(timeout: 3))
+        XCTAssertTrue(app.staticTexts["Bitrate"].exists)
+        XCTAssertTrue(app.staticTexts["IDR Requests"].exists)
+        snapshot("job31-tent-stats")
+
+        app.buttons["deck-mode-keyboard"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["Typing goes to the PC"].waitForExistence(timeout: 3))
+
+        app.buttons["deck-mode-none"].firstMatch.tap()
+        XCTAssertTrue(statsPanel.waitForNonExistence(timeout: 3))
+    }
 }
