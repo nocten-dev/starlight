@@ -1,4 +1,5 @@
 import CoreGraphics
+import StarlightCore
 import XCTest
 @testable import Starlight
 
@@ -11,6 +12,7 @@ final class MacPointerModeTests: XCTestCase {
         in view: CGSize,
         videoSize: CGSize? = nil,
         mode: MacPointerMode = .absolute,
+        scalingMode: VideoScalingMode = .fit,
         isFlipped: Bool = false
     ) -> MacPointerPosition? {
         MacPointerPolicy.position(
@@ -18,6 +20,7 @@ final class MacPointerModeTests: XCTestCase {
             in: view,
             videoSize: videoSize ?? video,
             mode: mode,
+            scalingMode: scalingMode,
             isFlipped: isFlipped
         )
     }
@@ -111,5 +114,61 @@ final class MacPointerModeTests: XCTestCase {
         let view = CGSize(width: 1000, height: 500)
         let mapped = position(250, 375, in: view, videoSize: .zero)
         XCTAssertEqual(mapped, MacPointerPosition(x: 250, y: 125, referenceWidth: 1000, referenceHeight: 500))
+    }
+
+    func testFillModeMapsIntoHorizontallyCroppedAreaInTallWindow() {
+        let view = CGSize(width: 1920, height: 1200)
+        let rect = MacPointerPolicy.drawnVideoRect(in: view, videoSize: video, scalingMode: .fill)
+        XCTAssertEqual(rect.height, 1200, accuracy: 0.5)
+        XCTAssertEqual(rect.minY, 0, accuracy: 0.5)
+        XCTAssertLessThan(rect.minX, 0)
+
+        // 16:10 view crops 96 stream pixels off each horizontal edge of a 1920x1080 frame.
+        XCTAssertEqual(position(0, 1200, in: view, scalingMode: .fill), pixel(96, 0))
+        XCTAssertEqual(position(960, 600, in: view, scalingMode: .fill), pixel(960, 540))
+        XCTAssertEqual(position(1920, 0, in: view, scalingMode: .fill), pixel(1824, 1080))
+
+        // Dragging outside the window clamps to the visible cropped edge.
+        XCTAssertEqual(position(-50, 600, in: view, scalingMode: .fill), pixel(96, 540))
+        XCTAssertEqual(position(2000, 600, in: view, scalingMode: .fill), pixel(1824, 540))
+    }
+
+    func testFillModeMapsIntoVerticallyCroppedAreaInWideWindow() {
+        let view = CGSize(width: 2400, height: 1080)
+        let rect = MacPointerPolicy.drawnVideoRect(in: view, videoSize: video, scalingMode: .fill)
+        XCTAssertEqual(rect, CGRect(x: 0, y: -135, width: 2400, height: 1350))
+
+        // 20:9 view crops 108 stream pixels off top and bottom of a 1920x1080 frame.
+        XCTAssertEqual(position(0, 1080, in: view, scalingMode: .fill), pixel(0, 108))
+        XCTAssertEqual(position(1200, 540, in: view, scalingMode: .fill), pixel(960, 540))
+        XCTAssertEqual(position(2400, 0, in: view, scalingMode: .fill), pixel(1920, 972))
+
+        XCTAssertEqual(position(1200, 1200, in: view, scalingMode: .fill), pixel(960, 108))
+        XCTAssertEqual(position(1200, -100, in: view, scalingMode: .fill), pixel(960, 972))
+    }
+
+    func testStretchModeMapsWholeWindowToFullStream() {
+        let view = CGSize(width: 1920, height: 1200)
+        let rect = MacPointerPolicy.drawnVideoRect(in: view, videoSize: video, scalingMode: .stretch)
+        XCTAssertEqual(rect, CGRect(x: 0, y: 0, width: 1920, height: 1200))
+
+        XCTAssertEqual(position(0, 1200, in: view, scalingMode: .stretch), pixel(0, 0))
+        XCTAssertEqual(position(480, 900, in: view, scalingMode: .stretch), pixel(480, 270))
+        XCTAssertEqual(position(960, 600, in: view, scalingMode: .stretch), pixel(960, 540))
+        XCTAssertEqual(position(1920, 0, in: view, scalingMode: .stretch), pixel(1920, 1080))
+        XCTAssertEqual(position(-20, 1300, in: view, scalingMode: .stretch), pixel(0, 0))
+        XCTAssertEqual(position(2000, -20, in: view, scalingMode: .stretch), pixel(1920, 1080))
+    }
+
+    func testIsOverPictureCoversWholeWindowInFillAndStretchAndRejectsOutside() {
+        let view = CGSize(width: 1920, height: 1200)
+        for mode in [VideoScalingMode.fill, .stretch] {
+            XCTAssertTrue(MacPointerPolicy.isOverPicture(CGPoint(x: 960, y: 20), in: view, videoSize: video, scalingMode: mode))
+            XCTAssertTrue(MacPointerPolicy.isOverPicture(CGPoint(x: 960, y: 1180), in: view, videoSize: video, scalingMode: mode))
+            XCTAssertFalse(MacPointerPolicy.isOverPicture(CGPoint(x: -10, y: 600), in: view, videoSize: video, scalingMode: mode))
+            XCTAssertFalse(MacPointerPolicy.isOverPicture(CGPoint(x: 1930, y: 600), in: view, videoSize: video, scalingMode: mode))
+            XCTAssertFalse(MacPointerPolicy.isOverPicture(CGPoint(x: 960, y: -10), in: view, videoSize: video, scalingMode: mode))
+            XCTAssertFalse(MacPointerPolicy.isOverPicture(CGPoint(x: 960, y: 1210), in: view, videoSize: video, scalingMode: mode))
+        }
     }
 }

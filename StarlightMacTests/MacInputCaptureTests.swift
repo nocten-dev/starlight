@@ -312,4 +312,32 @@ final class MacInputCaptureTests: XCTestCase {
         controller.enterCapture()
         XCTAssertEqual(sink.buttons.last, .init(action: CChar(BUTTON_ACTION_RELEASE), button: BUTTON_MIDDLE))
     }
+
+    @MainActor
+    func testAbsolutePointerInFillAndStretchFollowsScalingMode() {
+        let sink = RecordingInputSink()
+        let cursor = RecordingCursorDriver()
+        let controller = MacInputCaptureController(sink: sink, cursorDriver: cursor)
+        controller.isStreamActive = true
+        let view = CGSize(width: 1920, height: 1200)
+        let video = CGSize(width: 1920, height: 1080)
+
+        // Top strip y=1180 is a letterbox bar in fit, but active picture in fill and stretch.
+        XCTAssertFalse(controller.handleAbsoluteMouseButton(buttonNumber: 0, pressed: true, at: CGPoint(x: 0, y: 1180), in: view, videoSize: video, scalingMode: .fit))
+
+        XCTAssertTrue(controller.handleAbsoluteMouseButton(buttonNumber: 0, pressed: true, at: CGPoint(x: 0, y: 1200), in: view, videoSize: video, scalingMode: .fill))
+        XCTAssertTrue(controller.handleAbsoluteMouseButton(buttonNumber: 0, pressed: false, at: CGPoint(x: 1920, y: 0), in: view, videoSize: video, scalingMode: .fill))
+        XCTAssertTrue(controller.handleAbsoluteScroll(deltaX: 0, deltaY: 1, precise: false, at: CGPoint(x: 960, y: 20), in: view, videoSize: video, scalingMode: .fill))
+
+        XCTAssertTrue(controller.handleAbsoluteMouseButton(buttonNumber: 1, pressed: true, at: CGPoint(x: 480, y: 900), in: view, videoSize: video, scalingMode: .stretch))
+        XCTAssertTrue(controller.handleAbsoluteMouseButton(buttonNumber: 1, pressed: false, at: CGPoint(x: 480, y: 900), in: view, videoSize: video, scalingMode: .stretch))
+
+        XCTAssertEqual(sink.positions, [
+            MacPointerPosition(x: 96, y: 0, referenceWidth: 1920, referenceHeight: 1080),
+            MacPointerPosition(x: 1824, y: 1080, referenceWidth: 1920, referenceHeight: 1080),
+            MacPointerPosition(x: 480, y: 270, referenceWidth: 1920, referenceHeight: 1080),
+            MacPointerPosition(x: 480, y: 270, referenceWidth: 1920, referenceHeight: 1080)
+        ])
+        XCTAssertEqual(sink.scrolls.count, 1)
+    }
 }

@@ -1,21 +1,25 @@
 import AppKit
 import CoreGraphics
+import StarlightCore
 import SwiftUI
 
 struct MacStreamCaptureView: NSViewRepresentable {
     let controller: MacInputCaptureController
     let videoSize: CGSize
+    var scalingMode: VideoScalingMode = .fit
 
     func makeNSView(context: Context) -> MacInputCaptureHostView {
         let view = MacInputCaptureHostView(frame: .zero)
         view.controller = controller
         view.videoSize = videoSize
+        view.scalingMode = scalingMode
         return view
     }
 
     func updateNSView(_ nsView: MacInputCaptureHostView, context: Context) {
         nsView.controller = controller
         nsView.videoSize = videoSize
+        nsView.scalingMode = scalingMode
     }
 
     static func dismantleNSView(_ nsView: MacInputCaptureHostView, coordinator: ()) {
@@ -26,6 +30,7 @@ struct MacStreamCaptureView: NSViewRepresentable {
 final class MacInputCaptureHostView: NSView {
     var controller: MacInputCaptureController?
     var videoSize: CGSize = .zero
+    var scalingMode: VideoScalingMode = .fit
 
     private var pointerTrackingArea: NSTrackingArea?
     nonisolated(unsafe) private var eventMonitor: Any?
@@ -130,7 +135,9 @@ final class MacInputCaptureHostView: NSView {
             at: point,
             in: bounds.size,
             videoSize: videoSize,
-            isWindowKey: window?.isKeyWindow ?? false
+            scalingMode: scalingMode,
+            isWindowKey: window?.isKeyWindow ?? false,
+            isFlipped: isFlipped
         )
         if !handled {
             super.scrollWheel(with: event)
@@ -144,6 +151,7 @@ final class MacInputCaptureHostView: NSView {
             point: point,
             in: bounds.size,
             videoSize: videoSize,
+            scalingMode: scalingMode,
             isWindowKey: window?.isKeyWindow ?? false,
             isFlipped: isFlipped
         )
@@ -158,6 +166,7 @@ final class MacInputCaptureHostView: NSView {
             at: point,
             in: bounds.size,
             videoSize: videoSize,
+            scalingMode: scalingMode,
             isWindowKey: window?.isKeyWindow ?? false,
             isFlipped: isFlipped
         )

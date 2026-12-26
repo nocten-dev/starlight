@@ -1,4 +1,5 @@
 import CoreGraphics
+import StarlightCore
 
 enum MacPointerMode: Equatable, Sendable {
     case inactive
@@ -19,24 +20,37 @@ enum MacPointerPolicy {
         return isCaptured ? .relative : .absolute
     }
 
-    static func drawnVideoRect(in viewSize: CGSize, videoSize: CGSize) -> CGRect {
+    static func drawnVideoRect(
+        in viewSize: CGSize,
+        videoSize: CGSize,
+        scalingMode: VideoScalingMode = .fit
+    ) -> CGRect {
         guard viewSize.width > 1, viewSize.height > 1 else { return .zero }
         guard videoSize.width > 1, videoSize.height > 1 else {
             return CGRect(origin: .zero, size: viewSize)
         }
-        return MacStreamVideoFrame.fittedRect(
+        return MacStreamVideoFrame.drawnRect(
             in: viewSize,
-            videoAspect: videoSize.width / videoSize.height
+            videoAspect: videoSize.width / videoSize.height,
+            scalingMode: scalingMode
         )
     }
 
-    static func isOverPicture(_ point: CGPoint, in viewSize: CGSize, videoSize: CGSize) -> Bool {
-        let drawn = drawnVideoRect(in: viewSize, videoSize: videoSize)
-        guard drawn.width > 0, drawn.height > 0 else { return false }
-        return point.x >= drawn.minX
-            && point.x <= drawn.maxX
-            && point.y >= drawn.minY
-            && point.y <= drawn.maxY
+    static func isOverPicture(
+        _ point: CGPoint,
+        in viewSize: CGSize,
+        videoSize: CGSize,
+        scalingMode: VideoScalingMode = .fit,
+        isFlipped: Bool = false
+    ) -> Bool {
+        let drawn = drawnVideoRect(in: viewSize, videoSize: videoSize, scalingMode: scalingMode)
+        let visible = drawn.intersection(CGRect(origin: .zero, size: viewSize))
+        guard !visible.isNull, visible.width > 0, visible.height > 0 else { return false }
+        let topLeftY = isFlipped ? point.y : (viewSize.height - point.y)
+        return point.x >= visible.minX
+            && point.x <= visible.maxX
+            && topLeftY >= visible.minY
+            && topLeftY <= visible.maxY
     }
 
     // AppKit NSView defaults to a bottom-left origin; Limelight expects top-left stream coordinates.
@@ -45,16 +59,17 @@ enum MacPointerPolicy {
         in viewSize: CGSize,
         videoSize: CGSize,
         mode: MacPointerMode,
+        scalingMode: VideoScalingMode = .fit,
         isFlipped: Bool = false
     ) -> MacPointerPosition? {
         guard mode == .absolute else { return nil }
         guard viewSize.width > 1, viewSize.height > 1 else { return nil }
 
         let topLeftY = isFlipped ? point.y : (viewSize.height - point.y)
+        let clampedX = max(0, min(viewSize.width, point.x))
+        let clampedY = max(0, min(viewSize.height, topLeftY))
 
         guard videoSize.width > 1, videoSize.height > 1 else {
-            let clampedX = max(0, min(viewSize.width, point.x))
-            let clampedY = max(0, min(viewSize.height, topLeftY))
             return MacPointerPosition(
                 x: Int16(clamping: Int(clampedX.rounded())),
                 y: Int16(clamping: Int(clampedY.rounded())),
@@ -63,11 +78,11 @@ enum MacPointerPolicy {
             )
         }
 
-        let drawn = drawnVideoRect(in: viewSize, videoSize: videoSize)
+        let drawn = drawnVideoRect(in: viewSize, videoSize: videoSize, scalingMode: scalingMode)
         guard drawn.width > 0, drawn.height > 0 else { return nil }
 
-        let normX = max(0, min(1, (point.x - drawn.minX) / drawn.width))
-        let normY = max(0, min(1, (topLeftY - drawn.minY) / drawn.height))
+        let normX = max(0, min(1, (clampedX - drawn.minX) / drawn.width))
+        let normY = max(0, min(1, (clampedY - drawn.minY) / drawn.height))
         let refW = max(1, Int(videoSize.width.rounded()))
         let refH = max(1, Int(videoSize.height.rounded()))
         let mappedX = Int((normX * CGFloat(refW)).rounded())

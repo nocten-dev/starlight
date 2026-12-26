@@ -66,7 +66,7 @@ struct MacSettingsView: View {
                 .padding(.vertical, 12)
             }
         }
-        .frame(width: 540, height: showsDoneButton ? 520 : 470)
+        .frame(width: 540, height: showsDoneButton ? 555 : 505)
         .onChange(of: draft) { _, updated in
             model.updateSettings(updated)
         }
@@ -162,6 +162,12 @@ struct MacSettingsView: View {
 
                 Picker("Frame Pacing", selection: $draft.framePacing) {
                     ForEach(FramePacingMode.allCases) { mode in
+                        Text(mode.title).tag(mode)
+                    }
+                }
+
+                Picker("Video Scaling", selection: $draft.videoScaling) {
+                    ForEach(VideoScalingMode.allCases) { mode in
                         Text(mode.title).tag(mode)
                     }
                 }

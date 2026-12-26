@@ -95,6 +95,46 @@ final class MacAppTests: XCTestCase {
         XCTAssertEqual(MacStreamVideoFrame.fittedRect(in: .zero, videoAspect: 16.0 / 9.0), .zero)
     }
 
+    func testStreamVideoFrameDrawnRectCoversFitFillAndStretch() {
+        let aspect: CGFloat = 16.0 / 9.0
+
+        let tallContainer = CGSize(width: 1920, height: 1200)
+        let fitTall = MacStreamVideoFrame.drawnRect(in: tallContainer, videoAspect: aspect, scalingMode: .fit)
+        XCTAssertEqual(fitTall.minX, 0, accuracy: 0.5)
+        XCTAssertEqual(fitTall.minY, 60, accuracy: 0.5)
+        XCTAssertEqual(fitTall.width, 1920, accuracy: 0.5)
+        XCTAssertEqual(fitTall.height, 1080, accuracy: 0.5)
+
+        let fillTall = MacStreamVideoFrame.drawnRect(in: tallContainer, videoAspect: aspect, scalingMode: .fill)
+        let expectedFillWidth = 1200 * aspect
+        XCTAssertEqual(fillTall.width, expectedFillWidth, accuracy: 0.5)
+        XCTAssertEqual(fillTall.height, 1200, accuracy: 0.5)
+        XCTAssertEqual(fillTall.minX, (1920 - expectedFillWidth) / 2, accuracy: 0.5)
+        XCTAssertEqual(fillTall.minY, 0, accuracy: 0.5)
+
+        let stretchTall = MacStreamVideoFrame.drawnRect(in: tallContainer, videoAspect: aspect, scalingMode: .stretch)
+        XCTAssertEqual(stretchTall, CGRect(x: 0, y: 0, width: 1920, height: 1200))
+
+        let wideContainer = CGSize(width: 2400, height: 1080)
+        let fillWide = MacStreamVideoFrame.drawnRect(in: wideContainer, videoAspect: aspect, scalingMode: .fill)
+        XCTAssertEqual(fillWide.minX, 0, accuracy: 0.5)
+        XCTAssertEqual(fillWide.minY, -135, accuracy: 0.5)
+        XCTAssertEqual(fillWide.width, 2400, accuracy: 0.5)
+        XCTAssertEqual(fillWide.height, 1350, accuracy: 0.5)
+
+        let stretchWide = MacStreamVideoFrame.drawnRect(in: wideContainer, videoAspect: aspect, scalingMode: .stretch)
+        XCTAssertEqual(stretchWide, CGRect(x: 0, y: 0, width: 2400, height: 1080))
+
+        XCTAssertEqual(MacStreamVideoFrame.drawnRect(in: .zero, videoAspect: aspect, scalingMode: .fill), .zero)
+        XCTAssertEqual(MacStreamVideoFrame.drawnRect(in: tallContainer, videoAspect: 0, scalingMode: .stretch), .zero)
+    }
+
+    func testStreamVideoFrameGravityMatchesScalingMode() {
+        XCTAssertEqual(MacStreamVideoFrame.videoGravity(for: .fit), .resizeAspect)
+        XCTAssertEqual(MacStreamVideoFrame.videoGravity(for: .fill), .resizeAspectFill)
+        XCTAssertEqual(MacStreamVideoFrame.videoGravity(for: .stretch), .resize)
+    }
+
     @MainActor
     func testSampleBufferHostViewUsesAspectFitDisplayLayer() {
         let view = MacSampleBufferHostView(frame: CGRect(x: 0, y: 0, width: 640, height: 360))

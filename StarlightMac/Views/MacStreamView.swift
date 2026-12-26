@@ -143,20 +143,23 @@ struct MacStreamView: View {
                         )
                         : nil
 
-                    MacVideoDisplayView { layer in
+                    MacVideoDisplayView(scalingMode: model.settings.videoScaling) { layer in
                         active.attach(displayLayer: layer)
                     }
                     .ignoresSafeArea()
 
                     #if DEBUG
                     if model.demoStream {
-                        let fitted = MacStreamVideoFrame.fittedRect(
+                        let drawn = MacStreamVideoFrame.drawnRect(
                             in: proxy.size,
-                            videoAspect: videoAspect(active)
+                            videoAspect: videoAspect(active),
+                            scalingMode: model.settings.videoScaling
                         )
                         MacDemoVideoCard()
-                            .frame(width: fitted.width, height: fitted.height)
-                            .position(x: fitted.midX, y: fitted.midY)
+                            .frame(width: drawn.width, height: drawn.height)
+                            .position(x: drawn.midX, y: drawn.midY)
+                            .frame(width: proxy.size.width, height: proxy.size.height)
+                            .clipped()
                             .allowsHitTesting(false)
                     }
                     #endif
@@ -166,7 +169,8 @@ struct MacStreamView: View {
                         videoSize: CGSize(
                             width: max(active.stats.width, 0),
                             height: max(active.stats.height, 0)
-                        )
+                        ),
+                        scalingMode: model.settings.videoScaling
                     )
                         .ignoresSafeArea()
 

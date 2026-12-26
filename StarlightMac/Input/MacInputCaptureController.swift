@@ -255,6 +255,7 @@ final class MacInputCaptureController {
         point: CGPoint,
         in viewSize: CGSize,
         videoSize: CGSize,
+        scalingMode: VideoScalingMode = .fit,
         isWindowKey: Bool = true,
         isFlipped: Bool = false
     ) -> Bool {
@@ -263,6 +264,7 @@ final class MacInputCaptureController {
             in: viewSize,
             videoSize: videoSize,
             mode: pointerMode(isWindowKey: isWindowKey),
+            scalingMode: scalingMode,
             isFlipped: isFlipped
         ) else {
             return false
@@ -282,6 +284,7 @@ final class MacInputCaptureController {
         at point: CGPoint,
         in viewSize: CGSize,
         videoSize: CGSize,
+        scalingMode: VideoScalingMode = .fit,
         isWindowKey: Bool = true,
         isFlipped: Bool = false
     ) -> Bool {
@@ -292,12 +295,19 @@ final class MacInputCaptureController {
         }
 
         if pressed {
-            guard MacPointerPolicy.isOverPicture(point, in: viewSize, videoSize: videoSize),
+            guard MacPointerPolicy.isOverPicture(
+                point,
+                in: viewSize,
+                videoSize: videoSize,
+                scalingMode: scalingMode,
+                isFlipped: isFlipped
+            ),
                   let mapped = MacPointerPolicy.position(
                       of: point,
                       in: viewSize,
                       videoSize: videoSize,
                       mode: mode,
+                      scalingMode: scalingMode,
                       isFlipped: isFlipped
                   ) else {
                 return false
@@ -322,6 +332,7 @@ final class MacInputCaptureController {
             in: viewSize,
             videoSize: videoSize,
             mode: mode,
+            scalingMode: scalingMode,
             isFlipped: isFlipped
         ) {
             sink.sendMousePosition(
@@ -342,10 +353,18 @@ final class MacInputCaptureController {
         at point: CGPoint,
         in viewSize: CGSize,
         videoSize: CGSize,
-        isWindowKey: Bool = true
+        scalingMode: VideoScalingMode = .fit,
+        isWindowKey: Bool = true,
+        isFlipped: Bool = false
     ) -> Bool {
         guard pointerMode(isWindowKey: isWindowKey) == .absolute,
-              MacPointerPolicy.isOverPicture(point, in: viewSize, videoSize: videoSize) else {
+              MacPointerPolicy.isOverPicture(
+                  point,
+                  in: viewSize,
+                  videoSize: videoSize,
+                  scalingMode: scalingMode,
+                  isFlipped: isFlipped
+              ) else {
             return false
         }
         sendScroll(deltaX: deltaX, deltaY: deltaY, precise: precise)
