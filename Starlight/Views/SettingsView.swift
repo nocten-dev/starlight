@@ -149,6 +149,15 @@ struct SettingsView: View {
                 }
 
                 Section {
+                    Toggle("Sync with iCloud", isOn: $draft.iCloudSyncEnabled)
+                        .accessibilityIdentifier("icloud-sync-toggle")
+                } header: {
+                    Text("iCloud")
+                } footer: {
+                    Text("Syncs your PCs, pairing state, and general settings across your devices; display and control layouts stay local.")
+                }
+
+                Section {
                     Toggle("Optimize Game Settings", isOn: $draft.optimizeGameSettings)
                     Toggle("Show Performance Stats", isOn: $draft.showStatsOverlay)
 
@@ -194,6 +203,11 @@ struct SettingsView: View {
             }
             .onChange(of: draft) { _, updated in
                 model.updateSettings(updated)
+            }
+            .onChange(of: model.settings) { _, latest in
+                if draft != latest {
+                    draft = latest
+                }
             }
             .fullScreenCover(isPresented: $isEditingControls) {
                 SettingsControlsEditorView(model: model, settings: $draft)

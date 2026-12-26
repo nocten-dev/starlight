@@ -321,6 +321,7 @@ private struct RootContentView: View {
                 #if DEBUG
                 model.applyLaunchArguments()
                 #endif
+                model.startCloudSync()
                 model.startDiscovery()
                 Task { await model.refreshAllHosts() }
             }

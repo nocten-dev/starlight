@@ -356,4 +356,96 @@ final class CloudSyncTests: XCTestCase {
         let decoded = try JSONDecoder().decode(StreamSettings.self, from: Data(json.utf8))
         XCTAssertTrue(decoded.iCloudSyncEnabled)
     }
+
+    @MainActor
+    func testAppModelSyncsPairedHostRenameDeleteAndRespectsSyncToggle() throws {
+        let (defaultsPhone, suitePhone) = makeDefaults()
+        let (defaultsPad, suitePad) = makeDefaults()
+        let service = "com.patrickhere.starlight.model.\(UUID().uuidString)"
+        let sharedIdentity = ClientIdentityStore(service: service)
+        defer {
+            defaultsPhone.removePersistentDomain(forName: suitePhone)
+            defaultsPad.removePersistentDomain(forName: suitePad)
+            sharedIdentity.deleteAll()
+        }
+
+        _ = try sharedIdentity.loadOrCreate()
+        let sharedKVS = FakeCloudKeyValueBacking()
+
+        let phone = AppModel(
+            settingsStore: SettingsStore(defaults: defaultsPhone),
+            identityStore: sharedIdentity,
+            cloudBacking: sharedKVS
+        )
+        let ipad = AppModel(
+            settingsStore: SettingsStore(defaults: defaultsPad),
+            identityStore: sharedIdentity,
+            isPadDevice: true,
+            cloudBacking: sharedKVS
+        )
+
+        var padInitial = ipad.settings
+        padInitial.resolution = .p1080
+        padInitial.videoScaling = .fit
+        ipad.updateSettings(padInitial)
+
+        var host = Host(name: "Gaming PC", address: "10.0.0.77")
+        phone.saveOrUpdateHost(host)
+        let info = ServerInfo(
+            hostname: "Gaming PC",
+            appVersion: "7.1.431.-1",
+            gfeVersion: "3.23.0.74",
+            uniqueId: "PC-UID-77",
+            macAddress: "AA:BB:CC:DD:EE:77",
+            pairStatus: true,
+            currentGameId: 0,
+            httpsPort: 47984,
+            externalPort: nil,
+            externalAddress: nil,
+            state: "SUNSHINE_SERVER_FREE",
+            serverCodecModeSupport: Int(SCM_H264 | SCM_HEVC),
+            maxLumaPixelsHEVC: 0
+        )
+        phone.completePairing(
+            for: host.id,
+            outcome: PairingOutcome(
+                serverInfo: info,
+                serverCertPEM: "-----BEGIN CERTIFICATE-----\nPINNED\n-----END CERTIFICATE-----"
+            )
+        )
+
+        var phoneSettings = phone.settings
+        phoneSettings.enableHDR = true
+        phoneSettings.codec = .hevc
+        phoneSettings.resolution = .p4k
+        phone.updateSettings(phoneSettings)
+
+        ipad.syncWithCloud()
+        XCTAssertEqual(ipad.hosts.count, 1)
+        XCTAssertEqual(ipad.hosts[0].id, host.id)
+        XCTAssertTrue(ipad.hosts[0].isPaired)
+        XCTAssertEqual(ipad.hosts[0].serverCertPEM, "-----BEGIN CERTIFICATE-----\nPINNED\n-----END CERTIFICATE-----")
+        XCTAssertTrue(ipad.settings.enableHDR)
+        XCTAssertEqual(ipad.settings.codec, .hevc)
+        XCTAssertEqual(ipad.settings.resolution, .p1080)
+        XCTAssertEqual(ipad.settings.videoScaling, .fit)
+
+        phone.renameHost(host.id, to: "Office Rig")
+        ipad.syncWithCloud()
+        XCTAssertEqual(ipad.hosts[0].name, "Office Rig")
+
+        var padOff = ipad.settings
+        padOff.iCloudSyncEnabled = false
+        ipad.updateSettings(padOff)
+
+        host = phone.hosts[0]
+        phone.removeHost(host)
+        ipad.syncWithCloud()
+        XCTAssertEqual(ipad.hosts.count, 1)
+
+        var padOn = ipad.settings
+        padOn.iCloudSyncEnabled = true
+        ipad.updateSettings(padOn)
+        XCTAssertTrue(ipad.hosts.isEmpty)
+    }
 }
