@@ -612,6 +612,7 @@ public final class SettingsStore: @unchecked Sendable {
     public static let settingsKey = "starlight.streamSettings.v2"
     public static let hostsKey = "starlight.hosts.v1"
     public static let hiddenAppsKey = "starlight.hiddenApps.v1"
+    public static let cachedAppsKey = "starlight.cachedApps.v1"
     public static let scenesKey = "starlight.measuredScenes.v2"
 
     private let defaults: UserDefaults
@@ -696,6 +697,30 @@ public final class SettingsStore: @unchecked Sendable {
         }
         if let data = try? JSONEncoder().encode(raw) {
             defaults.set(data, forKey: Self.hiddenAppsKey)
+        }
+    }
+
+    public func loadCachedApps() -> [UUID: [StreamApp]] {
+        guard let data = defaults.data(forKey: Self.cachedAppsKey),
+              let raw = try? JSONDecoder().decode([String: [StreamApp]].self, from: data) else {
+            return [:]
+        }
+        var mapped: [UUID: [StreamApp]] = [:]
+        for (key, apps) in raw {
+            if let uuid = UUID(uuidString: key) {
+                mapped[uuid] = apps
+            }
+        }
+        return mapped
+    }
+
+    public func saveCachedApps(_ appsByHostID: [UUID: [StreamApp]]) {
+        var raw: [String: [StreamApp]] = [:]
+        for (uuid, apps) in appsByHostID where !apps.isEmpty {
+            raw[uuid.uuidString] = apps
+        }
+        if let data = try? JSONEncoder().encode(raw) {
+            defaults.set(data, forKey: Self.cachedAppsKey)
         }
     }
 }

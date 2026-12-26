@@ -1,3 +1,4 @@
+import AppIntents
 import AppKit
 import StarlightCore
 import SwiftUI
@@ -49,9 +50,15 @@ enum MacHostMenuPolicy {
 @main
 struct StarlightMacApp: App {
     @NSApplicationDelegateAdaptor(StarlightMacAppDelegate.self) private var appDelegate
-    @State private var model = AppModel()
+    @State private var model: AppModel
     @State private var streamCommands = MacStreamCommandBridge()
     @State private var windowCoordinator = MacStreamWindowCoordinator()
+
+    init() {
+        let appModel = AppModel()
+        _model = State(initialValue: appModel)
+        AppDependencyManager.shared.add(dependency: appModel)
+    }
 
     private var libraryCommandsDisabled: Bool {
         windowCoordinator.showsStreamInMainWindow(hasActiveStream: model.activeStream != nil)
@@ -366,6 +373,10 @@ private struct MacRootContentView: View {
         } message: { notice in
             Text(notice)
         }
+        .modifier(MacRouteDialogsModifier(model: model, onConfirmReplacement: confirmRouteReplacement))
+        .onOpenURL { url in
+            Task { await model.handleOpenURL(url) }
+        }
         .onAppear {
             appDelegate.windowCoordinator = windowCoordinator
             #if DEBUG
@@ -389,6 +400,42 @@ private struct MacRootContentView: View {
         .onChange(of: model.activeStream?.id) { _, _ in
             windowCoordinator.syncExternalStream(
                 model.activeStream,
+                openInNewWindow: model.settings.openStreamInNewWindow,
+                openStreamWindow: { openWindow(id: MacStreamWindowID.stream) },
+                dismissStreamWindow: { dismissWindow(id: MacStreamWindowID.stream) }
+            )
+        }
+    }
+
+    private func confirmRouteReplacement(_ pending: PendingRouteReplacement) async {
+        model.pendingRouteReplacement = nil
+        var startedNew = false
+        await windowCoordinator.endActiveStreamForReplacement(
+            quitApp: pending.quitsActiveHostApp,
+            model: model
+        )
+        defer {
+            windowCoordinator.finishReplacement(
+                startedNewStream: startedNew,
+                dismissStreamWindow: { dismissWindow(id: MacStreamWindowID.stream) }
+            )
+        }
+        if pending.quitsTargetHostAppTitle != nil {
+            await model.quitRunningApp(on: pending.targetHost)
+            await model.refreshHost(pending.targetHost.id)
+        }
+        guard let latestHost = model.hosts.first(where: { $0.id == pending.targetHost.id }) else { return }
+        if (pending.quitsActiveHostApp || pending.quitsTargetHostAppTitle != nil) && latestHost.currentGameId != 0 {
+            if model.bannerError == nil {
+                model.statusNotice = "\(latestHost.name) still has an app running. Try again in a moment."
+            }
+            return
+        }
+        model.launchOrResume(host: latestHost, app: pending.targetApp)
+        if let active = model.activeStream {
+            startedNew = true
+            windowCoordinator.beginStream(
+                active,
                 openInNewWindow: model.settings.openStreamInNewWindow,
                 openStreamWindow: { openWindow(id: MacStreamWindowID.stream) },
                 dismissStreamWindow: { dismissWindow(id: MacStreamWindowID.stream) }
@@ -651,5 +698,62 @@ private struct MacStreamWindowView: View {
             }
             streamWindow = nil
         }
+    }
+}
+
+private struct MacRouteDialogsModifier: ViewModifier {
+    @Bindable var model: AppModel
+    let onConfirmReplacement: @MainActor (PendingRouteReplacement) async -> Void
+
+    private func replacementPrompt(for pending: PendingRouteReplacement) -> MacStreamReplacementPrompt {
+        MacStreamWindowPolicy.replacementPrompt(
+            activeHostName: pending.activeStream.host.name,
+            activeAppTitle: pending.activeStream.app.title,
+            targetHostName: pending.targetHost.name,
+            targetAppTitle: pending.targetApp.title,
+            quitsActiveHostApp: pending.quitsActiveHostApp,
+            quitsTargetHostApp: pending.quitsTargetHostAppTitle
+        )
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .confirmationDialog(
+                model.pendingRouteSwitch.map { "Quit \($0.runningTitle) and start \($0.app.title)?" } ?? "",
+                isPresented: Binding(
+                    get: { model.pendingRouteSwitch != nil },
+                    set: { if !$0 { model.pendingRouteSwitch = nil } }
+                ),
+                titleVisibility: .visible,
+                presenting: model.pendingRouteSwitch
+            ) { pending in
+                Button("Quit and Start \(pending.app.title)", role: .destructive) {
+                    Task { await model.confirmPendingRouteSwitch() }
+                }
+                Button("Cancel", role: .cancel) {
+                    model.pendingRouteSwitch = nil
+                }
+            } message: { pending in
+                Text("\(pending.host.name) runs one stream at a time. Quitting closes \(pending.runningTitle) on \(pending.host.name), and any unsaved progress there will be lost.")
+            }
+            .confirmationDialog(
+                model.pendingRouteReplacement.map { replacementPrompt(for: $0).title } ?? "",
+                isPresented: Binding(
+                    get: { model.pendingRouteReplacement != nil },
+                    set: { if !$0 { model.pendingRouteReplacement = nil } }
+                ),
+                titleVisibility: .visible,
+                presenting: model.pendingRouteReplacement
+            ) { pending in
+                let prompt = replacementPrompt(for: pending)
+                Button(prompt.confirmButtonTitle, role: prompt.isDestructive ? .destructive : nil) {
+                    Task { await onConfirmReplacement(pending) }
+                }
+                Button("Cancel", role: .cancel) {
+                    model.pendingRouteReplacement = nil
+                }
+            } message: { pending in
+                Text(replacementPrompt(for: pending).message)
+            }
     }
 }

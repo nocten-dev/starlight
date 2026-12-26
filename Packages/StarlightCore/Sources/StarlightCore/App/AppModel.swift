@@ -1,3 +1,4 @@
+import AppIntents
 import CoreGraphics
 import Foundation
 import ImageIO
@@ -13,6 +14,42 @@ public struct ActiveStreamContext: Identifiable, Equatable {
         self.host = host
         self.app = app
         self.isResume = isResume
+    }
+}
+
+public struct PendingRouteSwitch: Identifiable, Equatable {
+    public let id = UUID()
+    public let host: Host
+    public let app: StreamApp
+    public let runningTitle: String
+
+    public init(host: Host, app: StreamApp, runningTitle: String) {
+        self.host = host
+        self.app = app
+        self.runningTitle = runningTitle
+    }
+}
+
+public struct PendingRouteReplacement: Identifiable, Equatable {
+    public let id = UUID()
+    public let activeStream: ActiveStreamContext
+    public let targetHost: Host
+    public let targetApp: StreamApp
+    public let quitsActiveHostApp: Bool
+    public let quitsTargetHostAppTitle: String?
+
+    public init(
+        activeStream: ActiveStreamContext,
+        targetHost: Host,
+        targetApp: StreamApp,
+        quitsActiveHostApp: Bool,
+        quitsTargetHostAppTitle: String?
+    ) {
+        self.activeStream = activeStream
+        self.targetHost = targetHost
+        self.targetApp = targetApp
+        self.quitsActiveHostApp = quitsActiveHostApp
+        self.quitsTargetHostAppTitle = quitsTargetHostAppTitle
     }
 }
 
@@ -40,6 +77,8 @@ public final class AppModel {
     public var hostPendingRename: Host?
     public var renameHostDraft = ""
     public var activeStream: ActiveStreamContext?
+    public var pendingRouteSwitch: PendingRouteSwitch?
+    public var pendingRouteReplacement: PendingRouteReplacement?
     public var bannerError: StreamError?
     public var statusNotice: String?
 
@@ -77,6 +116,7 @@ public final class AppModel {
         self.pairingService = PairingService(client: self.httpClient, identityStore: identityStore)
         self.settings = settingsStore.loadSettings()
         self.hosts = settingsStore.loadHosts()
+        self.appsByHostID = settingsStore.loadCachedApps()
         self.hiddenAppIDsByHostID = settingsStore.loadHiddenApps()
         self.lastSeenScenes = settingsStore.loadScenes()
     }
@@ -237,6 +277,7 @@ public final class AppModel {
         hosts[index].name = trimmed
         hosts[index].hasCustomName = true
         settingsStore.saveHosts(hosts)
+        refreshShortcutParametersIfNeeded()
     }
 
     public func addDiscoveredHost(_ discovered: DiscoveredHost) async {
@@ -254,7 +295,9 @@ public final class AppModel {
             selectedHostID = hosts.first?.id
         }
         settingsStore.saveHosts(hosts)
+        settingsStore.saveCachedApps(appsByHostID)
         settingsStore.saveHiddenApps(hiddenAppIDsByHostID)
+        refreshShortcutParametersIfNeeded()
     }
 
     public func wakeHost(_ host: Host) async {
@@ -414,6 +457,8 @@ public final class AppModel {
             let apps = try await httpClient.fetchAppList(host: host)
             guard !Task.isCancelled else { return }
             appsByHostID[host.id] = apps
+            settingsStore.saveCachedApps(appsByHostID)
+            refreshShortcutParametersIfNeeded()
         } catch {
             if Self.isCancellation(error) {
                 return
@@ -472,6 +517,7 @@ public final class AppModel {
         hosts[index].isPaired = true
         hosts[index].state = .online
         settingsStore.saveHosts(hosts)
+        refreshShortcutParametersIfNeeded()
 
         let updated = hosts[index]
         Task {
@@ -513,6 +559,156 @@ public final class AppModel {
             selectedHostID = host.id
         }
         settingsStore.saveHosts(hosts)
+        refreshShortcutParametersIfNeeded()
+    }
+
+    public func ensureCachedAppsLoadedForIntents() async {
+        guard !demoMode else { return }
+        let cached = settingsStore.loadCachedApps()
+        for (hostID, apps) in cached where appsByHostID[hostID]?.isEmpty != false {
+            appsByHostID[hostID] = apps
+        }
+    }
+
+    @discardableResult
+    public func handleOpenURL(_ url: URL) async -> StarlightRouteOutcome? {
+        switch StarlightURLParser.parse(url) {
+        case .success(let route):
+            return await handleRoute(route)
+        case .failure(let error):
+            statusNotice = error.userMessage
+            return nil
+        }
+    }
+
+    @discardableResult
+    public func handleRoute(_ route: StarlightRoute) async -> StarlightRouteOutcome {
+        switch route {
+        case .openHost(let hostQuery):
+            guard let host = StarlightRouteResolver.findHost(matching: hostQuery, in: hosts) else {
+                statusNotice = "Couldn't find a saved PC matching \"\(hostQuery)\"."
+                return .unknownHost(hostQuery)
+            }
+            selectedHostID = host.id
+            return .openedHost(host.id)
+
+        case .startStream(let hostQuery, let appQuery):
+            guard let host = StarlightRouteResolver.findHost(matching: hostQuery, in: hosts) else {
+                statusNotice = "Couldn't find a saved PC matching \"\(hostQuery)\"."
+                return .unknownHost(hostQuery)
+            }
+            selectedHostID = host.id
+
+            guard host.isPaired else {
+                pairingTargetHost = host
+                statusNotice = "\(host.name) is not paired yet. Pair it to start streaming."
+                return .notPaired(hostName: host.name)
+            }
+
+            let initialApps = appsByHostID[host.id] ?? []
+            if StarlightRouteResolver.findApp(matching: appQuery, in: initialApps) == nil, !demoMode {
+                await refreshHost(host.id)
+            }
+
+            let latestHost = hosts.first(where: { $0.id == host.id }) ?? host
+            guard latestHost.isPaired else {
+                pairingTargetHost = latestHost
+                statusNotice = "\(latestHost.name) is not paired yet. Pair it to start streaming."
+                return .notPaired(hostName: latestHost.name)
+            }
+            if latestHost.state == .offline {
+                statusNotice = "\(latestHost.name) is offline."
+                return .hostOffline(hostName: latestHost.name)
+            }
+
+            let apps = appsByHostID[latestHost.id] ?? []
+            guard let app = StarlightRouteResolver.findApp(matching: appQuery, in: apps) else {
+                statusNotice = "Couldn't find \"\(appQuery)\" on \(latestHost.name)."
+                return .unknownApp(hostName: latestHost.name, appQuery: appQuery)
+            }
+
+            if let current = activeStream {
+                if current.host.id == latestHost.id && current.app.id == app.id {
+                    return .startedStream(hostID: latestHost.id, appID: app.id)
+                }
+                let quitsActiveHostApp = (current.host.id == latestHost.id)
+                let quitsTargetHostAppTitle: String?
+                if !quitsActiveHostApp, latestHost.currentGameId != 0, latestHost.currentGameId != app.id {
+                    quitsTargetHostAppTitle = apps.first(where: { $0.id == latestHost.currentGameId })?.title
+                        ?? "the running app"
+                } else {
+                    quitsTargetHostAppTitle = nil
+                }
+                pendingRouteReplacement = PendingRouteReplacement(
+                    activeStream: current,
+                    targetHost: latestHost,
+                    targetApp: app,
+                    quitsActiveHostApp: quitsActiveHostApp,
+                    quitsTargetHostAppTitle: quitsTargetHostAppTitle
+                )
+                return .promptedReplaceStream(
+                    currentHostName: current.host.name,
+                    currentAppTitle: current.app.title,
+                    targetHostID: latestHost.id,
+                    targetAppID: app.id
+                )
+            }
+
+            if latestHost.currentGameId != 0 && latestHost.currentGameId != app.id {
+                let runningTitle = apps.first(where: { $0.id == latestHost.currentGameId })?.title
+                    ?? "the running app"
+                pendingRouteSwitch = PendingRouteSwitch(
+                    host: latestHost,
+                    app: app,
+                    runningTitle: runningTitle
+                )
+                return .promptedSwitch(hostID: latestHost.id, runningTitle: runningTitle, targetAppID: app.id)
+            }
+
+            launchOrResume(host: latestHost, app: app)
+            return .startedStream(hostID: latestHost.id, appID: app.id)
+        }
+    }
+
+    public func confirmPendingRouteSwitch() async {
+        guard let pending = pendingRouteSwitch else { return }
+        pendingRouteSwitch = nil
+        await quitRunningApp(on: pending.host)
+        await refreshHost(pending.host.id)
+        guard let latestHost = hosts.first(where: { $0.id == pending.host.id }) else { return }
+        if latestHost.currentGameId != 0 {
+            if bannerError == nil {
+                statusNotice = "\(latestHost.name) still has an app running. Try again in a moment."
+            }
+            return
+        }
+        launchOrResume(host: latestHost, app: pending.app)
+    }
+
+    public func confirmPendingRouteReplacement() async {
+        guard let pending = pendingRouteReplacement else { return }
+        pendingRouteReplacement = nil
+        if pending.quitsActiveHostApp {
+            await quitRunningApp(on: pending.activeStream.host)
+        }
+        activeStream = nil
+        if pending.quitsTargetHostAppTitle != nil {
+            await quitRunningApp(on: pending.targetHost)
+        }
+        await refreshHost(pending.targetHost.id)
+        guard let latestHost = hosts.first(where: { $0.id == pending.targetHost.id }) else { return }
+        if (pending.quitsActiveHostApp || pending.quitsTargetHostAppTitle != nil) && latestHost.currentGameId != 0 {
+            if bannerError == nil {
+                statusNotice = "\(latestHost.name) still has an app running. Try again in a moment."
+            }
+            return
+        }
+        launchOrResume(host: latestHost, app: pending.targetApp)
+    }
+
+    private func refreshShortcutParametersIfNeeded() {
+        guard !demoMode, Bundle.main.bundleURL.pathExtension == "app" else { return }
+        StarlightShortcuts.updateAppShortcutParameters()
     }
 
     public nonisolated static func isSameHost(_ lhs: Host, _ rhs: Host) -> Bool {

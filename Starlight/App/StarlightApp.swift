@@ -1,15 +1,25 @@
+import AppIntents
 import SwiftUI
 import UIKit
 
 @main
 struct StarlightApp: App {
     @UIApplicationDelegateAdaptor(StarlightAppDelegate.self) private var appDelegate
-    @State private var model = AppModel()
+    @State private var model: AppModel
     @State private var columnVisibility: NavigationSplitViewVisibility = .all
+
+    init() {
+        let appModel = AppModel()
+        _model = State(initialValue: appModel)
+        AppDependencyManager.shared.add(dependency: appModel)
+    }
 
     var body: some Scene {
         WindowGroup {
             RootContentView(model: model, columnVisibility: $columnVisibility)
+                .onOpenURL { url in
+                    Task { await model.handleOpenURL(url) }
+                }
         }
     }
 }
@@ -149,6 +159,53 @@ private struct RootContentView: View {
             }
         } message: { notice in
             Text(notice)
+        }
+        .confirmationDialog(
+            model.pendingRouteSwitch.map { "Quit \($0.runningTitle) and start \($0.app.title)?" } ?? "",
+            isPresented: Binding(
+                get: { model.pendingRouteSwitch != nil },
+                set: { if !$0 { model.pendingRouteSwitch = nil } }
+            ),
+            titleVisibility: .visible,
+            presenting: model.pendingRouteSwitch
+        ) { pending in
+            Button("Quit and Start \(pending.app.title)", role: .destructive) {
+                Task { await model.confirmPendingRouteSwitch() }
+            }
+            Button("Cancel", role: .cancel) {
+                model.pendingRouteSwitch = nil
+            }
+        } message: { pending in
+            Text("\(pending.host.name) runs one stream at a time. Quitting closes \(pending.runningTitle) on \(pending.host.name), and any unsaved progress there will be lost.")
+        }
+        .confirmationDialog(
+            model.pendingRouteReplacement.map { "Switch stream to \($0.targetApp.title)?" } ?? "",
+            isPresented: Binding(
+                get: { model.pendingRouteReplacement != nil },
+                set: { if !$0 { model.pendingRouteReplacement = nil } }
+            ),
+            titleVisibility: .visible,
+            presenting: model.pendingRouteReplacement
+        ) { pending in
+            Button(
+                pending.quitsActiveHostApp || pending.quitsTargetHostAppTitle != nil
+                    ? "Quit and Start \(pending.targetApp.title)"
+                    : "Switch to \(pending.targetApp.title)",
+                role: pending.quitsActiveHostApp || pending.quitsTargetHostAppTitle != nil ? .destructive : nil
+            ) {
+                Task { await model.confirmPendingRouteReplacement() }
+            }
+            Button("Cancel", role: .cancel) {
+                model.pendingRouteReplacement = nil
+            }
+        } message: { pending in
+            if pending.quitsActiveHostApp {
+                Text("This will quit \(pending.activeStream.app.title) on \(pending.activeStream.host.name) and start \(pending.targetApp.title).")
+            } else if let running = pending.quitsTargetHostAppTitle {
+                Text("This will disconnect from \(pending.activeStream.host.name), quit \(running) on \(pending.targetHost.name), and start \(pending.targetApp.title).")
+            } else {
+                Text("This will disconnect from \(pending.activeStream.host.name) and start \(pending.targetApp.title) on \(pending.targetHost.name).")
+            }
         }
         .onAppear {
             #if DEBUG
