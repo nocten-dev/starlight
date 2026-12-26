@@ -265,6 +265,7 @@ final class MoonlightSession {
     private(set) var stats = StreamStats()
     private(set) var audioState: AudioPipelineState = .idle
     private(set) var isConnectionPoor = false
+    private(set) var isRemoteOrTunnel = false
     private(set) var isInputCaptured = true
     private(set) var connectedControllerCount = 0
     private(set) var activePhysicalGamepadMask: UInt16 = 0
@@ -362,7 +363,8 @@ final class MoonlightSession {
         state = .streaming
     }
 
-    func enterDemoEnded(_ error: StreamError?) {
+    func enterDemoEnded(_ error: StreamError?, isRemoteOrTunnel: Bool = false) {
+        self.isRemoteOrTunnel = isRemoteOrTunnel
         state = .ended(error)
     }
     #endif
@@ -389,6 +391,8 @@ final class MoonlightSession {
         self.displaySupportsHDR = displaySupportsHDR
         self.isStopping = false
         self.isConnectionPoor = false
+        let initialProfile: StreamNetworkProfile = settings.networkMode == .remote ? .tunnel : .lan
+        self.isRemoteOrTunnel = StreamEncryptionPolicy.isRemote(network: initialProfile, hostAddress: host.address)
         self.stats = StreamStats()
         self.lastRTPSample = nil
         self.state = isResume ? .reconnecting : .connecting(stage: "Starting \(app.title)…")
@@ -656,6 +660,7 @@ final class MoonlightSession {
             let network = await StreamNetworkPolicy.profile(mode: settings.networkMode) {
                 await StreamPathProbe.isVPNActive()
             }
+            self.isRemoteOrTunnel = StreamEncryptionPolicy.isRemote(network: network, hostAddress: resolvedHost.address)
             let startParams = NativeStartParameters(
                 address: resolvedHost.address,
                 appVersion: appVersion,
@@ -690,7 +695,7 @@ final class MoonlightSession {
 
             if startStatus != 0 && !isStopping {
                 let reported = MoonlightCallbackRegistry.shared.lastStageError
-                    ?? StreamError.portsBlocked(detail: "connection failed (error \(startStatus))")
+                    ?? StreamError.streamEnded(reason: "Connection failed (error \(startStatus)).")
                 state = .ended(reported)
             }
         } catch let error as StreamError {
