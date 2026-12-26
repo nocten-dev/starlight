@@ -353,6 +353,7 @@ struct StreamSettings: Codable, Equatable, Sendable {
     var showStatsOverlay: Bool
     var networkMode: StreamNetworkMode
     var controlLayoutConfig: OnScreenControlsConfiguration
+    var iCloudSyncEnabled: Bool
 
     static let bitrateStepsKbps: [Int] = [
         500, 1_000, 1_500, 2_000, 2_500, 3_000, 4_000, 5_000,
@@ -386,7 +387,8 @@ struct StreamSettings: Codable, Equatable, Sendable {
         audioChannels: .stereo,
         showStatsOverlay: false,
         networkMode: .automatic,
-        controlLayoutConfig: .default
+        controlLayoutConfig: .default,
+        iCloudSyncEnabled: true
     )
 
     init(
@@ -412,7 +414,8 @@ struct StreamSettings: Codable, Equatable, Sendable {
         showStatsOverlay: Bool,
         networkMode: StreamNetworkMode = .automatic,
         innerVideo: VideoProfile? = nil,
-        controlLayoutConfig: OnScreenControlsConfiguration = .default
+        controlLayoutConfig: OnScreenControlsConfiguration = .default,
+        iCloudSyncEnabled: Bool = true
     ) {
         self.resolution = resolution
         self.customWidth = customWidth
@@ -444,6 +447,7 @@ struct StreamSettings: Codable, Equatable, Sendable {
         self.showStatsOverlay = showStatsOverlay
         self.networkMode = networkMode
         self.controlLayoutConfig = controlLayoutConfig
+        self.iCloudSyncEnabled = iCloudSyncEnabled
     }
 
     init(from decoder: Decoder) throws {
@@ -478,6 +482,7 @@ struct StreamSettings: Codable, Equatable, Sendable {
         showStatsOverlay = try c.decode(Bool.self, forKey: .showStatsOverlay)
         networkMode = try c.decodeIfPresent(StreamNetworkMode.self, forKey: .networkMode) ?? .automatic
         controlLayoutConfig = try c.decodeIfPresent(OnScreenControlsConfiguration.self, forKey: .controlLayoutConfig) ?? .default
+        iCloudSyncEnabled = try c.decodeIfPresent(Bool.self, forKey: .iCloudSyncEnabled) ?? true
     }
 
     var bitrateMbps: Double {
@@ -617,6 +622,7 @@ final class SettingsStore: @unchecked Sendable {
     static let hiddenAppsKey = "starlight.hiddenApps.v1"
     static let cachedAppsKey = "starlight.cachedApps.v1"
     static let scenesKey = "starlight.measuredScenes.v2"
+    static let localSyncStateKey = "starlight.sync.localState.v1"
 
     private let defaults: UserDefaults
 
@@ -724,6 +730,20 @@ final class SettingsStore: @unchecked Sendable {
         }
         if let data = try? JSONEncoder().encode(raw) {
             defaults.set(data, forKey: Self.cachedAppsKey)
+        }
+    }
+
+    func loadLocalSyncState() -> LocalCloudSyncState {
+        guard let data = defaults.data(forKey: Self.localSyncStateKey),
+              let decoded = try? JSONDecoder().decode(LocalCloudSyncState.self, from: data) else {
+            return LocalCloudSyncState()
+        }
+        return decoded
+    }
+
+    func saveLocalSyncState(_ state: LocalCloudSyncState) {
+        if let data = try? JSONEncoder().encode(state) {
+            defaults.set(data, forKey: Self.localSyncStateKey)
         }
     }
 }
