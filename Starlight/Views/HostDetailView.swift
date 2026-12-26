@@ -56,7 +56,11 @@ struct HostDetailView: View {
                 ContentUnavailableView {
                     Label("Host Offline", systemImage: "wifi.exclamationmark")
                 } description: {
-                    Text("\(host.name) could not be reached at \(host.displayAddress). Check that the PC is awake and Sunshine or Moonshine is running.")
+                    if let external = host.resolvedExternalAddress {
+                        Text("\(host.name) could not be reached at \(host.displayAddress). Check that the PC is awake and Sunshine or Moonshine is running.\n\(external.detailLine)")
+                    } else {
+                        Text("\(host.name) could not be reached at \(host.displayAddress). Check that the PC is awake and Sunshine or Moonshine is running.")
+                    }
                 } actions: {
                     HStack(spacing: 12) {
                         if host.macAddress != nil {
@@ -111,6 +115,14 @@ struct HostDetailView: View {
             } else {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 20) {
+                        if let external = host.resolvedExternalAddress {
+                            Label(external.detailLine, systemImage: "globe")
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                        }
+
                         if host.currentGameId != 0 {
                             runningSessionBanner
                         }
