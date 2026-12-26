@@ -394,6 +394,7 @@ private struct MacRootContentView: View {
             #if DEBUG
             scheduleMacDebugScreenshotIfRequested()
             #endif
+            model.startCloudSync()
             model.startDiscovery()
             Task { await model.refreshAllHosts() }
         }

@@ -46,6 +46,7 @@ public struct Host: Identifiable, Codable, Hashable, Sendable {
     public var gfeVersion: String?
     public var serverCodecModeSupport: Int
     public var isPaired: Bool
+    public var pairedWithClientUniqueId: String?
     public var currentGameId: Int
     public var state: HostReachability
     public var alternateAddresses: [HostAddress]
@@ -72,6 +73,7 @@ public struct Host: Identifiable, Codable, Hashable, Sendable {
         gfeVersion: String? = nil,
         serverCodecModeSupport: Int = Int(SCM_H264),
         isPaired: Bool = false,
+        pairedWithClientUniqueId: String? = nil,
         currentGameId: Int = 0,
         state: HostReachability = .unknown,
         alternateAddresses: [HostAddress] = [],
@@ -91,6 +93,7 @@ public struct Host: Identifiable, Codable, Hashable, Sendable {
         self.gfeVersion = gfeVersion
         self.serverCodecModeSupport = serverCodecModeSupport
         self.isPaired = isPaired
+        self.pairedWithClientUniqueId = pairedWithClientUniqueId
         self.currentGameId = currentGameId
         self.state = state
         self.alternateAddresses = alternateAddresses
@@ -113,6 +116,7 @@ public struct Host: Identifiable, Codable, Hashable, Sendable {
         gfeVersion = try c.decodeIfPresent(String.self, forKey: .gfeVersion)
         serverCodecModeSupport = try c.decodeIfPresent(Int.self, forKey: .serverCodecModeSupport) ?? Int(SCM_H264)
         isPaired = try c.decode(Bool.self, forKey: .isPaired)
+        pairedWithClientUniqueId = try c.decodeIfPresent(String.self, forKey: .pairedWithClientUniqueId)
         currentGameId = try c.decode(Int.self, forKey: .currentGameId)
         state = try c.decode(HostReachability.self, forKey: .state)
         alternateAddresses = try c.decodeIfPresent([HostAddress].self, forKey: .alternateAddresses) ?? []

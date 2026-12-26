@@ -302,6 +302,14 @@ struct MacSettingsView: View {
                 Text("Automatic switches to remote mode with smaller packets when a VPN is active.")
             }
 
+            Section {
+                Toggle("Sync with iCloud", isOn: $draft.iCloudSyncEnabled)
+            } header: {
+                Text("iCloud")
+            } footer: {
+                Text("Keeps saved PCs and shared stream preferences in sync across your Apple devices. Per-device resolution, frame rate, bitrate, and window preference stay local.")
+            }
+
             Section("About") {
                 LabeledContent("Client ID", value: model.clientUniqueIdPreview)
                 LabeledContent("Version", value: appVersionString)

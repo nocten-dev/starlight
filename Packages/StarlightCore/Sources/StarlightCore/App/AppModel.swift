@@ -91,8 +91,10 @@ public final class AppModel {
     public let pairingService: PairingService
 
     private let settingsStore: SettingsStore
+    private let cloudSync: CloudSyncStore
     private let stunLookup: any StunExternalAddressLookup
     private let pathProbe: @Sendable () async -> StreamPathSnapshot
+    @ObservationIgnored nonisolated(unsafe) private var cloudObserver: NSObjectProtocol?
     private var inFlightBoxArtKeys: Set<String> = []
     private var inFlightStunHostIDs: Set<UUID> = []
     private var lastPathNetworkKeyByHostID: [UUID: String] = [:]
@@ -105,10 +107,12 @@ public final class AppModel {
         identityStore: ClientIdentityStore = ClientIdentityStore(),
         transport: any HostTransport = NWHostTransport(),
         stunLookup: any StunExternalAddressLookup = LimelightStunClient(),
-        pathProbe: @escaping @Sendable () async -> StreamPathSnapshot = { await StreamPathProbe.currentPath() }
+        pathProbe: @escaping @Sendable () async -> StreamPathSnapshot = { await StreamPathProbe.currentPath() },
+        cloudBacking: any CloudKeyValueBacking = UbiquitousKeyValueBacking()
     ) {
         AppleCryptoBridge.register()
         self.settingsStore = settingsStore
+        self.cloudSync = CloudSyncStore(backing: cloudBacking, settingsStore: settingsStore)
         self.stunLookup = stunLookup
         self.pathProbe = pathProbe
         self.identityStore = identityStore
@@ -121,6 +125,84 @@ public final class AppModel {
         self.lastSeenScenes = settingsStore.loadScenes()
     }
 
+    deinit {
+        if let cloudObserver {
+            NotificationCenter.default.removeObserver(cloudObserver)
+        }
+    }
+
+    public func startCloudSync() {
+        guard !demoMode else { return }
+        if cloudObserver == nil {
+            cloudObserver = NotificationCenter.default.addObserver(
+                forName: NSUbiquitousKeyValueStore.didChangeExternallyNotification,
+                object: NSUbiquitousKeyValueStore.default,
+                queue: .main
+            ) { [weak self] notification in
+                let reason = notification.userInfo?[NSUbiquitousKeyValueStoreChangeReasonKey] as? Int
+                if reason == NSUbiquitousKeyValueStoreQuotaViolationChange {
+                    return
+                }
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    self.identityStore.invalidateCache()
+                    self.syncWithCloud()
+                }
+            }
+        }
+        syncWithCloud()
+    }
+
+    public func syncWithCloud(now: Date = Date()) {
+        guard !demoMode, settings.iCloudSyncEnabled else { return }
+        guard let merged = cloudSync.syncNow(
+            localHosts: hosts,
+            localSettings: settings,
+            localClientUniqueId: identityStore.loadExistingUniqueId(),
+            now: now
+        ) else {
+            return
+        }
+
+        if merged.hosts != hosts {
+            let survivingIDs = Set(merged.hosts.map(\.id))
+            let removedIDs = hosts.map(\.id).filter { !survivingIDs.contains($0) }
+            hosts = merged.hosts
+            settingsStore.saveHosts(hosts)
+            if !removedIDs.isEmpty {
+                for removedID in removedIDs {
+                    appsByHostID.removeValue(forKey: removedID)
+                    hiddenAppIDsByHostID.removeValue(forKey: removedID)
+                    lastPathNetworkKeyByHostID.removeValue(forKey: removedID)
+                }
+                settingsStore.saveCachedApps(appsByHostID)
+                settingsStore.saveHiddenApps(hiddenAppIDsByHostID)
+            }
+            if let selectedHostID, !survivingIDs.contains(selectedHostID) {
+                self.selectedHostID = hosts.first?.id
+            }
+            refreshShortcutParametersIfNeeded()
+        }
+
+        if merged.settings != settings {
+            var clamped = merged.settings
+            clamped.clamp()
+            settings = clamped
+            settingsStore.saveSettings(clamped)
+        }
+    }
+
+    private func persistHosts(removedHostIDs: [UUID] = []) {
+        settingsStore.saveHosts(hosts)
+        guard !demoMode else { return }
+        cloudSync.recordLocalHostsChanged(
+            hosts: hosts,
+            removedHostIDs: removedHostIDs,
+            localClientUniqueId: identityStore.loadExistingUniqueId(),
+            syncEnabled: settings.iCloudSyncEnabled
+        )
+    }
+
     public var selectedHost: Host? {
         guard let selectedHostID else { return nil }
         return hosts.first(where: { $0.id == selectedHostID })
@@ -131,10 +213,17 @@ public final class AppModel {
     }
 
     public func updateSettings(_ newSettings: StreamSettings) {
+        let wasSyncEnabled = settings.iCloudSyncEnabled
         var clamped = newSettings
         clamped.clamp()
         settings = clamped
         settingsStore.saveSettings(clamped)
+        guard !demoMode else { return }
+        if !wasSyncEnabled && clamped.iCloudSyncEnabled {
+            syncWithCloud()
+        } else {
+            cloudSync.recordLocalSettingsChanged(clamped, syncEnabled: clamped.iCloudSyncEnabled)
+        }
     }
 
     public func updateScene(_ metrics: StreamSceneMetrics) {
@@ -276,7 +365,7 @@ public final class AppModel {
         }
         hosts[index].name = trimmed
         hosts[index].hasCustomName = true
-        settingsStore.saveHosts(hosts)
+        persistHosts()
         refreshShortcutParametersIfNeeded()
     }
 
@@ -294,7 +383,7 @@ public final class AppModel {
         if selectedHostID == host.id {
             selectedHostID = hosts.first?.id
         }
-        settingsStore.saveHosts(hosts)
+        persistHosts(removedHostIDs: [host.id])
         settingsStore.saveCachedApps(appsByHostID)
         settingsStore.saveHiddenApps(hiddenAppIDsByHostID)
         refreshShortcutParametersIfNeeded()
@@ -360,9 +449,12 @@ public final class AppModel {
             let resolved = try await httpClient.fetchServerInfoResolved(host: host, useHTTPS: useHTTPS)
             guard !Task.isCancelled else { return }
             host.apply(serverInfo: resolved.info, authenticatedOverHTTPS: useHTTPS)
+            if useHTTPS {
+                host.pairedWithClientUniqueId = host.isPaired ? identityStore.loadExistingUniqueId() : nil
+            }
             if let index = hosts.firstIndex(where: { $0.id == hostID }) {
                 hosts[index] = host
-                settingsStore.saveHosts(hosts)
+                persistHosts()
             }
             if host.isPaired {
                 await loadApps(for: host)
@@ -382,9 +474,10 @@ public final class AppModel {
                     guard !Task.isCancelled else { return }
                     host.apply(serverInfo: resolved.info, authenticatedOverHTTPS: false)
                     host.isPaired = false
+                    host.pairedWithClientUniqueId = nil
                     if let index = hosts.firstIndex(where: { $0.id == hostID }) {
                         hosts[index] = host
-                        settingsStore.saveHosts(hosts)
+                        persistHosts()
                     }
                     await refreshExternalAddressIfNeeded(
                         hostID: hostID,
@@ -445,7 +538,7 @@ public final class AppModel {
         guard !Task.isCancelled, let index = hosts.firstIndex(where: { $0.id == hostID }) else { return }
         let port = externalPort ?? hosts[index].httpPort
         _ = StunExternalAddressPolicy.applyResult(wanIP, port: port, to: &hosts[index], now: Date())
-        settingsStore.saveHosts(hosts)
+        persistHosts()
     }
 
     public func loadApps(for host: Host) async {
@@ -515,8 +608,9 @@ public final class AppModel {
         hosts[index].apply(serverInfo: outcome.serverInfo, authenticatedOverHTTPS: false)
         hosts[index].serverCertPEM = outcome.serverCertPEM
         hosts[index].isPaired = true
+        hosts[index].pairedWithClientUniqueId = identityStore.loadExistingUniqueId()
         hosts[index].state = .online
-        settingsStore.saveHosts(hosts)
+        persistHosts()
         refreshShortcutParametersIfNeeded()
 
         let updated = hosts[index]
@@ -558,7 +652,7 @@ public final class AppModel {
             hosts.append(host)
             selectedHostID = host.id
         }
-        settingsStore.saveHosts(hosts)
+        persistHosts()
         refreshShortcutParametersIfNeeded()
     }
 
@@ -742,6 +836,9 @@ public final class AppModel {
         }
         if !merged.isPaired && existing.isPaired && existing.serverCertPEM != nil {
             merged.isPaired = true
+        }
+        if merged.pairedWithClientUniqueId == nil {
+            merged.pairedWithClientUniqueId = existing.pairedWithClientUniqueId
         }
         if merged.macAddress == nil {
             merged.macAddress = existing.macAddress

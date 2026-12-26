@@ -163,6 +163,14 @@ struct SettingsView: View {
                 }
 
                 Section {
+                    Toggle("Sync with iCloud", isOn: $draft.iCloudSyncEnabled)
+                } header: {
+                    Text("iCloud")
+                } footer: {
+                    Text("Keeps saved PCs and shared stream preferences in sync across your Apple devices. Per-device resolution, frame rate, and bitrate stay local.")
+                }
+
+                Section {
                     LabeledContent("Client ID", value: model.clientUniqueIdPreview)
                     LabeledContent("Version", value: appVersionString)
                     LabeledContent("License", value: "GPL-3.0")
