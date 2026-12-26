@@ -53,9 +53,10 @@ final class RunningSessionUITests: XCTestCase {
         if cancel.exists {
             cancel.tap()
         } else {
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.02, dy: 0.98)).tap()
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.96)).tap()
         }
-        XCTAssertTrue(title.waitForNonExistence(timeout: 5), "cancel left the prompt open")
+        let confirm = element("Quit and Start Hades II", in: app.buttons)
+        XCTAssertTrue(confirm.waitForNonExistence(timeout: 5), "cancel left the prompt open")
         XCTAssertTrue(app.staticTexts["Currently Running"].exists, "cancel changed the running state")
     }
 
