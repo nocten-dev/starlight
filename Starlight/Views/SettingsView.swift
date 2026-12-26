@@ -149,6 +149,22 @@ struct SettingsView: View {
                 }
 
                 Section {
+                    Toggle("Picture in Picture", isOn: $draft.enablePictureInPicture)
+                        .accessibilityIdentifier("pip-toggle")
+
+                    Picker("Background Grace Period", selection: $draft.backgroundGracePeriod) {
+                        ForEach(BackgroundGracePeriod.allCases) { period in
+                            Text(period.title).tag(period)
+                        }
+                    }
+                    .accessibilityIdentifier("background-grace-period")
+                } header: {
+                    Text("Background")
+                } footer: {
+                    Text("Moves the live stream to Picture in Picture when you leave Starlight, or keeps the session alive for the grace period when Picture in Picture is unavailable.")
+                }
+
+                Section {
                     Toggle("Sync with iCloud", isOn: $draft.iCloudSyncEnabled)
                         .accessibilityIdentifier("icloud-sync-toggle")
                 } header: {
