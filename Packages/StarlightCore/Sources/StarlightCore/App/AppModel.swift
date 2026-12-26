@@ -626,6 +626,34 @@ public final class AppModel {
         }
         let isResume = (host.currentGameId == app.id)
         activeStream = ActiveStreamContext(host: host, app: app, isResume: isResume)
+        markRunning(hostID: host.id, appID: app.id)
+    }
+
+    public func endActiveStream() {
+        let hostID = activeStream?.host.id
+        activeStream = nil
+        refreshAfterStreamEnd(hostID: hostID)
+    }
+
+    public func clearEndedStream(id: UUID) {
+        guard activeStream?.id == id else { return }
+        let hostID = activeStream?.host.id
+        activeStream = nil
+        refreshAfterStreamEnd(hostID: hostID)
+    }
+
+    public func markRunning(hostID: UUID, appID: Int) {
+        guard let index = hosts.firstIndex(where: { $0.id == hostID }) else { return }
+        hosts[index].currentGameId = appID
+    }
+
+    // the app keeps running on the host after a disconnect, and a refused or
+    // failed start leaves the guess from markRunning wrong, so ask the host
+    public func refreshAfterStreamEnd(hostID: UUID?) {
+        guard let hostID, !demoMode else { return }
+        Task { @MainActor [weak self] in
+            await self?.refreshHost(hostID)
+        }
     }
 
     public func quitRunningApp(on host: Host) async {

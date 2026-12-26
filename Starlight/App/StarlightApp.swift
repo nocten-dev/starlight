@@ -87,7 +87,10 @@ private struct RootContentView: View {
         }
         .background(
             StreamFullScreenPresenter(item: $model.activeStream) { streamContext, onClose in
-                StreamView(context: streamContext, model: model, onClose: onClose)
+                StreamView(context: streamContext, model: model) {
+                    model.clearEndedStream(id: streamContext.id)
+                    onClose()
+                }
             }
             .frame(width: 0, height: 0)
             .allowsHitTesting(false)

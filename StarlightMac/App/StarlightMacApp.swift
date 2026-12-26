@@ -247,9 +247,7 @@ private struct MacRootContentView: View {
                     windowCoordinator: windowCoordinator
                 ) {
                     windowCoordinator.clearStream(ifMatches: streamContext.id)
-                    if model.activeStream?.id == streamContext.id {
-                        model.activeStream = nil
-                    }
+                    model.clearEndedStream(id: streamContext.id)
                 }
                 .id(streamContext.id)
             } else {
@@ -627,9 +625,7 @@ private struct MacStreamWindowView: View {
                         let switching = windowCoordinator.isSwitchingStream
                         let terminating = windowCoordinator.isTerminating
                         windowCoordinator.clearStream(ifMatches: context.id)
-                        if model.activeStream?.id == context.id {
-                            model.activeStream = nil
-                        }
+                        model.clearEndedStream(id: context.id)
                         if !switching && !terminating {
                             dismissWindow(id: MacStreamWindowID.stream)
                         }
