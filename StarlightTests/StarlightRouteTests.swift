@@ -159,4 +159,52 @@ final class StarlightRouteTests: XCTestCase {
         )
         XCTAssertEqual(model.pendingStreamReplacement?.targetApp.id, 102)
     }
+
+    func testIntentCatalogLooksUpHostsAndAppsByIDAndNameAndFiltersHidden() {
+        let desk = Host(name: "Desk PC", address: "10.0.0.10", isPaired: true)
+        let lounge = Host(name: "Living Room", address: "10.0.0.20", isPaired: false)
+        let hosts = [lounge, desk]
+        let appsByHostID: [UUID: [StreamApp]] = [
+            desk.id: [
+                StreamApp(id: 101, title: "Steam Big Picture"),
+                StreamApp(id: 102, title: "Hades II"),
+                StreamApp(id: 103, title: "Secret Tool")
+            ]
+        ]
+        let hiddenByHostID: [UUID: Set<Int>] = [desk.id: [103]]
+
+        let suggestedHosts = StarlightIntentCatalog.suggestedHostEntities(hosts: hosts)
+        XCTAssertEqual(suggestedHosts.map(\.name), ["Desk PC", "Living Room"])
+
+        XCTAssertEqual(
+            StarlightIntentCatalog.hostEntities(for: [desk.id.uuidString, "Living Room"], hosts: hosts).map(\.name),
+            ["Desk PC", "Living Room"]
+        )
+        XCTAssertEqual(
+            StarlightIntentCatalog.hostEntities(matching: "desk", hosts: hosts).map(\.name),
+            ["Desk PC"]
+        )
+
+        let suggestedApps = StarlightIntentCatalog.suggestedAppEntities(
+            hosts: hosts,
+            appsByHostID: appsByHostID,
+            hiddenByHostID: hiddenByHostID
+        )
+        XCTAssertEqual(suggestedApps.map(\.title), ["Hades II", "Steam Big Picture"])
+
+        let steamID = StreamAppEntity.makeID(hostID: desk.id, appID: 101)
+        XCTAssertEqual(
+            StarlightIntentCatalog.appEntities(for: [steamID], hosts: hosts, appsByHostID: appsByHostID).map(\.title),
+            ["Steam Big Picture"]
+        )
+        XCTAssertEqual(
+            StarlightIntentCatalog.appEntities(
+                matching: "Steam Big Picture on Desk PC",
+                hosts: hosts,
+                appsByHostID: appsByHostID,
+                hiddenByHostID: hiddenByHostID
+            ).map(\.title),
+            ["Steam Big Picture"]
+        )
+    }
 }

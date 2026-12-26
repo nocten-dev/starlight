@@ -297,6 +297,7 @@ final class AppModel {
         hosts[index].name = trimmed
         hosts[index].hasCustomName = true
         settingsStore.saveHosts(hosts)
+        refreshShortcutParametersIfNeeded()
     }
 
     func addDiscoveredHost(_ discovered: DiscoveredHost) async {
@@ -316,6 +317,7 @@ final class AppModel {
         settingsStore.saveHosts(hosts)
         settingsStore.saveCachedApps(appsByHostID)
         settingsStore.saveHiddenApps(hiddenAppIDsByHostID)
+        refreshShortcutParametersIfNeeded()
     }
 
     func wakeHost(_ host: Host) async {
@@ -476,6 +478,7 @@ final class AppModel {
             guard !Task.isCancelled else { return }
             appsByHostID[host.id] = apps
             settingsStore.saveCachedApps(appsByHostID)
+            refreshShortcutParametersIfNeeded()
         } catch {
             if Self.isCancellation(error) {
                 return
@@ -978,6 +981,12 @@ final class AppModel {
             selectedHostID = host.id
         }
         settingsStore.saveHosts(hosts)
+        refreshShortcutParametersIfNeeded()
+    }
+
+    private func refreshShortcutParametersIfNeeded() {
+        guard !demoMode else { return }
+        StarlightShortcuts.updateAppShortcutParameters()
     }
 
     nonisolated static func isSameHost(_ lhs: Host, _ rhs: Host) -> Bool {
