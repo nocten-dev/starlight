@@ -371,6 +371,7 @@ struct StreamSettings: Codable, Equatable, Sendable {
     var railMode: StreamRailMode
     var multiController: Bool
     var swapABXYButtons: Bool
+    var controllerBrowsing: Bool
     var optimizeGameSettings: Bool
     var playAudioOnPC: Bool
     var audioChannels: AudioChannelConfiguration
@@ -409,6 +410,7 @@ struct StreamSettings: Codable, Equatable, Sendable {
         railMode: .autoHide,
         multiController: true,
         swapABXYButtons: false,
+        controllerBrowsing: true,
         optimizeGameSettings: true,
         playAudioOnPC: false,
         audioChannels: .stereo,
@@ -438,6 +440,7 @@ struct StreamSettings: Codable, Equatable, Sendable {
         railMode: StreamRailMode = .autoHide,
         multiController: Bool,
         swapABXYButtons: Bool,
+        controllerBrowsing: Bool = true,
         optimizeGameSettings: Bool,
         playAudioOnPC: Bool,
         audioChannels: AudioChannelConfiguration,
@@ -474,6 +477,7 @@ struct StreamSettings: Codable, Equatable, Sendable {
         self.railMode = railMode
         self.multiController = multiController
         self.swapABXYButtons = swapABXYButtons
+        self.controllerBrowsing = controllerBrowsing
         self.optimizeGameSettings = optimizeGameSettings
         self.playAudioOnPC = playAudioOnPC
         self.audioChannels = audioChannels
@@ -512,6 +516,7 @@ struct StreamSettings: Codable, Equatable, Sendable {
         railMode = try c.decodeIfPresent(StreamRailMode.self, forKey: .railMode) ?? .autoHide
         multiController = try c.decode(Bool.self, forKey: .multiController)
         swapABXYButtons = try c.decode(Bool.self, forKey: .swapABXYButtons)
+        controllerBrowsing = try c.decodeIfPresent(Bool.self, forKey: .controllerBrowsing) ?? true
         optimizeGameSettings = try c.decode(Bool.self, forKey: .optimizeGameSettings)
         playAudioOnPC = try c.decode(Bool.self, forKey: .playAudioOnPC)
         audioChannels = try c.decode(AudioChannelConfiguration.self, forKey: .audioChannels)

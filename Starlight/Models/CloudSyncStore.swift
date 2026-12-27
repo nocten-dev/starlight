@@ -135,6 +135,7 @@ struct SyncedSettingsPayload: Codable, Equatable, Sendable {
     var railMode: StreamRailMode
     var multiController: Bool
     var swapABXYButtons: Bool
+    var controllerBrowsing: Bool
     var networkMode: StreamNetworkMode
     var optimizeGameSettings: Bool
     var showStatsOverlay: Bool
@@ -153,6 +154,7 @@ struct SyncedSettingsPayload: Codable, Equatable, Sendable {
         self.railMode = settings.railMode
         self.multiController = settings.multiController
         self.swapABXYButtons = settings.swapABXYButtons
+        self.controllerBrowsing = settings.controllerBrowsing
         self.networkMode = settings.networkMode
         self.optimizeGameSettings = settings.optimizeGameSettings
         self.showStatsOverlay = settings.showStatsOverlay
@@ -173,6 +175,7 @@ struct SyncedSettingsPayload: Codable, Equatable, Sendable {
         railMode = try c.decode(StreamRailMode.self, forKey: .railMode)
         multiController = try c.decode(Bool.self, forKey: .multiController)
         swapABXYButtons = try c.decode(Bool.self, forKey: .swapABXYButtons)
+        controllerBrowsing = try c.decodeIfPresent(Bool.self, forKey: .controllerBrowsing) ?? true
         networkMode = try c.decode(StreamNetworkMode.self, forKey: .networkMode)
         optimizeGameSettings = try c.decode(Bool.self, forKey: .optimizeGameSettings)
         showStatsOverlay = try c.decode(Bool.self, forKey: .showStatsOverlay)
@@ -193,6 +196,7 @@ struct SyncedSettingsPayload: Codable, Equatable, Sendable {
         copy.railMode = railMode
         copy.multiController = multiController
         copy.swapABXYButtons = swapABXYButtons
+        copy.controllerBrowsing = controllerBrowsing
         copy.networkMode = networkMode
         copy.optimizeGameSettings = optimizeGameSettings
         copy.showStatsOverlay = showStatsOverlay

@@ -130,10 +130,12 @@ struct SettingsView: View {
 
                     Toggle("Multi-Controller Mode", isOn: $draft.multiController)
                     Toggle("Swap A/B and X/Y Buttons", isOn: $draft.swapABXYButtons)
+                    Toggle("Browse Apps with a Controller", isOn: $draft.controllerBrowsing)
+                        .accessibilityIdentifier("controller-browsing-toggle")
                 } header: {
                     Text("Input & Controls")
                 } footer: {
-                    Text("In Trackpad mode, drag moves the cursor relatively. In Touchscreen mode, taps map directly to screen coordinates. Native Touch sends multi-touch directly to Sunshine and falls back to Touchscreen on hosts without touch support. Press L1 + R1 + Start + Select on a gamepad or swipe from the left edge to disconnect.")
+                    Text("In Trackpad mode, drag moves the cursor relatively. In Touchscreen mode, taps map directly to screen coordinates. Native Touch sends multi-touch directly to Sunshine and falls back to Touchscreen on hosts without touch support. Press L1 + R1 + Start + Select on a gamepad or swipe from the left edge to disconnect. With Browse Apps on, the d-pad or left stick moves through the app tiles, A starts the highlighted app and B clears the highlight.")
                 }
 
                 Section {
