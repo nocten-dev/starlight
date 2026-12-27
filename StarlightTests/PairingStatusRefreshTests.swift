@@ -103,3 +103,12 @@ final class PairingStatusRefreshTests: XCTestCase {
         XCTAssertTrue(host.isPaired)
     }
 }
+
+final class ClientKeyReadTests: XCTestCase {
+    func testOnlyAMissingKeyCountsAsMissing() {
+        XCTAssertNoThrow(try ClientIdentityStore.throwIfUnreadable(errSecSuccess))
+        XCTAssertNoThrow(try ClientIdentityStore.throwIfUnreadable(errSecItemNotFound))
+        XCTAssertThrowsError(try ClientIdentityStore.throwIfUnreadable(errSecInteractionNotAllowed))
+        XCTAssertThrowsError(try ClientIdentityStore.throwIfUnreadable(errSecNotAvailable))
+    }
+}
