@@ -452,14 +452,14 @@ final class SettingsStoreTests: XCTestCase {
         let insets = EdgeInsets(top: 50, leading: 0, bottom: 34, trailing: 0)
 
         XCTAssertEqual(model.screenSizes(for: .outer).safeArea, StreamScreenSizes(screen: .outer, seen: nil).safeArea)
-        assertSize(model.screenSizes(for: .inner).safeArea, 2853 - 2 * innerClearance, 2007 - 2 * innerClearance)
+        assertSize(model.screenSizes(for: .inner).safeArea, innerBesideRail.width, innerBesideRail.height)
 
         model.recordStreamScene(StreamSceneMetrics(windowSize: CGSize(width: 678, height: 466), safeAreaInsets: insets, scale: 3))
         assertSize(model.screenSizes(for: .outer).safeArea, 2034, outerPictureHeight)
-        assertSize(model.screenSizes(for: .inner).safeArea, 2853 - 2 * innerClearance, 2007 - 2 * innerClearance)
+        assertSize(model.screenSizes(for: .inner).safeArea, innerBesideRail.width, innerBesideRail.height)
 
         model.recordStreamScene(StreamSceneMetrics(windowSize: CGSize(width: 951, height: 669), safeAreaInsets: insets, scale: 3))
-        assertSize(model.screenSizes(for: .inner).safeArea, 2853 - 2 * innerClearance, 2007 - 2 * innerClearance)
+        assertSize(model.screenSizes(for: .inner).safeArea, innerBesideRail.width, innerBesideRail.height)
         assertSize(model.screenSizes(for: .outer).safeArea, 2034, outerPictureHeight)
 
         model.recordStreamScene(StreamSceneMetrics(windowSize: CGSize(width: 600, height: 400), safeAreaInsets: insets, scale: 3))
@@ -468,6 +468,39 @@ final class SettingsStoreTests: XCTestCase {
     }
 
     private var outerPictureHeight: CGFloat { 1398 - (StreamRailMetrics.horizontalSize.height + 2 * StreamRailMetrics.stripMargin) * 3 }
+    @MainActor
+    func testSafeAreaOnTheInnerScreenIsThePictureBesideTheRail() {
+        let (model, identityStore) = makeModel()
+        defer { identityStore.deleteAll() }
+        model.hasHinge = true
+        let table = StreamScreen.inner.tableMetrics
+        let camera = StreamCameraInputs(leading: 0, trailing: 0, scale: table.scale, screen: .inner)
+        let inputs = StreamPoseInputs(size: CGSize(width: table.nativePixels.width / table.scale, height: table.nativePixels.height / table.scale), camera: camera)
+        let drawn = StreamPoseResolver.frames(for: .overlay, inputs: inputs, hasRail: true).video
+
+        let sent = model.safeAreaPixels(for: table)
+        assertSize(sent, drawn.width * table.scale, drawn.height * table.scale)
+        assertSize(sent, innerBesideRail.width, innerBesideRail.height)
+
+        model.settings.railMode = .off
+        assertSize(model.safeAreaPixels(for: table), 2853 - 2 * innerClearance, 2007 - 2 * innerClearance)
+    }
+
+    @MainActor
+    func testTheOuterSafeAreaKeepsItsSizeBecauseTheRailSitsInTheCameraStrip() {
+        let (model, identityStore) = makeModel()
+        defer { identityStore.deleteAll() }
+        model.hasHinge = true
+        let withRail = model.screenSizes(for: .outer).safeArea
+        model.settings.railMode = .off
+        XCTAssertEqual(model.screenSizes(for: .outer).safeArea, withRail)
+        assertSize(withRail, 2034, outerPictureHeight)
+    }
+
+    private var innerBesideRail: CGSize {
+        CGSize(width: 2853 - StreamRailMetrics.width * 3 - innerClearance, height: 2007 - 2 * innerClearance)
+    }
+
     private var innerClearance: CGFloat { StreamSceneMetrics.cornerClearance(radius: StreamScreen.inner.cornerRadiusPixels) }
 
     private func assertSize(_ size: CGSize?, _ width: CGFloat, _ height: CGFloat, file: StaticString = #filePath, line: UInt = #line) {
@@ -522,6 +555,8 @@ final class SettingsStoreTests: XCTestCase {
         defer { identityStore.deleteAll() }
         let scene = StreamSceneMetrics(windowSize: CGSize(width: 678, height: 466), safeAreaInsets: EdgeInsets(top: 50, leading: 17, bottom: 34, trailing: 17), scale: 3)
 
+        assertSize(model.safeAreaPixels(for: scene), 2034 - StreamRailMetrics.width * 3, 1398)
+        model.settings.railMode = .off
         assertSize(model.safeAreaPixels(for: scene), 2034 - 2 * 51, 1398)
         model.hasHinge = true
         assertSize(model.safeAreaPixels(for: scene), 2034, outerPictureHeight)
@@ -551,7 +586,7 @@ final class SettingsStoreTests: XCTestCase {
         model.hasHinge = true
         let portrait = StreamSceneMetrics(windowSize: CGSize(width: 669, height: 951), safeAreaInsets: EdgeInsets(top: 50, leading: 0, bottom: 34, trailing: 0), scale: 3)
 
-        assertSize(model.safeAreaPixels(for: portrait), 2853 - 2 * innerClearance, 2007 - 2 * innerClearance)
+        assertSize(model.safeAreaPixels(for: portrait), innerBesideRail.width, innerBesideRail.height)
     }
 
     @MainActor

@@ -244,7 +244,7 @@ final class StreamDeckPictureTests: XCTestCase {
             metrics: ipadWindow(1194, 500), fold: nil, pose: .overlay, streamWidth: 2384, streamHeight: 1664
         ))
         XCTAssertEqual(plan.sizes.nativeForStream, CGSize(width: 2388, height: 1000))
-        XCTAssertEqual(plan.sizes.safePixelSize, CGSize(width: 2388, height: 1000))
+        XCTAssertEqual(plan.sizes.safePixelSize, CGSize(width: 2388 - StreamRailMetrics.width * 2, height: 1000))
         XCTAssertFalse(plan.sizes.usesDeckPicture)
         let target = plan.settings.resolution.dimensions(nativeSize: plan.sizes.nativeForStream, safeAreaSize: plan.sizes.safePixelSize)
         XCTAssertEqual(target.width, 2384)

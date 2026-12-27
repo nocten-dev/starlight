@@ -277,11 +277,13 @@ final class AppModel {
         currentScene.map { safeAreaPixels(for: $0) } ?? scenePixelSize
     }
 
+    private var railBesidePicture: Bool { settings.railMode != .off }
+
     func safeAreaPixels(for metrics: StreamSceneMetrics) -> CGSize {
-        guard hasHinge else { return metrics.safeRect(screen: nil).rect.size }
+        guard hasHinge else { return metrics.streamSafeSize(screen: nil, railBeside: railBesidePicture) }
         let screen = StreamScreen.classify(nativePixels: metrics.nativePixels)
         let source = metrics.isLandscape ? metrics : (lastSeenScenes[screen] ?? screen.tableMetrics)
-        return source.safeRect(screen: screen).rect.size
+        return source.streamSafeSize(screen: screen, railBeside: railBesidePicture)
     }
 
     func deckPicturePixels(for metrics: StreamSceneMetrics, fold: StreamFold? = nil) -> CGSize? {
@@ -289,7 +291,7 @@ final class AppModel {
     }
 
     func screenSizes(for screen: StreamScreen, scene sceneOverride: StreamSceneMetrics? = nil) -> StreamScreenSizes {
-        let sizes = StreamScreenSizes(screen: screen, seen: lastSeenScenes[screen])
+        let sizes = StreamScreenSizes(screen: screen, seen: lastSeenScenes[screen], railBeside: railBesidePicture)
         guard screen == .inner, let scene = sceneOverride ?? currentScene, let deck = deckPicturePixels(for: scene) else { return sizes }
         return StreamScreenSizes(native: deck, safeArea: sizes.safeArea)
     }

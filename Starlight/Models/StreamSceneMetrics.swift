@@ -75,9 +75,9 @@ struct StreamScreenSizes: Equatable, Sendable {
     let native: CGSize
     let safeArea: CGSize
 
-    init(screen: StreamScreen, seen: StreamSceneMetrics?) {
+    init(screen: StreamScreen, seen: StreamSceneMetrics?, railBeside: Bool = false) {
         native = screen.panelPixels
-        safeArea = (seen ?? screen.tableMetrics).safeRect(screen: screen).rect.size
+        safeArea = (seen ?? screen.tableMetrics).streamSafeSize(screen: screen, railBeside: railBeside)
     }
 
     init(native: CGSize, safeArea: CGSize) {
@@ -183,6 +183,21 @@ struct StreamSceneMetrics: Equatable, Sendable, Codable {
             height: nativePixels.height
         )
         return StreamSafeRect(rect: rect, strip: strip, edge: side)
+    }
+
+    // a rail column beside the picture leaves it narrower than the safe rect, and Fill would crop the difference
+    func streamSafeSize(screen: StreamScreen?, railBeside: Bool) -> CGSize {
+        let safe = safeRect(screen: screen).rect.size
+        guard railBeside, isLandscape, scale > 0 else { return safe }
+        let camera = StreamCameraInputs(
+            leading: leadingInsetPixels / scale,
+            trailing: trailingInsetPixels / scale,
+            scale: scale,
+            screen: screen
+        )
+        let inputs = StreamPoseInputs(size: CGSize(width: nativePixels.width / scale, height: nativePixels.height / scale), camera: camera)
+        let video = StreamPoseResolver.frames(for: .overlay, inputs: inputs, hasRail: true).video
+        return CGSize(width: min(safe.width, video.width * scale), height: min(safe.height, video.height * scale))
     }
 
     func deckPicturePixels(fold: StreamFold? = nil) -> CGSize? {
