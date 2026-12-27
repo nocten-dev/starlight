@@ -514,8 +514,12 @@ final class AppModel {
                     let resolved = try await httpClient.fetchServerInfoResolved(host: host, useHTTPS: false)
                     guard !Task.isCancelled else { return }
                     host.apply(serverInfo: resolved.info, authenticatedOverHTTPS: false)
-                    host.isPaired = false
-                    host.pairedWithClientUniqueId = nil
+                    // a timeout or a dropped handshake over https says nothing about the pairing,
+                    // only a host turning the client away does
+                    if Self.hostRejectedClient(error) {
+                        host.isPaired = false
+                        host.pairedWithClientUniqueId = nil
+                    }
                     if let index = hosts.firstIndex(where: { $0.id == hostID }) {
                         hosts[index] = host
                         persistHosts()
@@ -536,6 +540,17 @@ final class AppModel {
                 hosts[index].state = .offline
                 settingsStore.saveHosts(hosts)
             }
+        }
+    }
+
+    nonisolated static func hostRejectedClient(_ error: Error) -> Bool {
+        switch error as? StreamError {
+        case .notPaired:
+            return true
+        case .serverError(let code, _):
+            return code == 401 || code == 403
+        default:
+            return false
         }
     }
 
