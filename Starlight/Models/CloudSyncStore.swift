@@ -51,11 +51,12 @@ struct SyncedHostPayload: Codable, Equatable, Sendable {
     var serverCodecModeSupport: Int
     var isPaired: Bool
     var pairedWithClientUniqueId: String?
+    var pairedWithClientCert: String?
     var alternateAddresses: [HostAddress]
     var externalAddress: HostAddress?
     var lastStunLookupAt: Date?
 
-    init(host: Host, localClientUniqueId: String?) {
+    init(host: Host, localClientUniqueId: String?, localClientCert: String? = nil) {
         self.id = host.id
         self.name = host.name
         self.hasCustomName = host.hasCustomName
@@ -70,16 +71,19 @@ struct SyncedHostPayload: Codable, Equatable, Sendable {
         self.serverCodecModeSupport = host.serverCodecModeSupport
         self.isPaired = host.isPaired
         self.pairedWithClientUniqueId = host.pairedWithClientUniqueId ?? (host.isPaired ? localClientUniqueId : nil)
+        self.pairedWithClientCert = host.pairedWithClientCert ?? (host.isPaired ? localClientCert : nil)
         self.alternateAddresses = host.alternateAddresses
         self.externalAddress = host.externalAddress
         self.lastStunLookupAt = host.lastStunLookupAt
     }
 
-    func toHost(existingLocal: Host?, localClientUniqueId: String?) -> Host {
+    func toHost(existingLocal: Host?, localClientUniqueId: String?, localClientCert: String? = nil) -> Host {
         let resolvedPaired = Self.resolvePaired(
             syncedPaired: isPaired,
             pairedWithClientUniqueId: pairedWithClientUniqueId,
-            localClientUniqueId: localClientUniqueId
+            localClientUniqueId: localClientUniqueId,
+            pairedWithClientCert: pairedWithClientCert,
+            localClientCert: localClientCert
         )
         return Host(
             id: id,
@@ -96,6 +100,7 @@ struct SyncedHostPayload: Codable, Equatable, Sendable {
             serverCodecModeSupport: serverCodecModeSupport,
             isPaired: resolvedPaired,
             pairedWithClientUniqueId: pairedWithClientUniqueId,
+            pairedWithClientCert: pairedWithClientCert,
             currentGameId: existingLocal?.currentGameId ?? 0,
             state: existingLocal?.state ?? .unknown,
             alternateAddresses: alternateAddresses,
@@ -107,9 +112,15 @@ struct SyncedHostPayload: Codable, Equatable, Sendable {
     static func resolvePaired(
         syncedPaired: Bool,
         pairedWithClientUniqueId: String?,
-        localClientUniqueId: String?
+        localClientUniqueId: String?,
+        pairedWithClientCert: String? = nil,
+        localClientCert: String? = nil
     ) -> Bool {
         guard syncedPaired else { return false }
+        // hosts trust the client cert, which syncs with icloud keychain; the unique id can differ per device
+        if let pairedCert = pairedWithClientCert, !pairedCert.isEmpty, let localCert = localClientCert, !localCert.isEmpty {
+            return pairedCert == localCert
+        }
         guard let pairedUID = pairedWithClientUniqueId, !pairedUID.isEmpty,
               let localUID = localClientUniqueId, !localUID.isEmpty else {
             return false
@@ -264,6 +275,7 @@ enum CloudSyncMerger {
         remoteRecords: [UUID: SyncedHostRecord],
         remoteTombstones: [UUID: Date],
         localClientUniqueId: String?,
+        localClientCert: String? = nil,
         now: Date,
         tombstoneTTL: TimeInterval = defaultTombstoneTTL
     ) -> CloudHostMergeResult {
@@ -281,7 +293,7 @@ enum CloudSyncMerger {
         var localRecords: [UUID: SyncedHostRecord] = [:]
         for host in localHosts {
             localHostByID[host.id] = host
-            let payload = SyncedHostPayload(host: host, localClientUniqueId: localClientUniqueId)
+            let payload = SyncedHostPayload(host: host, localClientUniqueId: localClientUniqueId, localClientCert: localClientCert)
             let timestamp = localUpdatedAt[host.id] ?? (remoteRecords[host.id] == nil ? now : Date.distantPast)
             localRecords[host.id] = SyncedHostRecord(host: payload, updatedAt: timestamp)
         }
@@ -321,7 +333,7 @@ enum CloudSyncMerger {
         var seen = Set<UUID>()
         for host in localHosts {
             if let record = winningRecords[host.id] {
-                orderedHosts.append(record.host.toHost(existingLocal: host, localClientUniqueId: localClientUniqueId))
+                orderedHosts.append(record.host.toHost(existingLocal: host, localClientUniqueId: localClientUniqueId, localClientCert: localClientCert))
                 seen.insert(host.id)
             }
         }
@@ -334,7 +346,7 @@ enum CloudSyncMerger {
                 return $0.host.id.uuidString < $1.host.id.uuidString
             }
         for record in addedRemote {
-            orderedHosts.append(record.host.toHost(existingLocal: nil, localClientUniqueId: localClientUniqueId))
+            orderedHosts.append(record.host.toHost(existingLocal: nil, localClientUniqueId: localClientUniqueId, localClientCert: localClientCert))
         }
 
         let shouldPush = winningRecords != remoteRecords || activeTombstones != remoteTombstones
@@ -410,6 +422,7 @@ final class CloudSyncStore: @unchecked Sendable {
         hosts: [Host],
         removedHostIDs: [UUID] = [],
         localClientUniqueId: String?,
+        localClientCert: String? = nil,
         syncEnabled: Bool,
         now: Date = Date()
     ) {
@@ -424,7 +437,7 @@ final class CloudSyncStore: @unchecked Sendable {
         }
 
         for host in hosts {
-            let payload = SyncedHostPayload(host: host, localClientUniqueId: localClientUniqueId)
+            let payload = SyncedHostPayload(host: host, localClientUniqueId: localClientUniqueId, localClientCert: localClientCert)
             if state.lastSyncedHosts[host.id] != payload {
                 state.lastSyncedHosts[host.id] = payload
                 state.hostUpdatedAt[host.id] = now
@@ -446,6 +459,7 @@ final class CloudSyncStore: @unchecked Sendable {
             remoteRecords: remoteRecords,
             remoteTombstones: remoteTombstones,
             localClientUniqueId: localClientUniqueId,
+            localClientCert: localClientCert,
             now: now
         )
         if merged.shouldPushRemote {
@@ -477,6 +491,7 @@ final class CloudSyncStore: @unchecked Sendable {
         localHosts: [Host],
         localSettings: StreamSettings,
         localClientUniqueId: String?,
+        localClientCert: String? = nil,
         now: Date = Date()
     ) -> (hosts: [Host], settings: StreamSettings)? {
         guard localSettings.iCloudSyncEnabled else { return nil }
@@ -486,7 +501,7 @@ final class CloudSyncStore: @unchecked Sendable {
 
         // Catch any local edits made while sync was disabled before merging with remote.
         for host in localHosts {
-            let payload = SyncedHostPayload(host: host, localClientUniqueId: localClientUniqueId)
+            let payload = SyncedHostPayload(host: host, localClientUniqueId: localClientUniqueId, localClientCert: localClientCert)
             if state.lastSyncedHosts[host.id] != payload && state.hostUpdatedAt[host.id] == nil {
                 state.lastSyncedHosts[host.id] = payload
             }
@@ -505,6 +520,7 @@ final class CloudSyncStore: @unchecked Sendable {
             remoteRecords: remoteHosts,
             remoteTombstones: remoteTombstones,
             localClientUniqueId: localClientUniqueId,
+            localClientCert: localClientCert,
             now: now
         )
 

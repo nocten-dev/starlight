@@ -169,6 +169,7 @@ final class AppModel {
             localHosts: hosts,
             localSettings: settings,
             localClientUniqueId: identityStore.loadExistingUniqueId(),
+            localClientCert: identityStore.loadExistingCertFingerprint(),
             now: now
         ) else {
             return
@@ -209,6 +210,7 @@ final class AppModel {
             hosts: hosts,
             removedHostIDs: removedHostIDs,
             localClientUniqueId: identityStore.loadExistingUniqueId(),
+            localClientCert: identityStore.loadExistingCertFingerprint(),
             syncEnabled: settings.iCloudSyncEnabled
         )
     }
@@ -519,6 +521,7 @@ final class AppModel {
                     if Self.hostRejectedClient(error) {
                         host.isPaired = false
                         host.pairedWithClientUniqueId = nil
+                        host.pairedWithClientCert = nil
                     }
                     if let index = hosts.firstIndex(where: { $0.id == hostID }) {
                         hosts[index] = host
@@ -665,6 +668,7 @@ final class AppModel {
         hosts[index].serverCertPEM = outcome.serverCertPEM
         hosts[index].isPaired = true
         hosts[index].pairedWithClientUniqueId = identityStore.loadExistingUniqueId()
+        hosts[index].pairedWithClientCert = identityStore.loadExistingCertFingerprint()
         hosts[index].state = .online
         persistHosts()
 
@@ -1174,6 +1178,9 @@ final class AppModel {
         }
         if merged.pairedWithClientUniqueId == nil {
             merged.pairedWithClientUniqueId = existing.pairedWithClientUniqueId
+        }
+        if merged.pairedWithClientCert == nil {
+            merged.pairedWithClientCert = existing.pairedWithClientCert
         }
         if merged.macAddress == nil {
             merged.macAddress = existing.macAddress

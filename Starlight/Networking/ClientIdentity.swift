@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import Security
 
@@ -38,6 +39,19 @@ final class ClientIdentityStore: @unchecked Sendable {
             }
             return loadUniqueId(synchronizable: true) ?? loadUniqueId(synchronizable: false)
         }
+    }
+
+    func loadExistingCertFingerprint() -> String? {
+        lock.withLock {
+            let der = cached?.certificateDER
+                ?? ((try? loadCertificate(synchronizable: true)) ?? (try? loadCertificate(synchronizable: false)))
+                    .flatMap { SecCertificateCopyData($0) as Data }
+            return der.map { Self.fingerprint(of: $0) }
+        }
+    }
+
+    static func fingerprint(of certDER: Data) -> String {
+        SHA256.hash(data: certDER).map { String(format: "%02x", $0) }.joined()
     }
 
     func loadOrCreate() throws -> ClientIdentityMaterial {
@@ -220,6 +234,9 @@ final class ClientIdentityStore: @unchecked Sendable {
             if addStatus == errSecSuccess || addStatus == errSecDuplicateItem {
                 deleteUniqueId(synchronizable: false)
             }
+            if addStatus == errSecDuplicateItem, let synced = loadUniqueId(synchronizable: true) {
+                return synced
+            }
             return legacy
         }
         return try createAndStoreUniqueId()
@@ -259,6 +276,9 @@ final class ClientIdentityStore: @unchecked Sendable {
             Self.uniqueIdAddAttributes(service: service, uniqueId: uid, synchronizable: true) as CFDictionary,
             nil
         )
+        if syncStatus == errSecDuplicateItem, let synced = loadUniqueId(synchronizable: true) {
+            return synced
+        }
         if syncStatus == errSecSuccess || syncStatus == errSecDuplicateItem {
             return uid
         }
