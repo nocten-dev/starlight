@@ -5,7 +5,7 @@ final class LibraryPoseUITests: PoseUITestCase {
     override var launchScreen: String { "host-detail" }
 
     private var firstApp: XCUIElement {
-        app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Steam Big Picture'")).firstMatch
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Veloren'")).firstMatch
     }
 
     private var interactiveElements: [XCUIElement] {
@@ -17,7 +17,7 @@ final class LibraryPoseUITests: PoseUITestCase {
         try enter(angle: .pi, portrait: true, ready: firstApp)
         snapshot("library-upright")
 
-        let tiles = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Hades II' OR label CONTAINS 'Cyberpunk' OR label CONTAINS 'Desktop' OR label BEGINSWITH 'Steam Big Picture'"))
+        let tiles = app.buttons.matching(NSPredicate(format: "label CONTAINS 'SuperTuxKart' OR label CONTAINS '0 A.D.' OR label CONTAINS 'Desktop' OR label BEGINSWITH 'Veloren'"))
         let frames = tiles.allElementsBoundByIndex.map(\.frame).filter { $0.width > 40 && $0.height > 40 }
         let search = app.searchFields.firstMatch
         if search.exists {

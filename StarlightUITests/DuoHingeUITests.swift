@@ -9,7 +9,7 @@ final class DuoHingeUITests: XCTestCase {
     func testAllScreensAcrossDuoHingeAngles() {
         let screens: [(arg: String, expectedElement: String)] = [
             ("host-list", "Desk PC"),
-            ("host-detail", "Steam Big Picture"),
+            ("host-detail", "Veloren"),
             ("add-host", "Add Host"),
             ("settings", "Settings"),
             ("pairing-pin", "Pair Host")

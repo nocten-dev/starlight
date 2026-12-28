@@ -19,7 +19,8 @@ struct ExternalStreamDisplayView: View {
             if model.demoStream {
                 StreamDemoVideoCard(
                     scalingMode: model.settings.videoScaling,
-                    aspect: model.demoVideoAspect
+                    aspect: model.demoVideoAspect,
+                    frame: model.demoStreamFrame
                 )
                 .ignoresSafeArea()
             }

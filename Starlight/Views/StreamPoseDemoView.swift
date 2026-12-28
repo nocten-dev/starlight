@@ -37,17 +37,23 @@ struct StreamAuditProbe: View {
 struct StreamDemoVideoCard: View {
     var scalingMode: VideoScalingMode = .fit
     var aspect: CGFloat = 16.0 / 9.0
+    var frame: CGImage?
 
     private var card: some View {
         ZStack {
-            LinearGradient(colors: [.indigo, .teal], startPoint: .topLeading, endPoint: .bottomTrailing)
-            VStack(spacing: 4) {
-                Image(systemName: "gamecontroller.fill")
-                    .font(.largeTitle)
-                Text("game video")
-                    .font(.headline)
+            if let frame {
+                Image(decorative: frame, scale: 1)
+                    .resizable()
+            } else {
+                LinearGradient(colors: [.indigo, .teal], startPoint: .topLeading, endPoint: .bottomTrailing)
+                VStack(spacing: 4) {
+                    Image(systemName: "gamecontroller.fill")
+                        .font(.largeTitle)
+                    Text("game video")
+                        .font(.headline)
+                }
+                .foregroundStyle(.white)
             }
-            .foregroundStyle(.white)
         }
         .aspectRatio(aspect, contentMode: scalingMode == .fill ? .fill : .fit)
     }

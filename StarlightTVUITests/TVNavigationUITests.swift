@@ -100,8 +100,8 @@ final class TVNavigationUITests: XCTestCase {
         let resumeButton = app.buttons["tv-running-resume"]
         XCTAssertTrue(resumeButton.waitForExistence(timeout: 10))
         XCTAssertTrue(app.buttons["tv-running-quit"].exists)
-        let steamCard = app.buttons["tv-app-card-Steam Big Picture"]
-        XCTAssertTrue(steamCard.exists)
+        let velorenCard = app.buttons["tv-app-card-Veloren"]
+        XCTAssertTrue(velorenCard.exists)
 
         XCTAssertTrue(
             steerFocus(to: resumeButton),

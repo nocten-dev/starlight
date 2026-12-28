@@ -1,6 +1,6 @@
 import XCTest
 
-/// Verifies starlight:// deep links against the demo host list ("Desk PC" has Steam Big Picture running).
+/// Verifies starlight:// deep links against the demo host list ("Desk PC" has Veloren running).
 @MainActor
 final class DeepLinkUITests: XCTestCase {
     private var app: XCUIApplication!
@@ -18,11 +18,11 @@ final class DeepLinkUITests: XCTestCase {
             .matching(NSPredicate(format: "label CONTAINS 'Desk PC'")).firstMatch
         XCTAssertTrue(deskRow.waitForExistence(timeout: 10), "demo host list did not load")
 
-        let url = try XCTUnwrap(URL(string: "starlight://stream?host=Desk%20PC&app=Hades%20II"))
+        let url = try XCTUnwrap(URL(string: "starlight://stream?host=Desk%20PC&app=SuperTuxKart"))
         app.open(url)
 
         let prompt = app.descendants(matching: .any)
-            .matching(NSPredicate(format: "label == 'Quit Steam Big Picture and start Hades II?'")).firstMatch
+            .matching(NSPredicate(format: "label == 'Quit Veloren and start SuperTuxKart?'")).firstMatch
         XCTAssertTrue(prompt.waitForExistence(timeout: 10), "deep link did not show busy-host prompt")
     }
 
@@ -34,7 +34,7 @@ final class DeepLinkUITests: XCTestCase {
             .matching(NSPredicate(format: "label CONTAINS 'Desk PC'")).firstMatch
         XCTAssertTrue(deskRow.waitForExistence(timeout: 10), "demo host list did not load")
 
-        let url = try XCTUnwrap(URL(string: "starlight://stream?host=Missing%20PC&app=Steam"))
+        let url = try XCTUnwrap(URL(string: "starlight://stream?host=Missing%20PC&app=Veloren"))
         app.open(url)
 
         let notice = app.staticTexts

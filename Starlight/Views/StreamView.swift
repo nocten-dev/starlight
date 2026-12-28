@@ -364,7 +364,7 @@ struct StreamView: View {
 
             #if DEBUG
             if model.demoStream {
-                StreamDemoVideoCard(scalingMode: scaling, aspect: model.demoVideoAspect)
+                StreamDemoVideoCard(scalingMode: scaling, aspect: model.demoVideoAspect, frame: model.demoStreamFrame)
                     .allowsHitTesting(false)
             }
             #endif

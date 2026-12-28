@@ -194,7 +194,7 @@ struct MacStreamView: View {
                                     videoAspect: videoAspect(active),
                                     scalingMode: model.settings.videoScaling
                                 )
-                                MacDemoVideoCard()
+                                MacDemoVideoCard(frame: model.demoStreamFrame)
                                     .frame(width: drawn.width, height: drawn.height)
                                     .position(x: drawn.midX, y: drawn.midY)
                                     .allowsHitTesting(false)
@@ -673,7 +673,18 @@ private struct MacStreamHUDView: View {
 
 #if DEBUG
 private struct MacDemoVideoCard: View {
+    var frame: CGImage?
+
     var body: some View {
+        if let frame {
+            Image(decorative: frame, scale: 1)
+                .resizable()
+        } else {
+            placeholder
+        }
+    }
+
+    private var placeholder: some View {
         ZStack {
             LinearGradient(
                 colors: [

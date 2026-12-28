@@ -182,6 +182,7 @@ public final class AppModel {
     public private(set) var demoStreamPixels = CGSize(width: 1920, height: 1080)
     public private(set) var demoRailRevealed = false
     public private(set) var demoListing = false
+    public private(set) var demoStreamFrame: CGImage?
 
     public init(
         settingsStore: SettingsStore = SettingsStore(),
@@ -1572,27 +1573,30 @@ public final class AppModel {
         )
 
         hosts = [workstation, livingRoom, studio]
+        // open source games only, so store screenshots can show the library
         appsByHostID[workstation.id] = [
-            StreamApp(id: 101, title: "Steam Big Picture", isHDRSupported: true),
+            StreamApp(id: 101, title: "Veloren", isHDRSupported: true),
             StreamApp(id: 102, title: "Desktop", isHDRSupported: true),
-            StreamApp(id: 103, title: "Hades II", isHDRSupported: false),
-            StreamApp(id: 104, title: "Cyberpunk 2077", isHDRSupported: true),
-            StreamApp(id: 105, title: "Elden Ring", isHDRSupported: true),
-            StreamApp(id: 106, title: "Baldur's Gate 3", isHDRSupported: false),
-            StreamApp(id: 107, title: "Forza Horizon 5", isHDRSupported: true),
-            StreamApp(id: 108, title: "Hollow Knight", isHDRSupported: false),
-            StreamApp(id: 109, title: "Doom Eternal", isHDRSupported: true),
-            StreamApp(id: 110, title: "Disco Elysium", isHDRSupported: false)
+            StreamApp(id: 103, title: "SuperTuxKart", isHDRSupported: false),
+            StreamApp(id: 104, title: "0 A.D.", isHDRSupported: true),
+            StreamApp(id: 105, title: "Red Eclipse", isHDRSupported: true),
+            StreamApp(id: 106, title: "Battle for Wesnoth", isHDRSupported: false),
+            StreamApp(id: 107, title: "Mindustry", isHDRSupported: true),
+            StreamApp(id: 108, title: "Xonotic", isHDRSupported: false),
+            StreamApp(id: 109, title: "OpenTTD", isHDRSupported: true),
+            StreamApp(id: 110, title: "Luanti", isHDRSupported: false)
         ]
-        // store screenshots can't show real game or store names
-        demoListing = args.contains("-demo-listing-names")
-        if demoListing {
-            let titles = [101: "Game Library", 103: "Lantern Drift", 104: "Iron Meridian", 105: "Ember Vale",
-                          106: "Saltmarsh Tactics", 107: "Kestrel GT", 108: "Moth and Lamp", 109: "Night Courier",
-                          110: "Tidewright"]
-            appsByHostID[workstation.id] = appsByHostID[workstation.id]?.map { app in
-                StreamApp(id: app.id, title: titles[app.id] ?? app.title, isHDRSupported: app.isHDRSupported)
+        demoListing = args.contains("-demo-listing")
+        // cover art stays out of the repo: <dir>/<app id>.jpg and <dir>/stream.jpg
+        if let at = args.firstIndex(of: "-demo-art"), at + 1 < args.count {
+            let dir = URL(fileURLWithPath: args[at + 1], isDirectory: true)
+            func image(_ name: String) -> CGImage? {
+                (try? Data(contentsOf: dir.appendingPathComponent(name))).flatMap(BoxArtDiskCache.decodeImage)
             }
+            for app in appsByHostID[workstation.id] ?? [] {
+                boxArtByKey[boxArtKey(hostID: workstation.id, appID: app.id)] = image("\(app.id).jpg")
+            }
+            demoStreamFrame = image("stream.jpg")
         }
 
         switch screen {
