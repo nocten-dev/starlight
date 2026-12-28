@@ -58,6 +58,7 @@ struct StarlightMacApp: App {
         let appModel = AppModel()
         _model = State(initialValue: appModel)
         AppDependencyManager.shared.add(dependency: appModel)
+        appModel.refreshAppShortcuts = { StarlightShortcuts.updateAppShortcutParameters() }
     }
 
     private var libraryCommandsDisabled: Bool {

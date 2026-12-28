@@ -1411,9 +1411,12 @@ public final class AppModel {
         launchOrResume(host: latestHost, app: pending.targetApp)
     }
 
+    // app shortcuts only register from the app target, so each app hands in its own refresh
+    public var refreshAppShortcuts: () -> Void = {}
+
     private func refreshShortcutParametersIfNeeded() {
         guard !demoMode, Bundle.main.bundleURL.pathExtension == "app" else { return }
-        StarlightShortcuts.updateAppShortcutParameters()
+        refreshAppShortcuts()
     }
 
     public nonisolated static func isSameHost(_ lhs: Host, _ rhs: Host) -> Bool {

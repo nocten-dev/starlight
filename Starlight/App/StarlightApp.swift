@@ -11,6 +11,7 @@ struct StarlightApp: App {
         let appModel = AppModel()
         _model = State(initialValue: appModel)
         AppDependencyManager.shared.add(dependency: appModel)
+        appModel.refreshAppShortcuts = { StarlightShortcuts.updateAppShortcutParameters() }
     }
 
     var body: some Scene {
