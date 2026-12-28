@@ -114,12 +114,12 @@ final class StreamSafeRectTests: XCTestCase {
         }
     }
 
-    func testWithoutAStripTheLayoutIsTheOldOne() {
+    func testWithoutAStripTheVideoClearsTheCurvedSideOrTheCameraInset() {
         for item in cases where item.edge == nil {
             let size = item.window
             let overlay = frames(.overlay, item)
             XCTAssertFalse(overlay.usesCameraStrip, item.name)
-            let inset: CGFloat = item.screen == .inner ? 55 : 0
+            let inset: CGFloat = item.screen == .inner ? 55 : item.insets.leading
             XCTAssertEqual(
                 overlay.video,
                 CGRect(x: inset, y: 0, width: size.width - rail - inset, height: size.height),
@@ -127,11 +127,12 @@ final class StreamSafeRectTests: XCTestCase {
             )
             XCTAssertEqual(overlay.rail, CGRect(x: size.width - rail, y: 0, width: rail, height: size.height), item.name)
 
+            let side: CGFloat = item.screen == .inner ? 55 : 0
             let tent = frames(.tent, item)
-            XCTAssertEqual(tent.video, CGRect(x: inset, y: 0, width: size.width - 2 * inset, height: size.height), item.name)
+            XCTAssertEqual(tent.video, CGRect(x: side, y: 0, width: size.width - 2 * side, height: size.height), item.name)
             XCTAssertEqual(
                 tent.controls,
-                CGRect(x: inset, y: 0, width: size.width - rail - inset, height: size.height),
+                CGRect(x: side, y: 0, width: size.width - rail - side, height: size.height),
                 item.name
             )
         }

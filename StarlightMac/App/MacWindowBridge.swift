@@ -133,11 +133,11 @@ struct MacDisplaySafeArea: Equatable, Sendable {
 
 enum MacStreamSafeAreaLayout {
     static func topInset(
-        resolution: ResolutionPreset,
+        shape: VideoShape,
         isFullScreen: Bool,
         windowSafeAreaInsets: NSEdgeInsets
     ) -> CGFloat {
-        guard isFullScreen, resolution == .safeArea else { return 0 }
+        guard isFullScreen, shape == .fit else { return 0 }
         return max(0, windowSafeAreaInsets.top)
     }
 }

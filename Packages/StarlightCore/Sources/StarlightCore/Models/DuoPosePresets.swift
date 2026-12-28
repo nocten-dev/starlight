@@ -143,10 +143,12 @@ public enum DuoPosePresetKey: String, Codable, CaseIterable, Hashable, Identifia
 public struct DuoPosePreset: Codable, Equatable, Sendable {
     public var deckMode: StreamDeckMode?
     public var touchMode: TouchInputMode?
+    public var wholeScreen: Bool?
 
-    public init(deckMode: StreamDeckMode? = nil, touchMode: TouchInputMode? = nil) {
+    public init(deckMode: StreamDeckMode? = nil, touchMode: TouchInputMode? = nil, wholeScreen: Bool? = nil) {
         self.deckMode = deckMode
         self.touchMode = touchMode
+        self.wholeScreen = wholeScreen
     }
 }
 
@@ -191,6 +193,7 @@ public struct DuoPosePresets: Codable, Equatable, Sendable {
     public mutating func update(
         deckMode: StreamDeckMode? = nil,
         touchMode: TouchInputMode? = nil,
+        wholeScreen: Bool? = nil,
         for key: DuoPosePresetKey
     ) {
         var existing = presets[key] ?? DuoPosePreset()
@@ -199,6 +202,9 @@ public struct DuoPosePresets: Codable, Equatable, Sendable {
         }
         if let touchMode {
             existing.touchMode = touchMode
+        }
+        if let wholeScreen {
+            existing.wholeScreen = wholeScreen
         }
         presets[key] = existing
     }
@@ -217,6 +223,19 @@ public enum DuoPosePresetPolicy {
         }
         let allowed = StreamDeckPolicy.availableModes(for: pose, hasHinge: hasHinge)
         return allowed.contains(saved) ? saved : fallback
+    }
+
+    // only the poses that split the screen between picture and controls have a whole screen option
+    public static func offersWholeScreen(_ key: DuoPosePresetKey?) -> Bool {
+        switch key {
+        case .upright, .laptop, .book: return true
+        case .flat, .tent, .outerUpright, .outerSideways, nil: return false
+        }
+    }
+
+    public static func wholeScreen(for key: DuoPosePresetKey?, presets: DuoPosePresets) -> Bool {
+        guard offersWholeScreen(key), let key else { return false }
+        return presets.preset(for: key)?.wholeScreen ?? false
     }
 
     public static func resolvedTouchMode(

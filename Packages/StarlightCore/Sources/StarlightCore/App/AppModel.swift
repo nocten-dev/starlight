@@ -322,12 +322,13 @@ public final class AppModel {
     public func updateDuoPosePreset(
         for key: DuoPosePresetKey,
         deckMode: StreamDeckMode? = nil,
-        touchMode: TouchInputMode? = nil
+        touchMode: TouchInputMode? = nil,
+        wholeScreen: Bool? = nil
     ) {
-        settings.duoPosePresets.update(deckMode: deckMode, touchMode: touchMode, for: key)
+        settings.duoPosePresets.update(deckMode: deckMode, touchMode: touchMode, wholeScreen: wholeScreen, for: key)
         guard !demoMode else { return }
         var persisted = settingsStore.loadSettings()
-        persisted.duoPosePresets.update(deckMode: deckMode, touchMode: touchMode, for: key)
+        persisted.duoPosePresets.update(deckMode: deckMode, touchMode: touchMode, wholeScreen: wholeScreen, for: key)
         settingsStore.saveSettings(persisted)
     }
 
@@ -351,6 +352,11 @@ public final class AppModel {
         currentScene.map { safeAreaPixels(for: $0) } ?? scenePixelSize
     }
 
+    public var sceneStreamSizes: StreamScreenSizes {
+        guard let scene = currentScene else { return StreamScreenSizes(native: scenePixelSize, safeArea: scenePixelSize) }
+        return StreamScreenSizes(native: pictureSizes(for: scene, fold: nil, pose: .overlay).native, safeArea: safeAreaPixels(for: scene))
+    }
+
     private var railBesidePicture: Bool {
         #if os(iOS)
         settings.railMode != .off
@@ -360,39 +366,49 @@ public final class AppModel {
     }
 
     public func safeAreaPixels(for metrics: StreamSceneMetrics) -> CGSize {
-        guard hasHinge else { return metrics.streamSafeSize(screen: nil, railBeside: railBesidePicture) }
+        let innerPortrait = !metrics.isLandscape && StreamScreen.classify(nativePixels: metrics.nativePixels) == .inner
+        return pictureSizes(for: metrics, fold: nil, pose: innerPortrait ? .upright : .overlay).safeArea
+    }
+
+    // every hinge pose asks for the area that pose draws, so the stream fills it
+    public func pictureSizes(for metrics: StreamSceneMetrics, fold: StreamFold?, pose: StreamPose, wholeScreen: Bool = false) -> StreamScreenSizes {
+        guard hasHinge, metrics.scale > 0 else {
+            return StreamScreenSizes(
+                native: metrics.streamWholeSize(railBeside: railBesidePicture),
+                safeArea: metrics.streamSafeSize(screen: nil, railBeside: railBesidePicture)
+            )
+        }
         let screen = StreamScreen.classify(nativePixels: metrics.nativePixels)
-        let source = metrics.isLandscape ? metrics : (lastSeenScenes[screen] ?? screen.tableMetrics)
-        return source.streamSafeSize(screen: screen, railBeside: railBesidePicture)
+        return StreamPoseResolver.screenSizes(
+            for: metrics,
+            screen: screen,
+            fold: fold,
+            pose: pose,
+            hasRail: railBesidePicture,
+            wholeScreen: wholeScreen
+        )
     }
 
-    public func deckPicturePixels(for metrics: StreamSceneMetrics, fold: StreamFold? = nil) -> CGSize? {
-        hasHinge ? metrics.deckPicturePixels(fold: fold) : nil
+    public func screenSizes(for screen: StreamScreen) -> StreamScreenSizes {
+        StreamScreenSizes(screen: screen, seen: lastSeenScenes[screen], railBeside: railBesidePicture)
     }
 
-    public func screenSizes(for screen: StreamScreen, scene sceneOverride: StreamSceneMetrics? = nil) -> StreamScreenSizes {
-        let sizes = StreamScreenSizes(screen: screen, seen: lastSeenScenes[screen], railBeside: railBesidePicture)
-        guard screen == .inner, let scene = sceneOverride ?? currentScene, let deck = deckPicturePixels(for: scene) else { return sizes }
-        return StreamScreenSizes(native: deck, safeArea: sizes.safeArea)
-    }
-
-    public func streamSizes(for metrics: StreamSceneMetrics, fold: StreamFold?) -> StreamSizes {
+    public func streamSizes(for metrics: StreamSceneMetrics, fold: StreamFold?, pose: StreamPose, wholeScreen: Bool = false) -> StreamSizes {
         let pixelSize = CGSize(
             width: max(metrics.nativePixels.width, 320 * metrics.scale),
             height: max(metrics.nativePixels.height, 240 * metrics.scale)
         )
-        let safeArea = safeAreaPixels(for: metrics)
-        let safePixelSize = CGSize(
-            width: max(safeArea.width, 320 * metrics.scale),
-            height: max(safeArea.height, 240 * metrics.scale)
-        )
-        let deck = deckPicturePixels(for: metrics, fold: fold)
+        let picture = pictureSizes(for: metrics, fold: fold, pose: pose, wholeScreen: wholeScreen)
+        func floored(_ size: CGSize) -> CGSize {
+            CGSize(width: max(size.width, 320 * metrics.scale), height: max(size.height, 240 * metrics.scale))
+        }
+        let layoutPose = StreamPoseResolver.layoutPose(pose, wholeScreen: wholeScreen)
         return StreamSizes(
             metrics: metrics,
             pixelSize: pixelSize,
-            nativeForStream: deck ?? pixelSize,
-            safePixelSize: safePixelSize,
-            usesDeckPicture: deck != nil
+            nativeForStream: floored(picture.native),
+            safePixelSize: floored(picture.safeArea),
+            usesDeckPicture: hasHinge && (layoutPose == .upright || layoutPose == .laptop)
         )
     }
 
@@ -400,20 +416,13 @@ public final class AppModel {
         metrics: StreamSceneMetrics,
         fold: StreamFold?,
         pose: StreamPose,
+        wholeScreen: Bool = false,
         streamWidth: Int,
         streamHeight: Int
     ) -> StreamRestartPlan? {
-        let sizes = streamSizes(for: metrics, fold: fold)
-        if hasHinge {
-            guard pose == .upright || pose == .laptop, sizes.usesDeckPicture else { return nil }
-        }
+        let sizes = streamSizes(for: metrics, fold: fold, pose: pose, wholeScreen: wholeScreen)
         let settings = settingsForStream(nativePixels: sizes.pixelSize)
-        let target = settings.resolution.dimensions(
-            nativeSize: sizes.nativeForStream,
-            safeAreaSize: sizes.safePixelSize,
-            customWidth: settings.customWidth,
-            customHeight: settings.customHeight
-        )
+        let target = settings.dimensions(nativeSize: sizes.nativeForStream, safeAreaSize: sizes.safePixelSize)
         guard StreamRestartPolicy.offersRestart(
             currentWidth: streamWidth,
             currentHeight: streamHeight,
@@ -450,12 +459,7 @@ public final class AppModel {
     ) -> StreamRestartPlan? {
         let sizes = streamSizes(for: metrics, nativeOverride: nativeOverride)
         let settings = settingsForStream(nativePixels: sizes.pixelSize)
-        let target = settings.resolution.dimensions(
-            nativeSize: sizes.nativeForStream,
-            safeAreaSize: sizes.safePixelSize,
-            customWidth: settings.customWidth,
-            customHeight: settings.customHeight
-        )
+        let target = settings.dimensions(nativeSize: sizes.nativeForStream, safeAreaSize: sizes.safePixelSize)
         guard StreamRestartPolicy.offersRestart(
             currentWidth: streamWidth,
             currentHeight: streamHeight,
@@ -471,12 +475,7 @@ public final class AppModel {
     }
 
     public var currentResolutionDimensions: (width: Int, height: Int) {
-        settings.resolution.dimensions(
-            nativeSize: scenePixelSize,
-            safeAreaSize: sceneSafeAreaPixelSize,
-            customWidth: settings.customWidth,
-            customHeight: settings.customHeight
-        )
+        settings.dimensions(nativeSize: sceneStreamSizes.native, safeAreaSize: sceneStreamSizes.safeArea)
     }
 
     public func startDiscovery() {
@@ -1504,6 +1503,11 @@ public final class AppModel {
                     ? CGSize(width: parts[0], height: parts[1])
                     : CGSize(width: (1080 * parts[0] / parts[1]).rounded(), height: 1080)
             }
+        }
+        if let at = args.firstIndex(of: "-demo-shape"), at + 1 < args.count,
+           let shape = VideoShape(rawValue: args[at + 1]) {
+            settings.shape = shape
+            settings.innerVideo.shape = shape
         }
         if let at = args.firstIndex(of: "-demo-scaling"), at + 1 < args.count,
            let mode = VideoScalingMode(rawValue: args[at + 1]) {

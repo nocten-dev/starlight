@@ -89,7 +89,8 @@ final class MacStreamWindowPolicyTests: XCTestCase {
         let safe = CGSize(width: 3024, height: 1890)
 
         var safeSettings = StreamSettings.default
-        safeSettings.resolution = .safeArea
+        safeSettings.resolution = .fullNative
+        safeSettings.shape = .fit
         XCTAssertEqual(
             MacStreamWindowPolicy.targetStreamPixelSize(
                 settings: safeSettings,
@@ -101,6 +102,7 @@ final class MacStreamWindowPolicyTests: XCTestCase {
 
         var presetSettings = StreamSettings.default
         presetSettings.resolution = .p1080
+        presetSettings.shape = .widescreen
         XCTAssertEqual(
             MacStreamWindowPolicy.targetStreamPixelSize(
                 settings: presetSettings,
@@ -108,6 +110,15 @@ final class MacStreamWindowPolicyTests: XCTestCase {
                 screenSafeAreaPixels: safe
             ),
             CGSize(width: 1920, height: 1080)
+        )
+        presetSettings.shape = .whole
+        XCTAssertEqual(
+            MacStreamWindowPolicy.targetStreamPixelSize(
+                settings: presetSettings,
+                screenNativePixels: native,
+                screenSafeAreaPixels: safe
+            ),
+            CGSize(width: 1656, height: 1080)
         )
     }
 

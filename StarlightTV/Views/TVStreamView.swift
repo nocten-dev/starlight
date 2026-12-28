@@ -414,6 +414,7 @@ struct TVStreamView: View {
             model.settings.resolution,
             nativeSize: nativeSize
         )
+        resolvedSettings.shape = .widescreen
         session.start(
             host: context.host,
             app: context.app,

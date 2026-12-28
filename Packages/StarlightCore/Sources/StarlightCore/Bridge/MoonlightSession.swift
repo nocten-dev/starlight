@@ -942,12 +942,7 @@ public final class MoonlightSession {
 
             guard !Task.isCancelled, !isStopping else { return }
 
-            let dims = settings.resolution.dimensions(
-                nativeSize: nativeSize,
-                safeAreaSize: safeAreaSize,
-                customWidth: settings.customWidth,
-                customHeight: settings.customHeight
-            )
+            let dims = settings.dimensions(nativeSize: nativeSize, safeAreaSize: safeAreaSize)
             stats.width = dims.width
             stats.height = dims.height
 

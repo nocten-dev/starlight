@@ -186,7 +186,7 @@ final class CloudSyncTests: XCTestCase {
         local.fps = FrameRateOption(120)
         local.bitrateKbps = 50_000
         local.hasManualBitrateOverride = true
-        local.innerVideo.resolution = .safeArea
+        local.innerVideo.resolution = .p720
         local.innerVideo.fps = FrameRateOption(90)
         local.videoScaling = .fit
         local.controlLayoutConfig.opacity = 0.65
@@ -239,7 +239,7 @@ final class CloudSyncTests: XCTestCase {
         XCTAssertEqual(merged.settings.resolution, .p1440)
         XCTAssertEqual(merged.settings.fps, FrameRateOption(120))
         XCTAssertEqual(merged.settings.bitrateKbps, 50_000)
-        XCTAssertEqual(merged.settings.innerVideo.resolution, .safeArea)
+        XCTAssertEqual(merged.settings.innerVideo.resolution, .p720)
         XCTAssertEqual(merged.settings.innerVideo.fps, FrameRateOption(90))
         XCTAssertEqual(merged.settings.videoScaling, .fit)
         XCTAssertEqual(merged.settings.controlLayoutConfig, local.controlLayoutConfig)

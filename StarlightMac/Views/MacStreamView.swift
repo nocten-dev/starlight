@@ -158,7 +158,7 @@ struct MacStreamView: View {
             isFullScreen: activeFullScreen
         )
         let topInset = MacStreamSafeAreaLayout.topInset(
-            resolution: model.settings.resolution,
+            shape: model.settings.shape,
             isFullScreen: activeFullScreen,
             windowSafeAreaInsets: windowInsets
         )

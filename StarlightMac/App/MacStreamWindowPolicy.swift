@@ -58,12 +58,7 @@ enum MacStreamWindowPolicy {
         screenNativePixels: CGSize,
         screenSafeAreaPixels: CGSize
     ) -> CGSize {
-        let dims = settings.resolution.dimensions(
-            nativeSize: screenNativePixels,
-            safeAreaSize: screenSafeAreaPixels,
-            customWidth: settings.customWidth,
-            customHeight: settings.customHeight
-        )
+        let dims = settings.dimensions(nativeSize: screenNativePixels, safeAreaSize: screenSafeAreaPixels)
         return CGSize(width: dims.width, height: dims.height)
     }
 

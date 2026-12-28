@@ -26,29 +26,39 @@ public enum ResolutionPreset: String, Codable, CaseIterable, Identifiable, Senda
         }
     }
 
+    // picker order for the quality setting. safe area only survives for decoding settings saved before the shape split
+    public static let qualities: [ResolutionPreset] = [.fullNative, .p4k, .p1440, .p1080, .p720, .p360, .custom]
+
+    public var fixedHeight: Int? {
+        switch self {
+        case .p360: return 360
+        case .p720: return 720
+        case .p1080: return 1080
+        case .p1440: return 1440
+        case .p4k: return 2160
+        case .safeArea, .fullNative, .custom: return nil
+        }
+    }
+
     public func dimensions(
+        shape: VideoShape? = nil,
         nativeSize: CGSize,
         safeAreaSize: CGSize? = nil,
         customWidth: Int = 1920,
         customHeight: Int = 1080
     ) -> (width: Int, height: Int) {
         switch self {
-        case .p360:
-            return (640, 360)
-        case .p720:
-            return (1280, 720)
-        case .p1080:
-            return (1920, 1080)
-        case .p1440:
-            return (2560, 1440)
-        case .p4k:
-            return (3840, 2160)
-        case .safeArea:
-            return Self.alignedLandscapeDimensions(for: safeAreaSize ?? nativeSize)
-        case .fullNative:
-            return Self.alignedLandscapeDimensions(for: nativeSize)
         case .custom:
             return Self.alignedDimensions(width: customWidth, height: customHeight)
+        case .safeArea:
+            return Self.alignedLandscapeDimensions(for: safeAreaSize ?? nativeSize)
+        case .fullNative, .p360, .p720, .p1080, .p1440, .p4k:
+            let base = (shape ?? VideoShape.legacy(self)).pictureSize(nativeSize: nativeSize, safeAreaSize: safeAreaSize)
+            guard let height = fixedHeight else { return Self.alignedLandscapeDimensions(for: base) }
+            let long = max(base.width, base.height)
+            let short = max(1, min(base.width, base.height))
+            let width = Int((CGFloat(height) * long / short).rounded())
+            return Self.alignedDimensions(width: width, height: height)
         }
     }
 
@@ -64,6 +74,49 @@ public enum ResolutionPreset: String, Codable, CaseIterable, Identifiable, Senda
         let longSide = max(Int(size.width.rounded()), Int(size.height.rounded()))
         let shortSide = min(Int(size.width.rounded()), Int(size.height.rounded()))
         return alignedDimensions(width: longSide, height: shortSide)
+    }
+}
+
+public enum VideoShape: String, Codable, CaseIterable, Identifiable, Sendable {
+    case fit
+    case whole
+    case widescreen
+
+    public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .fit: return "Fit the Screen"
+        case .whole: return "Whole Screen"
+        case .widescreen: return "16:9"
+        }
+    }
+
+    public var clearsCorners: Bool { self != .whole }
+
+    public static func legacy(_ preset: ResolutionPreset) -> VideoShape {
+        switch preset {
+        case .safeArea: return .fit
+        case .fullNative, .custom: return .whole
+        case .p360, .p720, .p1080, .p1440, .p4k: return .widescreen
+        }
+    }
+
+    public static let hostHint = "The host has to switch its display to this size for the picture to fill the screen. On Sunshine, set the display device resolution option to automatic or use a virtual display. If the host keeps its own size, the black bars end up inside the video."
+
+    public func pictureSize(nativeSize: CGSize, safeAreaSize: CGSize?) -> CGSize {
+        switch self {
+        case .whole:
+            return nativeSize
+        case .fit:
+            return safeAreaSize ?? nativeSize
+        case .widescreen:
+            let area = safeAreaSize ?? nativeSize
+            let long = max(area.width, area.height)
+            let short = min(area.width, area.height)
+            let width = min(long, short * 16 / 9)
+            return CGSize(width: width, height: width * 9 / 16)
+        }
     }
 }
 
@@ -319,11 +372,51 @@ public enum AudioChannelConfiguration: String, Codable, CaseIterable, Identifiab
 
 public struct VideoProfile: Codable, Equatable, Sendable {
     public var resolution: ResolutionPreset
+    public var shape: VideoShape
     public var customWidth: Int
     public var customHeight: Int
     public var fps: FrameRateOption
     public var bitrateKbps: Int
     public var hasManualBitrateOverride: Bool
+
+    public init(
+        resolution: ResolutionPreset,
+        shape: VideoShape? = nil,
+        customWidth: Int,
+        customHeight: Int,
+        fps: FrameRateOption,
+        bitrateKbps: Int,
+        hasManualBitrateOverride: Bool
+    ) {
+        self.shape = shape ?? VideoShape.legacy(resolution)
+        self.resolution = resolution == .safeArea ? .fullNative : resolution
+        self.customWidth = customWidth
+        self.customHeight = customHeight
+        self.fps = fps
+        self.bitrateKbps = bitrateKbps
+        self.hasManualBitrateOverride = hasManualBitrateOverride
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case resolution, shape, customWidth, customHeight, fps, bitrateKbps, hasManualBitrateOverride
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            resolution: try c.decode(ResolutionPreset.self, forKey: .resolution),
+            shape: try c.decodeIfPresent(VideoShape.self, forKey: .shape),
+            customWidth: try c.decode(Int.self, forKey: .customWidth),
+            customHeight: try c.decode(Int.self, forKey: .customHeight),
+            fps: try c.decode(FrameRateOption.self, forKey: .fps),
+            bitrateKbps: try c.decode(Int.self, forKey: .bitrateKbps),
+            hasManualBitrateOverride: try c.decode(Bool.self, forKey: .hasManualBitrateOverride)
+        )
+    }
+
+    public func dimensions(nativeSize: CGSize, safeAreaSize: CGSize?) -> (width: Int, height: Int) {
+        resolution.dimensions(shape: shape, nativeSize: nativeSize, safeAreaSize: safeAreaSize, customWidth: customWidth, customHeight: customHeight)
+    }
 
     public func resolvedBitrateKbps(width: Int, height: Int) -> Int {
         let kbps = hasManualBitrateOverride
@@ -355,6 +448,7 @@ public struct VideoProfile: Codable, Equatable, Sendable {
 
 public struct StreamSettings: Codable, Equatable, Sendable {
     public var resolution: ResolutionPreset
+    public var shape: VideoShape
     public var customWidth: Int
     public var customHeight: Int
     public var fps: FrameRateOption
@@ -462,9 +556,11 @@ public struct StreamSettings: Codable, Equatable, Sendable {
         iCloudSyncEnabled: Bool = true,
         enablePictureInPicture: Bool = true,
         backgroundGracePeriod: BackgroundGracePeriod = .seconds60,
-        duoPosePresets: DuoPosePresets = .empty
+        duoPosePresets: DuoPosePresets = .empty,
+        shape: VideoShape? = nil
     ) {
-        self.resolution = resolution
+        self.shape = shape ?? VideoShape.legacy(resolution)
+        self.resolution = resolution == .safeArea ? .fullNative : resolution
         self.customWidth = customWidth
         self.customHeight = customHeight
         self.fps = fps
@@ -472,6 +568,7 @@ public struct StreamSettings: Codable, Equatable, Sendable {
         self.hasManualBitrateOverride = hasManualBitrateOverride
         self.innerVideo = innerVideo ?? VideoProfile(
             resolution: resolution,
+            shape: shape,
             customWidth: customWidth,
             customHeight: customHeight,
             fps: fps,
@@ -504,7 +601,9 @@ public struct StreamSettings: Codable, Equatable, Sendable {
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        resolution = try c.decode(ResolutionPreset.self, forKey: .resolution)
+        let savedResolution = try c.decode(ResolutionPreset.self, forKey: .resolution)
+        shape = try c.decodeIfPresent(VideoShape.self, forKey: .shape) ?? VideoShape.legacy(savedResolution)
+        resolution = savedResolution == .safeArea ? .fullNative : savedResolution
         customWidth = try c.decode(Int.self, forKey: .customWidth)
         customHeight = try c.decode(Int.self, forKey: .customHeight)
         fps = try c.decode(FrameRateOption.self, forKey: .fps)
@@ -512,6 +611,7 @@ public struct StreamSettings: Codable, Equatable, Sendable {
         hasManualBitrateOverride = try c.decodeIfPresent(Bool.self, forKey: .hasManualBitrateOverride) ?? false
         innerVideo = try c.decodeIfPresent(VideoProfile.self, forKey: .innerVideo) ?? VideoProfile(
             resolution: resolution,
+            shape: shape,
             customWidth: customWidth,
             customHeight: customHeight,
             fps: fps,
@@ -561,6 +661,7 @@ public struct StreamSettings: Codable, Equatable, Sendable {
         get {
             VideoProfile(
                 resolution: resolution,
+                shape: shape,
                 customWidth: customWidth,
                 customHeight: customHeight,
                 fps: fps,
@@ -570,12 +671,17 @@ public struct StreamSettings: Codable, Equatable, Sendable {
         }
         set {
             resolution = newValue.resolution
+            shape = newValue.shape
             customWidth = newValue.customWidth
             customHeight = newValue.customHeight
             fps = newValue.fps
             bitrateKbps = newValue.bitrateKbps
             hasManualBitrateOverride = newValue.hasManualBitrateOverride
         }
+    }
+
+    public func dimensions(nativeSize: CGSize, safeAreaSize: CGSize?) -> (width: Int, height: Int) {
+        video.dimensions(nativeSize: nativeSize, safeAreaSize: safeAreaSize)
     }
 
     public func applying(_ screen: StreamScreen) -> StreamSettings {

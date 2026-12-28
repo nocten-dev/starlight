@@ -204,7 +204,7 @@ final class StreamPoseFramesTests: XCTestCase {
         XCTAssertEqual(tall.video.midX, 334.5, accuracy: 0.001)
     }
 
-    func testBookCentersTheVideoAcrossTheFoldBetweenTwoPadColumns() {
+    func testBookPinsTheVideoToTheTopAcrossTheFoldBetweenTwoPadColumns() {
         let size = CGSize(width: 951, height: 669)
         let fold = StreamFold(frame: CGRect(x: 455, y: 0, width: 41, height: 669), isActive: true)
         let frames = StreamPoseResolver.frames(for: .book, inputs: inputs(size: size, fold: fold), hasRail: false)
@@ -212,7 +212,7 @@ final class StreamPoseFramesTests: XCTestCase {
         XCTAssertEqual(frames.video.width, 951 - 2 * column, accuracy: 0.001)
         XCTAssertEqual(frames.video.midX, 475.5, accuracy: 0.001)
         XCTAssertEqual(frames.video.width / frames.video.height, 16.0 / 9.0, accuracy: 0.001)
-        XCTAssertEqual(frames.video.midY, 334.5, accuracy: 0.001)
+        XCTAssertEqual(frames.video.minY, 0, accuracy: 0.001)
         XCTAssertLessThan(frames.video.minX, fold.frame.minX)
         XCTAssertGreaterThan(frames.video.maxX, fold.frame.maxX)
         XCTAssertGreaterThanOrEqual(frames.video.minX, column)

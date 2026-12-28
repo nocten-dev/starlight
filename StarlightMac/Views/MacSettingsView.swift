@@ -99,40 +99,37 @@ struct MacSettingsView: View {
         }
     }
 
+    private func dimensions(for preset: ResolutionPreset, sizes: StreamScreenSizes) -> (width: Int, height: Int) {
+        var shown = draft.video
+        shown.resolution = preset
+        return shown.dimensions(nativeSize: sizes.native, safeAreaSize: sizes.safeArea)
+    }
+
     private var videoTab: some View {
-        let sizes = StreamScreenSizes(native: model.scenePixelSize, safeArea: model.sceneSafeAreaPixelSize)
-        let nativeDims = ResolutionPreset.fullNative.dimensions(nativeSize: sizes.native, safeAreaSize: sizes.safeArea)
-        let safeDims = ResolutionPreset.safeArea.dimensions(nativeSize: sizes.native, safeAreaSize: sizes.safeArea)
-        let customDims = ResolutionPreset.custom.dimensions(
-            nativeSize: sizes.native,
-            customWidth: draft.video.customWidth,
-            customHeight: draft.video.customHeight
-        )
-        let currentDims = draft.video.resolution.dimensions(
-            nativeSize: sizes.native,
-            safeAreaSize: sizes.safeArea,
-            customWidth: draft.video.customWidth,
-            customHeight: draft.video.customHeight
-        )
+        let sizes = model.sceneStreamSizes
+        let currentDims = draft.video.dimensions(nativeSize: sizes.native, safeAreaSize: sizes.safeArea)
         let shownKbps = draft.video.resolvedBitrateKbps(width: currentDims.width, height: currentDims.height)
         let shownText = StreamSettings.formatBitrate(kbps: shownKbps)
         let bitrateLabel = draft.video.hasManualBitrateOverride ? shownText : "Auto, \(shownText)"
 
         return Form {
             Section {
-                Picker("Resolution", selection: $draft.video.resolution) {
-                    ForEach(ResolutionPreset.allCases) { preset in
-                        switch preset {
-                        case .fullNative:
-                            Text("Native (\(nativeDims.width)×\(nativeDims.height))").tag(preset)
-                        case .safeArea:
-                            Text("Safe Area (\(safeDims.width)×\(safeDims.height))").tag(preset)
-                        case .custom:
-                            Text("Custom (\(customDims.width)×\(customDims.height))").tag(preset)
-                        default:
-                            let d = preset.dimensions(nativeSize: sizes.native)
-                            Text("\(preset.title) (\(d.width)×\(d.height))").tag(preset)
+                if draft.video.resolution != .custom {
+                    Picker("Picture", selection: $draft.video.shape) {
+                        ForEach(VideoShape.allCases) { shape in
+                            let d = ResolutionPreset.fullNative.dimensions(shape: shape, nativeSize: sizes.native, safeAreaSize: sizes.safeArea)
+                            Text("\(shape.title) (\(d.width)×\(d.height))").tag(shape)
                         }
+                    }
+                    .onChange(of: draft.video.shape) { _, _ in
+                        draft.video.resetBitrateToAutomatic()
+                    }
+                }
+
+                Picker("Resolution", selection: $draft.video.resolution) {
+                    ForEach(ResolutionPreset.qualities) { preset in
+                        let d = dimensions(for: preset, sizes: sizes)
+                        Text("\(preset.title) (\(d.width)×\(d.height))").tag(preset)
                     }
                 }
                 .onChange(of: draft.video.resolution) { _, _ in
@@ -140,9 +137,13 @@ struct MacSettingsView: View {
                 }
 
                 if draft.video.resolution == .custom {
-                    Stepper("Width: \(customDims.width) px", value: $draft.video.customWidth, in: 640...7680, step: 8)
-                    Stepper("Height: \(customDims.height) px", value: $draft.video.customHeight, in: 360...4320, step: 8)
+                    Stepper("Width: \(currentDims.width) px", value: $draft.video.customWidth, in: 640...7680, step: 8)
+                    Stepper("Height: \(currentDims.height) px", value: $draft.video.customHeight, in: 360...4320, step: 8)
                 }
+
+                Text(VideoShape.hostHint)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
 
                 Picker("Frame Rate", selection: fpsSelection) {
                     ForEach(availableFrameRates) { option in

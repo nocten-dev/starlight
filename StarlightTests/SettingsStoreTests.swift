@@ -340,6 +340,41 @@ final class SettingsStoreTests: XCTestCase {
         XCTAssertEqual(StreamScreen.classify(nativePixels: CGSize(width: 2007, height: 2853)), .inner)
     }
 
+    func testSettingsSavedBeforeThePictureSettingKeepTheirSizes() throws {
+        var json = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(StreamSettings.default)) as? [String: Any])
+        json.removeValue(forKey: "shape")
+        json["resolution"] = "p1080"
+        var inner = try XCTUnwrap(json["innerVideo"] as? [String: Any])
+        inner.removeValue(forKey: "shape")
+        inner["resolution"] = "safeArea"
+        json["innerVideo"] = inner
+        let decoded = try JSONDecoder().decode(StreamSettings.self, from: JSONSerialization.data(withJSONObject: json))
+
+        XCTAssertEqual(decoded.shape, .widescreen)
+        XCTAssertEqual(decoded.resolution, .p1080)
+        XCTAssertEqual(decoded.innerVideo.shape, .fit)
+        XCTAssertEqual(decoded.innerVideo.resolution, .fullNative)
+        let outer = StreamScreenSizes(screen: .outer, seen: nil)
+        let sent = decoded.dimensions(nativeSize: outer.native, safeAreaSize: outer.safeArea)
+        XCTAssertEqual([sent.width, sent.height], [1920, 1080])
+        let innerSizes = StreamScreenSizes(screen: .inner, seen: nil, railBeside: true)
+        let innerSent = decoded.applying(.inner).dimensions(nativeSize: innerSizes.native, safeAreaSize: innerSizes.safeArea)
+        XCTAssertEqual([innerSent.width, innerSent.height], [2480, 2000])
+
+        let roundTrip = try JSONDecoder().decode(StreamSettings.self, from: JSONEncoder().encode(decoded))
+        XCTAssertEqual(roundTrip, decoded)
+    }
+
+    func testAFixedHeightKeepsThePictureShape() {
+        let inner = StreamScreenSizes(screen: .inner, seen: nil, railBeside: true)
+        let fit = ResolutionPreset.p1080.dimensions(shape: .fit, nativeSize: inner.native, safeAreaSize: inner.safeArea)
+        XCTAssertEqual([fit.width, fit.height], [1336, 1080])
+        let wide = ResolutionPreset.p1080.dimensions(shape: .widescreen, nativeSize: inner.native, safeAreaSize: inner.safeArea)
+        XCTAssertEqual([wide.width, wide.height], [1920, 1080])
+        let native = ResolutionPreset.fullNative.dimensions(shape: .widescreen, nativeSize: inner.native, safeAreaSize: inner.safeArea)
+        XCTAssertEqual([native.width, native.height], [2480, 1392])
+    }
+
     func testApplyingAScreenSwapsOnlyTheVideoProfile() {
         var settings = settingsWithDistinctScreens()
         settings.codec = .hevc
@@ -414,8 +449,8 @@ final class SettingsStoreTests: XCTestCase {
         let outer = StreamScreenSizes(screen: .outer, seen: nil)
         let inner = StreamScreenSizes(screen: .inner, seen: nil)
 
-        XCTAssertEqual(outer.native, CGSize(width: 1398, height: 2034))
-        XCTAssertEqual(inner.native, CGSize(width: 2007, height: 2853))
+        XCTAssertEqual(outer.native, CGSize(width: 2034, height: 1398))
+        XCTAssertEqual(inner.native, CGSize(width: 2853, height: 2007))
         let outerNative = ResolutionPreset.fullNative.dimensions(nativeSize: outer.native, safeAreaSize: outer.safeArea)
         let innerNative = ResolutionPreset.fullNative.dimensions(nativeSize: inner.native, safeAreaSize: inner.safeArea)
         XCTAssertEqual([outerNative.width, outerNative.height], [2032, 1392])
@@ -463,8 +498,8 @@ final class SettingsStoreTests: XCTestCase {
         assertSize(model.screenSizes(for: .outer).safeArea, 2034, outerPictureHeight)
 
         model.recordStreamScene(StreamSceneMetrics(windowSize: CGSize(width: 600, height: 400), safeAreaInsets: insets, scale: 3))
-        XCTAssertEqual(model.screenSizes(for: .outer).native, StreamScreen.outer.panelPixels)
-        XCTAssertEqual(model.screenSizes(for: .inner).native, StreamScreen.inner.panelPixels)
+        XCTAssertEqual(model.screenSizes(for: .outer).native, CGSize(width: 2034, height: 1398))
+        XCTAssertEqual(model.screenSizes(for: .inner).native, CGSize(width: 2853 - StreamRailMetrics.width * 3, height: 2007))
     }
 
     private var outerPictureHeight: CGFloat { 1398 - (StreamRailMetrics.horizontalSize.height + 2 * StreamRailMetrics.stripMargin) * 3 }
@@ -555,7 +590,7 @@ final class SettingsStoreTests: XCTestCase {
         defer { identityStore.deleteAll() }
         let scene = StreamSceneMetrics(windowSize: CGSize(width: 678, height: 466), safeAreaInsets: EdgeInsets(top: 50, leading: 17, bottom: 34, trailing: 17), scale: 3)
 
-        assertSize(model.safeAreaPixels(for: scene), 2034 - StreamRailMetrics.width * 3, 1398)
+        assertSize(model.safeAreaPixels(for: scene), 2034 - 17 * 3 - StreamRailMetrics.width * 3, 1398)
         model.settings.railMode = .off
         assertSize(model.safeAreaPixels(for: scene), 2034 - 2 * 51, 1398)
         model.hasHinge = true
@@ -576,17 +611,18 @@ final class SettingsStoreTests: XCTestCase {
         model.recordStreamScene(portrait)
 
         XCTAssertEqual(model.screenSizes(for: .outer).safeArea, landscape)
-        assertSize(model.sceneSafeAreaPixelSize, 2034, outerPictureHeight)
+        let boxWidth = (466 - StreamRailMetrics.width) * 3
+        assertSize(model.sceneSafeAreaPixelSize, boxWidth, boxWidth / StreamPoseResolver.streamAspectRange.lowerBound)
     }
 
     @MainActor
-    func testAStreamStartedInPortraitWithNothingMeasuredUsesTheTableForThatScreen() {
+    func testAStreamStartedInPortraitOnTheInnerScreenAsksForTheTopHalf() {
         let (model, identityStore) = makeModel()
         defer { identityStore.deleteAll() }
         model.hasHinge = true
         let portrait = StreamSceneMetrics(windowSize: CGSize(width: 669, height: 951), safeAreaInsets: EdgeInsets(top: 50, leading: 0, bottom: 34, trailing: 0), scale: 3)
 
-        assertSize(model.safeAreaPixels(for: portrait), innerBesideRail.width, innerBesideRail.height)
+        assertSize(model.safeAreaPixels(for: portrait), 2007, (951.0 / 2 - 55) * 3)
     }
 
     @MainActor

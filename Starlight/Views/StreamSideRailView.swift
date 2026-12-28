@@ -56,6 +56,8 @@ struct StreamSideRailView: View {
     let onSendSpecialKey: (SpecialKeyShortcut) -> Void
     var onEditControls: (() -> Void)?
     var onRestartAtCurrentSize: (() -> Void)?
+    var wholeScreen: Bool?
+    var onToggleWholeScreen: (() -> Void)?
     let onDisconnect: () -> Void
     let onQuitAndDisconnect: () -> Void
 
@@ -226,6 +228,15 @@ struct StreamSideRailView: View {
                 Button("Edit Controls", systemImage: "slider.horizontal.3") {
                     onTouchReveal()
                     onEditControls()
+                }
+            }
+            if let onToggleWholeScreen, let wholeScreen {
+                Button(
+                    wholeScreen ? "Split Picture and Controls" : "Use the Whole Screen",
+                    systemImage: wholeScreen ? "rectangle.split.1x2" : "rectangle.expand.vertical"
+                ) {
+                    onTouchReveal()
+                    onToggleWholeScreen()
                 }
             }
             if let onRestartAtCurrentSize {

@@ -36,6 +36,10 @@ final class SettingsBitrateUITests: XCTestCase {
             list.swipeUp()
             swipes += 1
         }
+        while !element.isHittable && swipes < 16 {
+            list.swipeDown()
+            swipes += 1
+        }
         XCTAssertTrue(element.isHittable)
     }
 
@@ -67,21 +71,36 @@ final class SettingsBitrateUITests: XCTestCase {
         XCTAssertFalse(app.buttons["\(prefix)bitrate-reset"].exists)
     }
 
-    func testNativeResolutionIsTheWholeWindowInPixels() throws {
+    func testNativeResolutionIsTheWindowBesideTheRailInPixels() throws {
         try XCTSkipIf(XCUIDevice.shared.hinge != nil, "the Duo inner window shows its picture area, see the upright native row test")
+        openSettings()
+        let rail = app.buttons["rail-mode"]
+        reveal(rail)
+        let railLabel = rail.label
+        let column = railLabel.contains("Off") ? 0 : railWidth
+        closeSettings()
+
+        // the side insets only exist in landscape, which is how a stream runs
+        XCUIDevice.shared.orientation = .landscapeLeft
+        addTeardownBlock { @MainActor in XCUIDevice.shared.orientation = .portrait }
+        RunLoop.current.run(until: Date().addingTimeInterval(2))
         openSettings()
         let native = app.buttons["resolution"]
         XCTAssertTrue(native.waitForExistence(timeout: 5))
-        XCTAssertEqual(windowPixels(), size(in: native.label, named: "Native"))
+        XCTAssertEqual(windowPixels(less: column), size(in: native.label, named: "Native"), "\(native.label), \(railLabel)")
 
-        native.tap()
-        let safeItem = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Safe Area ('")).firstMatch
+        let picture = app.buttons["shape"]
+        XCTAssertTrue(picture.waitForExistence(timeout: 5))
+        picture.tap()
+        let safeItem = fitItem()
         XCTAssertTrue(safeItem.waitForExistence(timeout: 5))
         guard let reported = size(in: native.label, named: "Native"),
-              let safe = size(in: safeItem.label, named: "Safe Area") else { return XCTFail("no sizes in the resolution rows") }
+              let safe = size(in: safeItem.label, named: "Fit the Screen") else { return XCTFail("no sizes in the picture rows") }
         XCTAssertLessThanOrEqual(safe[0], reported[0])
         XCTAssertLessThanOrEqual(safe[1], reported[1])
-        XCTAssertTrue(safe[0] < reported[0] || safe[1] < reported[1], "safe area equals native, insets were not subtracted")
+        // an ipad has no camera inset, so the two sizes match there
+        guard UIDevice.current.userInterfaceIdiom == .phone else { return }
+        XCTAssertTrue(safe[0] < reported[0] || safe[1] < reported[1], "safe area equals native, insets were not subtracted: \(native.label) / \(safeItem.label)")
     }
 
     private func turnTheInnerWindowUpright() {
@@ -115,11 +134,11 @@ final class SettingsBitrateUITests: XCTestCase {
 
         XCTAssertEqual(size(in: outer.label, named: "Native"), outerWindow, outer.label)
         XCTAssertEqual(size(in: outer.label, named: "Native"), [2032, 1392], outer.label)
-        XCTAssertEqual(size(in: inner.label, named: "Native"), [1904, 1376], inner.label)
+        XCTAssertEqual(size(in: inner.label, named: "Native"), innerFlatWholeScreen, inner.label)
         XCTAssertNotEqual(size(in: inner.label, named: "Native"), innerWindow, inner.label)
     }
 
-    func testTheInnerNativeRowIsThePictureAreaWhileTheInnerWindowIsUpright() throws {
+    func testTheInnerRowsStayTheFlatSizesWhileTheInnerWindowIsUpright() throws {
         try XCTSkipIf(XCUIDevice.shared.hinge == nil, "needs the iPhone Duo simulator")
         turnTheInnerWindowUpright()
         openSettings()
@@ -127,12 +146,22 @@ final class SettingsBitrateUITests: XCTestCase {
         XCTAssertLessThan(window.width, window.height, "the inner window is not upright")
         let inner = app.buttons["inner-resolution"]
         reveal(inner)
-        XCTAssertEqual(size(in: inner.label, named: "Native"), [1904, 1376], inner.label)
+        XCTAssertEqual(size(in: inner.label, named: "Native"), innerFlatWholeScreen, inner.label)
 
-        inner.tap()
-        let safeItem = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Safe Area'")).firstMatch
+        let picture = app.buttons["inner-shape"]
+        reveal(picture)
+        picture.tap()
+        let safeItem = fitItem()
         XCTAssertTrue(safeItem.waitForExistence(timeout: 5))
-        XCTAssertEqual(size(in: safeItem.label, named: "Safe Area"), [2752, 1904], safeItem.label)
+        XCTAssertEqual(size(in: safeItem.label, named: "Fit the Screen"), innerFlatFit, safeItem.label)
+    }
+
+    // the rail column sits beside the picture on the flat inner screen, the curved sides give up 55pt each
+    private let innerFlatWholeScreen = [2648, 2000]
+    private let innerFlatFit = [2480, 2000]
+
+    private func fitItem() -> XCUIElement {
+        app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Fit the Screen ('")).firstMatch
     }
 
     func testTheOtherScreenShowsItsSafeAreaSizeAfterAFullCloseAndAFoldedLaunch() throws {
@@ -147,23 +176,25 @@ final class SettingsBitrateUITests: XCTestCase {
         openSettings()
         let inner = app.buttons["inner-resolution"]
         reveal(inner)
-        XCTAssertEqual(size(in: inner.label, named: "Native"), [2848, 2000], inner.label)
+        XCTAssertEqual(size(in: inner.label, named: "Native"), innerFlatWholeScreen, inner.label)
 
-        inner.tap()
-        let safeItem = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Safe Area'")).firstMatch
+        let picture = app.buttons["inner-shape"]
+        reveal(picture)
+        picture.tap()
+        let safeItem = fitItem()
         XCTAssertTrue(safeItem.waitForExistence(timeout: 5))
-        XCTAssertEqual(size(in: safeItem.label, named: "Safe Area"), [2752, 1904], safeItem.label)
+        XCTAssertEqual(size(in: safeItem.label, named: "Fit the Screen"), innerFlatFit, safeItem.label)
     }
 
     func testTheOuterSafeAreaRowIsThePictureAboveTheRailBar() throws {
         try XCTSkipIf(XCUIDevice.shared.hinge == nil, "needs the iPhone Duo simulator")
         openSettings()
-        let outer = app.buttons["outer-resolution"]
+        let outer = app.buttons["outer-shape"]
         XCTAssertTrue(outer.waitForExistence(timeout: 5))
         outer.tap()
-        let safeItem = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Safe Area'")).firstMatch
+        let safeItem = fitItem()
         XCTAssertTrue(safeItem.waitForExistence(timeout: 5))
-        XCTAssertEqual(size(in: safeItem.label, named: "Safe Area"), [2032, 1176], safeItem.label)
+        XCTAssertEqual(size(in: safeItem.label, named: "Fit the Screen"), [2032, 1176], safeItem.label)
     }
 
     func testSingleScreenPhoneKeepsOneVideoGroup() throws {
@@ -179,6 +210,13 @@ final class SettingsBitrateUITests: XCTestCase {
         openSettings()
         let picker = app.buttons["rail-mode"]
         reveal(picker)
+        if !picker.label.contains("Auto-hide") {
+            picker.tap()
+            app.buttons["Auto-hide"].firstMatch.tap()
+            closeSettings()
+            openSettings()
+            reveal(picker)
+        }
         XCTAssertTrue(picker.label.contains("Auto-hide"), picker.label)
 
         picker.tap()
@@ -212,10 +250,13 @@ final class SettingsBitrateUITests: XCTestCase {
         XCTAssertTrue(picker.label.contains("Auto-hide"), picker.label)
     }
 
-    private func windowPixels() -> [Int] {
+    // the rail column sits beside the picture in landscape unless the rail is off
+    private let railWidth: CGFloat = 68
+
+    private func windowPixels(less column: CGFloat = 0) -> [Int] {
         let scale = UIScreen.main.scale
         let window = app.windows.firstMatch.frame
-        let longSide = Int((max(window.width, window.height) * scale).rounded()) & ~7
+        let longSide = Int(((max(window.width, window.height) - column) * scale).rounded()) & ~7
         let shortSide = Int((min(window.width, window.height) * scale).rounded()) & ~7
         return [longSide, shortSide]
     }

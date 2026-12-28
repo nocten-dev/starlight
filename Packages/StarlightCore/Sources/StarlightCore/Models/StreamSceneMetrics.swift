@@ -77,8 +77,7 @@ public struct StreamScreenSizes: Equatable, Sendable {
     public let safeArea: CGSize
 
     public init(screen: StreamScreen, seen: StreamSceneMetrics?, railBeside: Bool = false) {
-        native = screen.panelPixels
-        safeArea = (seen ?? screen.tableMetrics).streamSafeSize(screen: screen, railBeside: railBeside)
+        self = StreamPoseResolver.screenSizes(for: seen ?? screen.tableMetrics, screen: screen, fold: nil, pose: .overlay, hasRail: railBeside)
     }
 
     public init(native: CGSize, safeArea: CGSize) {
@@ -229,14 +228,19 @@ public struct StreamSceneMetrics: Equatable, Sendable, Codable {
         return CGSize(width: min(safe.width, video.width * scale), height: min(safe.height, video.height * scale))
     }
 
-    public func deckPicturePixels(fold: StreamFold? = nil) -> CGSize? {
-        guard scale > 0, !isLandscape else { return nil }
-        let size = CGSize(width: nativePixels.width / scale, height: nativePixels.height / scale)
-        let flatFold = fold ?? StreamFold(frame: CGRect(x: 0, y: size.height / 2, width: size.width, height: 0), isActive: false)
-        let camera = StreamCameraInputs(leading: 0, trailing: 0, scale: scale, screen: StreamScreen.classify(nativePixels: nativePixels))
-        let inputs = StreamPoseInputs(size: size, fold: flatFold, camera: camera)
-        guard let area = StreamPoseResolver.deckPictureArea(for: inputs), area.width > 0, area.height > 0 else { return nil }
-        return CGSize(width: area.width * scale, height: area.height * scale)
+    // whole screen still keeps a rail column beside the picture unless the rail floats in a camera strip
+    public func streamWholeSize(railBeside: Bool) -> CGSize {
+        guard railBeside, isLandscape, scale > 0 else { return nativePixels }
+        let camera = StreamCameraInputs(
+            leading: leadingInsetPixels / scale,
+            trailing: trailingInsetPixels / scale,
+            scale: scale,
+            screen: nil,
+            clearsCorners: false
+        )
+        let inputs = StreamPoseInputs(size: CGSize(width: nativePixels.width / scale, height: nativePixels.height / scale), camera: camera)
+        let video = StreamPoseResolver.frames(for: .overlay, inputs: inputs, hasRail: true).video
+        return CGSize(width: min(nativePixels.width, video.width * scale), height: min(nativePixels.height, video.height * scale))
     }
 
     // full height, in from each curved side by the whole corner radius, so only the curve is left black

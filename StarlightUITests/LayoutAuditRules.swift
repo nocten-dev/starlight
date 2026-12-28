@@ -35,6 +35,7 @@ struct AuditFrames {
     var safePixels: CGSize?
     var sentPixels: CGSize?
     var scale: CGFloat = 3
+    var clearsCorners = true
 }
 
 struct AuditResult {
@@ -77,10 +78,11 @@ enum LayoutAuditRules {
         streamMatchesArea: Bool
     ) -> AuditResult {
         var result = AuditResult()
+        let followsArea = asksForTheArea(pose: pose, screen: screen)
         rule1PictureStaysInsideTheUsableShape(pose: pose, screen: screen, frames: f, into: &result)
         rule2NothingCoversThePicture(pose: pose, frames: f, into: &result)
-        rule3NoWastedSpace(frames: f, streamMatchesArea: streamMatchesArea, into: &result)
-        rule4TheSettingsRowIsTheArea(pose: pose, screen: screen, frames: f, into: &result)
+        rule3NoWastedSpace(frames: f, streamMatchesArea: streamMatchesArea && followsArea, into: &result)
+        rule4TheStreamAsksForTheArea(pose: pose, screen: screen, frames: f, into: &result)
         return result
     }
 
@@ -110,7 +112,7 @@ enum LayoutAuditRules {
         if p.minX < w.minX - 1 || p.minY < w.minY - 1 || p.maxX > w.maxX + 1 || p.maxY > w.maxY + 1 {
             result.violations.append("rule 1: picture \(fmt(p)) leaves the window \(fmt(w))")
         }
-        switch screen {
+        switch f.clearsCorners ? screen : .single {
         case .inner:
             let r = innerRadius
             result.violations += cornerViolations(of: p, in: w, radii: (r, r, r, r)).map { "rule 1: " + $0 }
@@ -130,7 +132,9 @@ enum LayoutAuditRules {
                 result.notes.append("outer small corners (\(Int(small))pt) are exempt: the picture runs edge to edge on the side without the bar")
             }
         case .single:
-            break
+            if !f.clearsCorners {
+                result.notes.append("whole screen: the picture runs into the corners and under the camera bar on purpose")
+            }
         }
         if pose == .book {
             result.notes.append("book spans the fold gap by design (the picture sits between the two pad columns)")
@@ -145,8 +149,12 @@ enum LayoutAuditRules {
     static func rule2NothingCoversThePicture(pose: AuditPose, frames f: AuditFrames, into result: inout AuditResult) {
         let p = f.picture.insetBy(dx: 0.5, dy: 0.5)
         guard p.width > 0, p.height > 0 else { return }
-        for (label, frame) in f.rail where frame.intersects(p) {
-            result.violations.append("rule 2: rail button \(label) \(fmt(frame)) covers the picture \(fmt(f.picture))")
+        if !f.clearsCorners, f.rail.values.contains(where: { $0.intersects(p) }) {
+            result.notes.append("rail floats over the picture in \(pose.rawValue) (whole screen)")
+        } else {
+            for (label, frame) in f.rail where frame.intersects(p) {
+                result.violations.append("rule 2: rail button \(label) \(fmt(frame)) covers the picture \(fmt(f.picture))")
+            }
         }
         if pose.hasOverlayPad {
             result.notes.append("pad over the picture allowed in \(pose.rawValue) (overlay layout)")
@@ -176,61 +184,66 @@ enum LayoutAuditRules {
         let fillsWidth = abs(p.width - a.width) <= t
         let fillsHeight = abs(p.height - a.height) <= t
         if streamMatchesArea {
-            if !(fillsWidth && fillsHeight) {
-                result.violations.append("rule 3: the stream has the area's own shape but picture \(fmt(p)) does not fill the area \(fmt(a)) (band \(fmt(a.width - p.width)) x \(fmt(a.height - p.height)))")
+            let box = askedBox(for: a)
+            if abs(p.width - box.width) > t || abs(p.height - box.height) > t || abs(p.minY - box.minY) > t {
+                result.violations.append("rule 3: the stream has the shape it asked for but picture \(fmt(p)) does not fill \(fmt(box)) (band \(fmt(box.width - p.width)) x \(fmt(box.height - p.height)))")
             }
         } else if !(fillsWidth || fillsHeight) {
             result.violations.append("rule 3: picture \(fmt(p)) fills neither width nor height of its area \(fmt(a))")
         }
     }
 
-    static func rule4TheSettingsRowIsTheArea(pose: AuditPose, screen: AuditScreen, frames f: AuditFrames, into result: inout AuditResult) {
-        let areaPixels = CGSize(width: f.area.width * f.scale, height: f.area.height * f.scale)
-        let row: (name: String, size: CGSize?)?
-        switch (screen, pose) {
-        case (.outer, .outerLandscape), (.outer, .tent):
-            row = ("Safe Area", f.safePixels)
-        case (.inner, .upright), (.inner, .laptop):
-            row = ("Native", f.nativePixels)
-        default:
-            row = nil
+    static let streamAspectRange: ClosedRange<CGFloat> = (6.0 / 5.0)...(21.0 / 9.0)
+
+    // the size a stream asks for is the area, as a landscape box pinned to its top when the area is too narrow or too wide
+    static func askedBox(for a: CGRect) -> CGRect {
+        guard a.width > 0, a.height > 0 else { return a }
+        let aspect = a.width / a.height
+        if aspect < streamAspectRange.lowerBound {
+            return CGRect(x: a.minX, y: a.minY, width: a.width, height: a.width / streamAspectRange.lowerBound)
         }
-        guard let row else {
-            let native = f.nativePixels.map { "\(Int($0.width))x\(Int($0.height))" } ?? "none"
-            let safe = f.safePixels.map { "\(Int($0.width))x\(Int($0.height))" } ?? "none"
-            result.notes.append("rule 4 not asserted for \(pose.rawValue): area \(Int(areaPixels.width))x\(Int(areaPixels.height)) px, rows native \(native) safe \(safe)")
+        if aspect > streamAspectRange.upperBound {
+            let width = a.height * streamAspectRange.upperBound
+            return CGRect(x: a.midX - width / 2, y: a.minY, width: width, height: a.height)
+        }
+        return a
+    }
+
+    // a phone or ipad held upright asks for its window turned landscape, the way games run, and letterboxes it
+    static func asksForTheArea(pose: AuditPose, screen: AuditScreen) -> Bool {
+        !(screen == .single && pose == .portrait)
+    }
+
+    static func rule4TheStreamAsksForTheArea(pose: AuditPose, screen: AuditScreen, frames f: AuditFrames, into result: inout AuditResult) {
+        let boxPixels: CGSize
+        if asksForTheArea(pose: pose, screen: screen) {
+            let box = askedBox(for: f.area)
+            boxPixels = CGSize(width: box.width * f.scale, height: box.height * f.scale)
+        } else {
+            let w = f.window.width * f.scale
+            let h = f.window.height * f.scale
+            boxPixels = CGSize(width: max(w, h), height: min(w, h))
+        }
+        guard let sent = f.sentPixels else {
+            result.violations.append("rule 4: no stream start size for \(pose.rawValue)")
             return
         }
-        guard let size = row.size else {
-            result.violations.append("rule 4: the \(row.name) row is missing for \(pose.rawValue)")
-            return
-        }
-        if pose == .laptop {
-            result.notes.append("laptop: the Native row is the flat value (the library cannot know the fold), the size a stream starts with is checked instead")
-            guard let sent = f.sentPixels else {
-                result.violations.append("rule 4: no stream start size to compare for laptop")
-                return
-            }
-            if abs(sent.width - areaPixels.width) > alignTolerancePixels || abs(sent.height - areaPixels.height) > alignTolerancePixels {
-                result.violations.append("rule 4: a stream started in laptop asks for \(Int(sent.width))x\(Int(sent.height)) px but the picture area is \(Int(areaPixels.width))x\(Int(areaPixels.height)) px")
-            }
-            return
-        }
-        if abs(size.width - areaPixels.width) > alignTolerancePixels || abs(size.height - areaPixels.height) > alignTolerancePixels {
-            result.violations.append("rule 4: the \(row.name) row says \(Int(size.width))x\(Int(size.height)) px but the picture area is \(Int(areaPixels.width))x\(Int(areaPixels.height)) px")
+        if abs(sent.width - boxPixels.width) > alignTolerancePixels || abs(sent.height - boxPixels.height) > alignTolerancePixels {
+            result.violations.append("rule 4: a stream started in \(pose.rawValue) asks for \(Int(sent.width))x\(Int(sent.height)) px but the picture area is \(Int(boxPixels.width))x\(Int(boxPixels.height)) px")
         }
     }
 
+    // fit drops a band as tall as the corner radius under the two curved top corners, whole screen keeps the full half
     static func deckAreaExtents(pose: AuditPose, frames f: AuditFrames, foldTopEdge: CGFloat) -> [String] {
         guard areaIsTopHalf(pose: pose) else { return [] }
-        let inset = cornerClearance(innerRadius)
+        let band = f.clearsCorners ? innerRadius : 0
         let a = f.area
         var out: [String] = []
-        if abs(a.minX - (f.window.minX + inset)) > 1.5 || abs(a.maxX - (f.window.maxX - inset)) > 1.5 {
-            out.append("rule 1: the \(pose.rawValue) area \(fmt(a)) is not the window width less \(fmt(inset)) on each side")
+        if abs(a.minX - f.window.minX) > 1.5 || abs(a.maxX - f.window.maxX) > 1.5 {
+            out.append("rule 1: the \(pose.rawValue) area \(fmt(a)) is not the full window width")
         }
-        if abs(a.minY - (f.window.minY + inset)) > 1.5 {
-            out.append("rule 3: the \(pose.rawValue) area \(fmt(a)) does not start \(fmt(inset)) below the top edge")
+        if abs(a.minY - (f.window.minY + band)) > 1.5 {
+            out.append("rule 3: the \(pose.rawValue) area \(fmt(a)) does not start \(fmt(band)) below the top edge")
         }
         if abs(a.maxY - foldTopEdge) > 1.5 {
             out.append("rule 3: the \(pose.rawValue) area \(fmt(a)) stops \(fmt(foldTopEdge - a.maxY)) short of the fold edge at \(fmt(foldTopEdge))")

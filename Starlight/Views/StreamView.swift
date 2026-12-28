@@ -54,13 +54,37 @@ struct StreamView: View {
         }
     }
 
-    private func streamSizes(in proxy: GeometryProxy) -> StreamSizes {
+    // the stream asks for the area of the pose the phone is in right now, read from the geometry so it is right before the first frame
+    private func streamRequest(in proxy: GeometryProxy) -> (metrics: StreamSceneMetrics, fold: StreamFold?, pose: StreamPose, wholeScreen: Bool) {
         let metrics = StreamSceneMetrics(
             sizeInsideSafeArea: proxy.size,
             safeAreaInsets: proxy.safeAreaInsets,
             scale: displayScale
         )
-        return model.streamSizes(for: metrics, fold: fold(in: proxy))
+        let fold = fold(in: proxy)
+        let window = CGSize(width: metrics.nativePixels.width / displayScale, height: metrics.nativePixels.height / displayScale)
+        let livePose = StreamPoseResolver.resolve(
+            StreamPoseInputs(
+                size: window,
+                hingeStatus: StreamHingeStatus(hinge?.status),
+                hingeAngle: hinge?.angle.radians ?? 0,
+                fold: fold
+            ),
+            previous: pose
+        )
+        let key = DuoPosePresetKey.resolve(
+            pose: livePose,
+            screen: model.hasHinge ? StreamScreen.classify(nativePixels: metrics.nativePixels) : nil,
+            hasHinge: model.hasHinge,
+            size: window
+        )
+        let wholeScreen = DuoPosePresetPolicy.wholeScreen(for: key, presets: model.settings.duoPosePresets)
+        return (metrics, fold, livePose, wholeScreen)
+    }
+
+    private func streamSizes(in proxy: GeometryProxy) -> StreamSizes {
+        let request = streamRequest(in: proxy)
+        return model.streamSizes(for: request.metrics, fold: request.fold, pose: request.pose, wholeScreen: request.wholeScreen)
     }
 
     private func fold(in proxy: GeometryProxy) -> StreamFold? {
@@ -72,17 +96,14 @@ struct StreamView: View {
         }
     }
 
-    private func restartAtCurrentSize(session: MoonlightSession, pose: StreamPose, proxy: GeometryProxy) -> (() -> Void)? {
+    private func restartAtCurrentSize(session: MoonlightSession, proxy: GeometryProxy) -> (() -> Void)? {
         guard session.state == .streaming else { return nil }
-        let metrics = StreamSceneMetrics(
-            sizeInsideSafeArea: proxy.size,
-            safeAreaInsets: proxy.safeAreaInsets,
-            scale: displayScale
-        )
+        let request = streamRequest(in: proxy)
         guard let plan = model.restartPlan(
-            metrics: metrics,
-            fold: fold(in: proxy),
-            pose: pose,
+            metrics: request.metrics,
+            fold: request.fold,
+            pose: request.pose,
+            wholeScreen: request.wholeScreen,
             streamWidth: session.stats.width,
             streamHeight: session.stats.height
         ) else { return nil }
@@ -98,21 +119,22 @@ struct StreamView: View {
         inputs: StreamPoseInputs,
         railVisible: Bool,
         session: MoonlightSession,
-        sent: CGSize,
-        streamScene: StreamSceneMetrics
+        sizes: StreamSizes
     ) -> some View {
         #if DEBUG
         if model.demoStream {
-            let sizes = inputs.camera?.screen.map { model.screenSizes(for: $0, scene: streamScene) }
-            let native = sizes?.native ?? model.scenePixelSize
-            let safe = sizes?.safeArea ?? model.sceneSafeAreaPixelSize
+            let native = sizes.nativeForStream
+            let safe = sizes.safePixelSize
+            let streamSettings = model.settingsForStream(nativePixels: sizes.pixelSize)
+            let request = streamSettings.dimensions(nativeSize: native, safeAreaSize: safe)
+            let sent = CGSize(width: request.width, height: request.height)
             let fold = inputs.fold.map {
                 "\(Int($0.frame.minX.rounded())),\(Int($0.frame.minY.rounded())),\(Int($0.frame.width.rounded())),\(Int($0.frame.height.rounded())),\($0.isActive ? 1 : 0)"
             } ?? "none"
             let screen = inputs.camera?.screen?.rawValue ?? "single"
             StreamAuditProbe(
                 area: frames.pictureArea,
-                state: "pose=\(pose) screen=\(screen) native=\(Int(native.width))x\(Int(native.height)) safe=\(Int(safe.width))x\(Int(safe.height)) fold=\(fold) sent=\(Int(sent.width))x\(Int(sent.height)) rail=\(railVisible ? 1 : 0) bigTop=\(bigCornersOnTop ? 1 : 0) stream=\(session.stats.width)x\(session.stats.height)"
+                state: "pose=\(pose) screen=\(screen) shape=\(streamSettings.shape.rawValue) native=\(Int(native.width))x\(Int(native.height)) safe=\(Int(safe.width))x\(Int(safe.height)) fold=\(fold) sent=\(Int(sent.width))x\(Int(sent.height)) rail=\(railVisible ? 1 : 0) bigTop=\(bigCornersOnTop ? 1 : 0) stream=\(session.stats.width)x\(session.stats.height)"
             )
         }
         #endif
@@ -408,10 +430,20 @@ struct StreamView: View {
                                 ? StreamScreen.classify(nativePixels: CGSize(width: full.size.width * displayScale, height: full.size.height * displayScale))
                                 : nil,
                             bigCornersOnTop: bigCornersOnTop,
-                            clearsCorners: model.settings.innerVideo.resolution == .safeArea
+                            clearsCorners: model.settingsForStream(
+                                nativePixels: CGSize(width: full.size.width * displayScale, height: full.size.height * displayScale)
+                            ).shape.clearsCorners
                         )
                         let inputs = StreamPoseInputs(proxy: full, hinge: hinge, camera: camera)
-                        let activePose = StreamPoseResolver.resolve(inputs, previous: pose)
+                        let rawPose = StreamPoseResolver.resolve(inputs, previous: pose)
+                        let presetKey = DuoPosePresetKey.resolve(
+                            pose: rawPose,
+                            screen: camera.screen,
+                            hasHinge: model.hasHinge,
+                            size: full.size
+                        )
+                        let wholeScreen = DuoPosePresetPolicy.wholeScreen(for: presetKey, presets: model.settings.duoPosePresets)
+                        let activePose = StreamPoseResolver.layoutPose(rawPose, wholeScreen: wholeScreen)
                         let railVisible = StreamControlsPolicy.showsRail(
                             pose: activePose,
                             mode: railMode,
@@ -444,12 +476,6 @@ struct StreamView: View {
                         let availableDeckModes = StreamDeckPolicy.availableModes(
                             for: activePose,
                             hasHinge: model.hasHinge
-                        )
-                        let presetKey = DuoPosePresetKey.resolve(
-                            pose: activePose,
-                            screen: camera.screen,
-                            hasHinge: model.hasHinge,
-                            size: full.size
                         )
                         let layout = StreamPoseLayouts.make(
                             for: activePose,
@@ -512,7 +538,11 @@ struct StreamView: View {
                                     onEditControls: activePose != .tent ? {
                                         beginEditingControls(session)
                                     } : nil,
-                                    onRestartAtCurrentSize: restartAtCurrentSize(session: session, pose: activePose, proxy: proxy),
+                                    onRestartAtCurrentSize: restartAtCurrentSize(session: session, proxy: proxy),
+                                    wholeScreen: DuoPosePresetPolicy.offersWholeScreen(presetKey) ? wholeScreen : nil,
+                                    onToggleWholeScreen: presetKey.map { key in
+                                        { model.updateDuoPosePreset(for: key, wholeScreen: !wholeScreen) }
+                                    },
                                     onDisconnect: {
                                         disconnect(session)
                                     },
@@ -576,11 +606,10 @@ struct StreamView: View {
                                 inputs: inputs,
                                 railVisible: railVisible,
                                 session: session,
-                                sent: streamSizes(in: proxy).nativeForStream,
-                                streamScene: streamSizes(in: proxy).metrics
+                                sizes: streamSizes(in: proxy)
                             )
                         }
-                        .onChange(of: activePose, initial: true) { _, newPose in
+                        .onChange(of: rawPose, initial: true) { _, newPose in
                             pose = newPose
                         }
                         .onChange(of: presetKey, initial: true) { _, newKey in

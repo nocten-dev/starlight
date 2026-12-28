@@ -52,8 +52,9 @@ extension StreamPoseResolver {
         case .overlay:
             if let strip = cameraStripFrames(inputs: inputs, hasRail: hasRail) { return strip }
             let full = CGRect(x: 0, y: 0, width: bounds.width - railWidth, height: bounds.height)
-            let video = clearingPanelCorners(full, in: bounds, camera: inputs.camera)
-            return StreamPoseFrames(video: video, controls: video, rail: railFrame(x: full.maxX, height: bounds.height, width: railWidth))
+            let cleared = clearingPanelCorners(full, in: bounds, camera: inputs.camera)
+            let video = inputs.camera?.screen != nil ? pinnedLandscape(cleared) : clearingCameraInsets(cleared, in: bounds, camera: inputs.camera)
+            return StreamPoseFrames(video: video, controls: cleared, rail: railFrame(x: full.maxX, height: bounds.height, width: railWidth))
 
         case .upright, .laptop:
             let (top, bottom) = horizontalHalves(bounds: bounds, fold: inputs.fold)
@@ -91,7 +92,7 @@ extension StreamPoseResolver {
         case .book:
             let column = StreamBookMetrics.columnWidth(forWidth: bounds.width)
             let area = CGRect(x: column, y: 0, width: bounds.width - 2 * column, height: bounds.height)
-            let video = fitted(aspect: videoAspect, in: area, anchoredToTop: false)
+            let video = fitted(aspect: videoAspect, in: area, anchoredToTop: true)
             guard hasRail else {
                 return StreamPoseFrames(video: video, controls: bounds, rail: nil, area: area)
             }
@@ -105,7 +106,7 @@ extension StreamPoseResolver {
                 width: area.width,
                 height: max(0, area.height - stripHeight)
             )
-            let shrunkVideo = fitted(aspect: videoAspect, in: videoRegion, anchoredToTop: false)
+            let shrunkVideo = fitted(aspect: videoAspect, in: videoRegion, anchoredToTop: true)
             let rail = railBelow(video: shrunkVideo, region: area, avoiding: inputs.fold)
                 ?? railBelow(video: shrunkVideo, region: bounds, avoiding: inputs.fold)
                 ?? railBelow(video: shrunkVideo, region: bounds, avoiding: nil)
@@ -152,15 +153,73 @@ extension StreamPoseResolver {
         return result
     }
 
+    // the half only curves at its two top corners, so it gives up a band that tall and keeps the full width
     public static func deckPictureArea(top: CGRect, camera: StreamCameraInputs?) -> CGRect {
-        guard let camera, camera.screen == .inner, camera.scale > 0 else { return top }
-        let inset = StreamSceneMetrics.cornerClearance(radius: StreamScreen.inner.cornerRadiusPixels) / camera.scale
-        return CGRect(
-            x: top.minX + inset,
-            y: top.minY + inset,
-            width: max(0, top.width - 2 * inset),
-            height: max(0, top.height - inset)
-        )
+        guard let camera, camera.screen == .inner, camera.scale > 0, camera.clearsCorners else { return top }
+        let band = StreamScreen.inner.cornerRadiusPixels / camera.scale
+        return CGRect(x: top.minX, y: top.minY + band, width: top.width, height: max(0, top.height - band))
+    }
+
+    public static let streamAspectRange: ClosedRange<CGFloat> = (6.0 / 5.0)...(21.0 / 9.0)
+
+    // games want landscape, so an area narrower than the range gets a landscape box on top and the rest goes to controls
+    public static func clampedToStreamAspect(_ size: CGSize) -> CGSize {
+        guard size.width > 0, size.height > 0 else { return size }
+        let aspect = size.width / size.height
+        if aspect < streamAspectRange.lowerBound {
+            return CGSize(width: size.width, height: size.width / streamAspectRange.lowerBound)
+        }
+        if aspect > streamAspectRange.upperBound {
+            return CGSize(width: size.height * streamAspectRange.upperBound, height: size.height)
+        }
+        return size
+    }
+
+    public static func streamPixels(for pose: StreamPose, inputs: StreamPoseInputs, hasRail: Bool) -> CGSize? {
+        guard let scale = inputs.camera?.scale, scale > 0 else { return nil }
+        let area = frames(for: pose, inputs: inputs, hasRail: hasRail, videoAspect: streamAspectRange.lowerBound).pictureArea
+        guard area.width > 0, area.height > 0 else { return nil }
+        let size = clampedToStreamAspect(area.size)
+        return CGSize(width: size.width * scale, height: size.height * scale)
+    }
+
+    // fit and whole screen sizes for one pose, from the same frames the stream view draws
+    public static func screenSizes(
+        for metrics: StreamSceneMetrics,
+        screen: StreamScreen,
+        fold: StreamFold?,
+        pose: StreamPose,
+        hasRail: Bool,
+        wholeScreen: Bool = false
+    ) -> StreamScreenSizes {
+        let scale = metrics.scale
+        let points = CGSize(width: metrics.nativePixels.width / scale, height: metrics.nativePixels.height / scale)
+        let layoutPose = layoutPose(pose, wholeScreen: wholeScreen)
+        func pixels(clearsCorners: Bool) -> CGSize {
+            let camera = StreamCameraInputs(
+                leading: metrics.leadingInsetPixels / scale,
+                trailing: metrics.trailingInsetPixels / scale,
+                scale: scale,
+                screen: screen,
+                clearsCorners: clearsCorners
+            )
+            let inputs = StreamPoseInputs(size: points, fold: fold, camera: camera)
+            return streamPixels(for: layoutPose, inputs: inputs, hasRail: hasRail) ?? metrics.nativePixels
+        }
+        return StreamScreenSizes(native: pixels(clearsCorners: false), safeArea: pixels(clearsCorners: true))
+    }
+
+    // a phone camera inset too narrow to hold the rail still keeps a fitted picture out of it
+    private static func clearingCameraInsets(_ rect: CGRect, in bounds: CGRect, camera: StreamCameraInputs?) -> CGRect {
+        guard let camera, camera.clearsCorners else { return rect }
+        let minX = max(rect.minX, bounds.minX + camera.leading)
+        let maxX = min(rect.maxX, bounds.maxX - camera.trailing)
+        return CGRect(x: minX, y: rect.minY, width: max(0, maxX - minX), height: rect.height)
+    }
+
+    private static func pinnedLandscape(_ rect: CGRect) -> CGRect {
+        let size = clampedToStreamAspect(rect.size)
+        return CGRect(x: rect.minX, y: rect.minY, width: size.width, height: size.height)
     }
 
     public static func deckPictureArea(for inputs: StreamPoseInputs) -> CGRect? {
@@ -189,6 +248,7 @@ extension StreamPoseResolver {
 
     private static func cameraStripFrames(inputs: StreamPoseInputs, hasRail: Bool) -> StreamPoseFrames? {
         guard let safe = safeRect(for: inputs), let strip = safe.strip, let edge = safe.edge else { return nil }
+        let wholePanel = inputs.camera?.clearsCorners == false
         let horizontal = !edge.isSide
         let railSize = horizontal
             ? StreamRailMetrics.horizontalSize
@@ -201,7 +261,9 @@ extension StreamPoseResolver {
                 height: railSize.height
             )
             : nil
-        return StreamPoseFrames(video: safe.rect, controls: safe.rect, rail: rail, railIsHorizontal: horizontal, stripEdge: edge)
+        // whole screen runs the picture under the camera strip and the rail floats over it
+        let video = wholePanel ? CGRect(origin: .zero, size: inputs.size) : safe.rect
+        return StreamPoseFrames(video: video, controls: video, rail: rail, railIsHorizontal: horizontal, stripEdge: wholePanel ? nil : edge)
     }
 
     private static func fitted(aspect: CGFloat, in area: CGRect, anchoredToTop: Bool) -> CGRect {

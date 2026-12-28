@@ -36,7 +36,7 @@ struct TVSettingsView: View {
             Section {
                 Picker("Resolution", selection: resolutionBinding) {
                     ForEach(TVSettingsPolicy.resolutions) { preset in
-                        let dims = preset.dimensions(nativeSize: model.scenePixelSize)
+                        let dims = preset.dimensions(shape: .widescreen, nativeSize: model.scenePixelSize)
                         Text("\(preset.title) (\(String(dims.width))x\(String(dims.height)))").tag(preset)
                     }
                 }

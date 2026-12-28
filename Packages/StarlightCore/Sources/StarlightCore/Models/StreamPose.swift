@@ -108,6 +108,15 @@ public enum StreamPoseResolver {
         }
     }
 
+    // whole screen drops the split layouts and floats the controls over the picture, tent has nothing to split
+    public static func layoutPose(_ pose: StreamPose, wholeScreen: Bool) -> StreamPose {
+        guard wholeScreen else { return pose }
+        switch pose {
+        case .upright, .laptop, .book: return .overlay
+        case .overlay, .tent: return pose
+        }
+    }
+
     private static func spansWindow(_ fold: StreamFold, in size: CGSize) -> Bool {
         let frame = fold.frame
         switch fold.axis {

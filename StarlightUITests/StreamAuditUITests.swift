@@ -12,11 +12,12 @@ final class StreamAuditUITests: PoseUITestCase {
         let pad: String
         let rail: String
         let scaling: String
+        var picture = "whole"
 
-        var name: String { "\(shape.name)-pad-\(pad)-rail-\(rail)-\(scaling)" }
+        var name: String { "\(shape.name)-pad-\(pad)-rail-\(rail)-\(scaling)" + (picture == "whole" ? "" : "-\(picture)") }
 
         var arguments: [String] {
-            ["-ui-screenshot", "stream", "-demo-aspect", shape.argument, "-demo-controls", pad, "-demo-rail", rail, "-demo-scaling", scaling]
+            ["-ui-screenshot", "stream", "-demo-aspect", shape.argument, "-demo-controls", pad, "-demo-rail", rail, "-demo-scaling", scaling, "-demo-shape", picture]
                 + (rail == "autoHide" ? ["-demo-rail-revealed"] : [])
         }
     }
@@ -94,7 +95,8 @@ final class StreamAuditUITests: PoseUITestCase {
         [
             Launch(shape: sixteenByNine, pad: "auto", rail: "always", scaling: "fit"),
             Launch(shape: fourByThree, pad: "off", rail: "autoHide", scaling: "fill"),
-            Launch(shape: outerNative, pad: "auto", rail: "off", scaling: "fit")
+            Launch(shape: outerNative, pad: "auto", rail: "off", scaling: "fit"),
+            Launch(shape: sixteenByNine, pad: "auto", rail: "always", scaling: "fill", picture: "fit")
         ]
     }
 
@@ -110,6 +112,9 @@ final class StreamAuditUITests: PoseUITestCase {
         for shape in [sixteenByNine, fourByThree] {
             launches.append(Launch(shape: shape, pad: "auto", rail: "always", scaling: "fill"))
         }
+        for rail in ["autoHide", "always", "off"] {
+            launches.append(Launch(shape: sixteenByNine, pad: "auto", rail: rail, scaling: "fill", picture: "fit"))
+        }
         return launches
     }
 
@@ -120,26 +125,24 @@ final class StreamAuditUITests: PoseUITestCase {
         for step in steps {
             if app.state != .notRunning { app.terminate() }
             setPose(step)
-            var firstArea: CGRect?
+            var firstAsk: CGSize?
             for launch in launches {
                 try start(launch)
                 guard let seen = try waitForPose(step, launch: launch, timeout: 10) else { continue }
                 if let t = seen.panelTurns { turns[step.name] = t }
                 check(seen, step: step, launch: launch, matching: false)
-                if firstArea == nil { firstArea = seen.frames.area }
+                if firstAsk == nil, launch.rail == "always", launch.picture == "whole" { firstAsk = seen.frames.sentPixels }
             }
-            if var area = firstArea, area.width > 0 {
-                let scale = UIScreen.main.scale
+            if var ask = firstAsk, ask.width > 0 {
                 for attempt in 0..<3 {
-                    let w = Int((area.width * scale).rounded())
-                    let h = Int((area.height * scale).rounded())
-                    let own = Launch(shape: Shape(name: "own-\(w)x\(h)", argument: "\(w):\(h)"), pad: "auto", rail: "always", scaling: "fit")
+                    let w = Int(ask.width.rounded())
+                    let h = Int(ask.height.rounded())
+                    let own = Launch(shape: Shape(name: "asked-\(w)x\(h)", argument: "\(w):\(h)"), pad: "auto", rail: "always", scaling: "fit")
                     try start(own)
                     guard let seen = try waitForPose(step, launch: own, timeout: 10) else { break }
-                    let moved = abs(seen.frames.area.width - area.width) > 1 || abs(seen.frames.area.height - area.height) > 1
-                    if moved, attempt < 2 {
-                        notes.insert("\(deviceName) \(step.name): the area depends on the stream's shape (the rail needs room), asked again with the new area")
-                        area = seen.frames.area
+                    if let now = seen.frames.sentPixels, abs(now.width - ask.width) > 1 || abs(now.height - ask.height) > 1, attempt < 2 {
+                        notes.insert("\(deviceName) \(step.name): the size asked for depends on the stream's shape (the rail needs room), asked again")
+                        ask = now
                         continue
                     }
                     check(seen, step: step, launch: own, matching: true)
@@ -345,6 +348,7 @@ final class StreamAuditUITests: PoseUITestCase {
         frames.nativePixels = pixels(state["native"])
         frames.safePixels = pixels(state["safe"])
         frames.sentPixels = pixels(state["sent"])
+        frames.clearsCorners = state["shape"] != "whole"
         if let fold = state["fold"], fold != "none" {
             let n = fold.split(separator: ",").compactMap { Double($0) }
             if n.count == 5 {
@@ -438,9 +442,8 @@ final class StreamAuditUITests: PoseUITestCase {
     private let duoOuterLandscape = CGRect(x: 0, y: 0, width: 678, height: 466)
 
     func testRulesAcceptTheCurrentUprightLayout() {
-        let inset = LayoutAuditRules.cornerClearance(55)
-        let area = CGRect(x: inset, y: inset, width: 669 - 2 * inset, height: 475.5 - inset)
-        let frames = AuditFrames(window: duoInner, picture: area, area: area, nativePixels: CGSize(width: 1904, height: 1376))
+        let area = CGRect(x: 0, y: 55, width: 669, height: 475.5 - 55)
+        let frames = AuditFrames(window: duoInner, picture: area, area: area, sentPixels: CGSize(width: 2000, height: 1256))
         let result = LayoutAuditRules.check(pose: .upright, screen: .inner, frames: frames, streamMatchesArea: true)
         XCTAssertEqual(result.violations, [])
         XCTAssertEqual(LayoutAuditRules.deckAreaExtents(pose: .upright, frames: frames, foldTopEdge: 475.5), [])
@@ -449,11 +452,11 @@ final class StreamAuditUITests: PoseUITestCase {
     func testRulesNameTheUprightPictureThatRanIntoTheCornersAndStoppedShortOfTheMiddle() {
         let area = CGRect(x: 0, y: 0, width: 669, height: 475.5)
         let picture = CGRect(x: 0, y: 0, width: 669, height: 669 * 9 / 16)
-        let frames = AuditFrames(window: duoInner, picture: picture, area: area, nativePixels: CGSize(width: 2848, height: 2000))
+        let frames = AuditFrames(window: duoInner, picture: picture, area: area, sentPixels: CGSize(width: 2848, height: 2000))
         let result = LayoutAuditRules.check(pose: .upright, screen: .inner, frames: frames, streamMatchesArea: false)
         XCTAssertTrue(result.violations.contains { $0.contains("rule 1") && $0.contains("top left corner") }, "\(result.violations)")
         XCTAssertTrue(result.violations.contains { $0.contains("rule 1") && $0.contains("top right corner") }, "\(result.violations)")
-        XCTAssertTrue(result.violations.contains { $0.contains("rule 4") && $0.contains("Native") }, "\(result.violations)")
+        XCTAssertTrue(result.violations.contains { $0.contains("rule 4") && $0.contains("asks for 2848x2000") }, "\(result.violations)")
         XCTAssertFalse(LayoutAuditRules.deckAreaExtents(pose: .upright, frames: frames, foldTopEdge: 475.5).isEmpty)
     }
 
@@ -467,7 +470,7 @@ final class StreamAuditUITests: PoseUITestCase {
 
     func testRulesAcceptTheOuterBarOnTheSideTheBigCornersAreOn() {
         let top = CGRect(x: 0, y: 72, width: 678, height: 466 - 72)
-        let frames = AuditFrames(window: duoOuterLandscape, picture: top, area: top, safePixels: CGSize(width: 2034, height: 1182))
+        let frames = AuditFrames(window: duoOuterLandscape, picture: top, area: top, sentPixels: CGSize(width: 2032, height: 1176))
         let result = LayoutAuditRules.check(pose: .outerLandscape, screen: .outer(bigCornersOnTop: true), frames: frames, streamMatchesArea: true)
         XCTAssertEqual(result.violations, [])
     }
@@ -489,6 +492,10 @@ final class StreamAuditUITests: PoseUITestCase {
         let result = LayoutAuditRules.check(pose: .upright, screen: .inner, frames: frames, streamMatchesArea: true)
         XCTAssertTrue(result.violations.contains { $0.contains("rail button Disconnect") }, "\(result.violations)")
         XCTAssertTrue(result.violations.contains { $0.contains("pad button A") }, "\(result.violations)")
+        var whole = frames
+        whole.clearsCorners = false
+        whole.pad = [:]
+        XCTAssertEqual(LayoutAuditRules.check(pose: .upright, screen: .inner, frames: whole, streamMatchesArea: true).violations.filter { $0.contains("rule 2") }, [])
         var flat = frames
         flat.rail = [:]
         XCTAssertEqual(LayoutAuditRules.check(pose: .flatLandscape, screen: .inner, frames: flat, streamMatchesArea: true).violations.filter { $0.contains("rule 2") }, [])

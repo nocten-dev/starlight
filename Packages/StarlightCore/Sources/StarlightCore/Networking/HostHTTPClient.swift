@@ -597,12 +597,7 @@ public final class HostHTTPClient: Sendable {
         isResume: Bool
     ) async throws -> LaunchSessionResult {
         let identity = try identityStore.loadOrCreate()
-        let dims = settings.resolution.dimensions(
-            nativeSize: nativeSize,
-            safeAreaSize: safeAreaSize,
-            customWidth: settings.customWidth,
-            customHeight: settings.customHeight
-        )
+        let dims = settings.dimensions(nativeSize: nativeSize, safeAreaSize: safeAreaSize)
         let mode = "\(dims.width)x\(dims.height)x\(settings.fps.rawValue)"
 
         var items: [URLQueryItem] = [

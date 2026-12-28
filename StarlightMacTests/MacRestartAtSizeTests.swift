@@ -106,7 +106,7 @@ final class MacRestartAtSizeTests: XCTestCase {
     }
 
     @MainActor
-    func testFixedPresetNeverOffersRestartOnWindowResize() {
+    func testASixteenByNinePresetNeverOffersRestartOnWindowResize() {
         let (model, identityStore, defaults, suite) = makeModel()
         defer {
             identityStore.deleteAll()
@@ -114,6 +114,7 @@ final class MacRestartAtSizeTests: XCTestCase {
         }
 
         model.settings.resolution = .p1080
+        model.settings.shape = .widescreen
         XCTAssertNil(model.restartPlan(
             metrics: macWindow(1440, 500, scale: 2),
             streamWidth: 1920,

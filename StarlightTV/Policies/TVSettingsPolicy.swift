@@ -79,7 +79,7 @@ enum TVSettingsPolicy {
 
     static func dimensions(for settings: StreamSettings, nativeSize: CGSize) -> (width: Int, height: Int) {
         let preset = resolvedResolution(settings.resolution, nativeSize: nativeSize)
-        return preset.dimensions(nativeSize: nativeSize)
+        return preset.dimensions(shape: .widescreen, nativeSize: nativeSize)
     }
 
     static func autoBitrateLabel(for settings: StreamSettings, nativeSize: CGSize) -> String {

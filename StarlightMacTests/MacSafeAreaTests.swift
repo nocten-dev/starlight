@@ -150,10 +150,10 @@ final class MacSafeAreaTests: XCTestCase {
 
     func testStreamSafeAreaTopInsetAppliesOnlyInFullScreenSafeAreaPreset() {
         let notch = NSEdgeInsets(top: 37, left: 0, bottom: 0, right: 0)
-        XCTAssertEqual(MacStreamSafeAreaLayout.topInset(resolution: .safeArea, isFullScreen: true, windowSafeAreaInsets: notch), 37)
-        XCTAssertEqual(MacStreamSafeAreaLayout.topInset(resolution: .safeArea, isFullScreen: false, windowSafeAreaInsets: notch), 0)
-        XCTAssertEqual(MacStreamSafeAreaLayout.topInset(resolution: .fullNative, isFullScreen: true, windowSafeAreaInsets: notch), 0)
-        XCTAssertEqual(MacStreamSafeAreaLayout.topInset(resolution: .p1080, isFullScreen: true, windowSafeAreaInsets: notch), 0)
+        XCTAssertEqual(MacStreamSafeAreaLayout.topInset(shape: .fit, isFullScreen: true, windowSafeAreaInsets: notch), 37)
+        XCTAssertEqual(MacStreamSafeAreaLayout.topInset(shape: .fit, isFullScreen: false, windowSafeAreaInsets: notch), 0)
+        XCTAssertEqual(MacStreamSafeAreaLayout.topInset(shape: .whole, isFullScreen: true, windowSafeAreaInsets: notch), 0)
+        XCTAssertEqual(MacStreamSafeAreaLayout.topInset(shape: .widescreen, isFullScreen: true, windowSafeAreaInsets: notch), 0)
     }
 
     @MainActor
@@ -177,7 +177,8 @@ final class MacSafeAreaTests: XCTestCase {
         XCTAssertEqual(model.scenePixelSize, CGSize(width: 3024, height: 1964))
         XCTAssertEqual(model.sceneSafeAreaPixelSize, CGSize(width: 3024, height: 1890))
 
-        model.settings.resolution = .safeArea
+        model.settings.resolution = .fullNative
+        model.settings.shape = .fit
         let dims = model.currentResolutionDimensions
         XCTAssertEqual(dims.width, 3024)
         XCTAssertEqual(dims.height, 1888)

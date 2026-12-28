@@ -49,7 +49,7 @@ struct SettingsView: View {
                     if !model.hasHinge {
                         VideoProfileRows(
                             profile: $draft.video,
-                            sizes: StreamScreenSizes(native: model.scenePixelSize, safeArea: model.sceneSafeAreaPixelSize),
+                            sizes: model.sceneStreamSizes,
                             frameRates: availableFrameRates,
                             idPrefix: ""
                         )
@@ -273,34 +273,32 @@ private struct VideoProfileRows: View {
         )
     }
 
+    private func dimensions(for preset: ResolutionPreset) -> (width: Int, height: Int) {
+        var shown = profile
+        shown.resolution = preset
+        return shown.dimensions(nativeSize: sizes.native, safeAreaSize: sizes.safeArea)
+    }
+
     var body: some View {
-        let nativeDims = ResolutionPreset.fullNative.dimensions(nativeSize: sizes.native, safeAreaSize: sizes.safeArea)
-        let safeDims = ResolutionPreset.safeArea.dimensions(nativeSize: sizes.native, safeAreaSize: sizes.safeArea)
-        let customDims = ResolutionPreset.custom.dimensions(
-            nativeSize: sizes.native,
-            customWidth: profile.customWidth,
-            customHeight: profile.customHeight
-        )
-        let currentDims = profile.resolution.dimensions(
-            nativeSize: sizes.native,
-            safeAreaSize: sizes.safeArea,
-            customWidth: profile.customWidth,
-            customHeight: profile.customHeight
-        )
+        let currentDims = profile.dimensions(nativeSize: sizes.native, safeAreaSize: sizes.safeArea)
+
+        if profile.resolution != .custom {
+            Picker("Picture", selection: $profile.shape) {
+                ForEach(VideoShape.allCases) { shape in
+                    let d = ResolutionPreset.fullNative.dimensions(shape: shape, nativeSize: sizes.native, safeAreaSize: sizes.safeArea)
+                    Text("\(shape.title) (\(d.width)×\(d.height))").tag(shape)
+                }
+            }
+            .accessibilityIdentifier("\(idPrefix)shape")
+            .onChange(of: profile.shape) { _, _ in
+                profile.resetBitrateToAutomatic()
+            }
+        }
 
         Picker("Resolution", selection: $profile.resolution) {
-            ForEach(ResolutionPreset.allCases) { preset in
-                switch preset {
-                case .fullNative:
-                    Text("Native (\(nativeDims.width)×\(nativeDims.height))").tag(preset)
-                case .safeArea:
-                    Text("Safe Area (\(safeDims.width)×\(safeDims.height))").tag(preset)
-                case .custom:
-                    Text("Custom (\(customDims.width)×\(customDims.height))").tag(preset)
-                default:
-                    let d = preset.dimensions(nativeSize: sizes.native)
-                    Text("\(preset.title) (\(d.width)×\(d.height))").tag(preset)
-                }
+            ForEach(ResolutionPreset.qualities) { preset in
+                let d = dimensions(for: preset)
+                Text("\(preset.title) (\(d.width)×\(d.height))").tag(preset)
             }
         }
         .accessibilityIdentifier("\(idPrefix)resolution")
@@ -309,9 +307,13 @@ private struct VideoProfileRows: View {
         }
 
         if profile.resolution == .custom {
-            Stepper("Width: \(customDims.width) px", value: $profile.customWidth, in: 640...7680, step: 8)
-            Stepper("Height: \(customDims.height) px", value: $profile.customHeight, in: 360...4320, step: 8)
+            Stepper("Width: \(currentDims.width) px", value: $profile.customWidth, in: 640...7680, step: 8)
+            Stepper("Height: \(currentDims.height) px", value: $profile.customHeight, in: 360...4320, step: 8)
         }
+
+        Text(VideoShape.hostHint)
+            .font(.footnote)
+            .foregroundStyle(.secondary)
 
         Picker("Frame Rate", selection: fpsSelection) {
             ForEach(frameRates) { option in

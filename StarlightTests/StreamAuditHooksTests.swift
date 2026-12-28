@@ -61,23 +61,6 @@ final class StreamAuditHooksTests: XCTestCase {
     }
 
     @MainActor
-    func testScreenSizesCanBeAskedForTheSceneOfTheStreamInsteadOfTheLibraryOne() throws {
-        let (model, identityStore, defaults, suite) = makeModel()
-        defer {
-            identityStore.deleteAll()
-            defaults.removePersistentDomain(forName: suite)
-        }
-        model.hasHinge = true
-        model.updateScene(StreamSceneMetrics(windowSize: CGSize(width: 951, height: 669), safeAreaInsets: EdgeInsets(), scale: scale))
-        XCTAssertEqual(model.screenSizes(for: .inner).native, StreamScreen.inner.panelPixels)
-
-        let upright = StreamSceneMetrics(windowSize: window, safeAreaInsets: EdgeInsets(), scale: scale)
-        let deck = try XCTUnwrap(upright.deckPicturePixels())
-        XCTAssertEqual(model.screenSizes(for: .inner, scene: upright).native, deck)
-        XCTAssertEqual(model.screenSizes(for: .inner).native, StreamScreen.inner.panelPixels)
-    }
-
-    @MainActor
     func testTheDemoAspectInPixelsIsTheSizeTheDemoStreamReports() {
         let (model, identityStore, defaults, suite) = makeModel()
         defer {
