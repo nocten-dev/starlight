@@ -149,7 +149,7 @@ private struct RootContentView: View {
         }
         .overlay {
             #if DEBUG
-            if model.demoMode {
+            if model.demoMode, !model.demoListing {
                 DebugOrientationMarker()
             }
             #endif

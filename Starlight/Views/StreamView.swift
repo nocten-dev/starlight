@@ -405,7 +405,7 @@ struct StreamView: View {
                     .ignoresSafeArea()
 
                 #if DEBUG
-                if model.demoStream {
+                if model.demoStream, !model.demoListing {
                     DebugOrientationMarker()
                         .zIndex(100)
                 }

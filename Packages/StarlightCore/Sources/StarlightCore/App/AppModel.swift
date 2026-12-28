@@ -181,6 +181,7 @@ public final class AppModel {
     public private(set) var demoVideoAspect: CGFloat = 16.0 / 9.0
     public private(set) var demoStreamPixels = CGSize(width: 1920, height: 1080)
     public private(set) var demoRailRevealed = false
+    public private(set) var demoListing = false
 
     public init(
         settingsStore: SettingsStore = SettingsStore(),
@@ -1583,6 +1584,16 @@ public final class AppModel {
             StreamApp(id: 109, title: "Doom Eternal", isHDRSupported: true),
             StreamApp(id: 110, title: "Disco Elysium", isHDRSupported: false)
         ]
+        // store screenshots can't show real game or store names
+        demoListing = args.contains("-demo-listing-names")
+        if demoListing {
+            let titles = [101: "Game Library", 103: "Lantern Drift", 104: "Iron Meridian", 105: "Ember Vale",
+                          106: "Saltmarsh Tactics", 107: "Kestrel GT", 108: "Moth and Lamp", 109: "Night Courier",
+                          110: "Tidewright"]
+            appsByHostID[workstation.id] = appsByHostID[workstation.id]?.map { app in
+                StreamApp(id: app.id, title: titles[app.id] ?? app.title, isHDRSupported: app.isHDRSupported)
+            }
+        }
 
         switch screen {
         case "host-list":
