@@ -35,19 +35,22 @@ public struct StreamCameraInputs: Equatable, Sendable {
     public var scale: CGFloat
     public var screen: StreamScreen?
     public var bigCornersOnTop = false
+    public var clearsCorners = true
 
     public init(
         leading: CGFloat,
         trailing: CGFloat,
         scale: CGFloat,
         screen: StreamScreen? = nil,
-        bigCornersOnTop: Bool = false
+        bigCornersOnTop: Bool = false,
+        clearsCorners: Bool = true
     ) {
         self.leading = leading
         self.trailing = trailing
         self.scale = scale
         self.screen = screen
         self.bigCornersOnTop = bigCornersOnTop
+        self.clearsCorners = clearsCorners
     }
 }
 

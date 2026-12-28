@@ -119,19 +119,19 @@ final class StreamSafeRectTests: XCTestCase {
             let size = item.window
             let overlay = frames(.overlay, item)
             XCTAssertFalse(overlay.usesCameraStrip, item.name)
-            let inset: CGFloat = item.screen == .inner ? StreamSceneMetrics.cornerClearance(radius: 55 * 3) / scale : 0
+            let inset: CGFloat = item.screen == .inner ? 55 : 0
             XCTAssertEqual(
                 overlay.video,
-                CGRect(x: inset, y: inset, width: size.width - rail - inset, height: size.height - 2 * inset),
+                CGRect(x: inset, y: 0, width: size.width - rail - inset, height: size.height),
                 item.name
             )
             XCTAssertEqual(overlay.rail, CGRect(x: size.width - rail, y: 0, width: rail, height: size.height), item.name)
 
             let tent = frames(.tent, item)
-            XCTAssertEqual(tent.video, CGRect(x: inset, y: inset, width: size.width - 2 * inset, height: size.height - 2 * inset), item.name)
+            XCTAssertEqual(tent.video, CGRect(x: inset, y: 0, width: size.width - 2 * inset, height: size.height), item.name)
             XCTAssertEqual(
                 tent.controls,
-                CGRect(x: inset, y: inset, width: size.width - rail - inset, height: size.height - 2 * inset),
+                CGRect(x: inset, y: 0, width: size.width - rail - inset, height: size.height),
                 item.name
             )
         }

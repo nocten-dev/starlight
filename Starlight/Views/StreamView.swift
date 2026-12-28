@@ -407,7 +407,8 @@ struct StreamView: View {
                             screen: model.hasHinge
                                 ? StreamScreen.classify(nativePixels: CGSize(width: full.size.width * displayScale, height: full.size.height * displayScale))
                                 : nil,
-                            bigCornersOnTop: bigCornersOnTop
+                            bigCornersOnTop: bigCornersOnTop,
+                            clearsCorners: model.settings.innerVideo.resolution == .safeArea
                         )
                         let inputs = StreamPoseInputs(proxy: full, hinge: hinge, camera: camera)
                         let activePose = StreamPoseResolver.resolve(inputs, previous: pose)

@@ -122,10 +122,21 @@ extension StreamPoseResolver {
         }
     }
 
+    // landscape keeps the full height and moves in from the curved sides by the whole corner radius, so only the curve is left black
     public static func clearingPanelCorners(_ rect: CGRect, in bounds: CGRect, camera: StreamCameraInputs?) -> CGRect {
-        guard let camera, camera.screen == .inner, camera.scale > 0 else { return rect }
-        let inset = StreamSceneMetrics.cornerClearance(radius: StreamScreen.inner.cornerRadiusPixels) / camera.scale
+        guard let camera, camera.screen == .inner, camera.scale > 0, camera.clearsCorners else { return rect }
         var result = rect
+        if bounds.width > bounds.height {
+            let inset = StreamScreen.inner.cornerRadiusPixels / camera.scale
+            if rect.minX <= bounds.minX + 0.5 {
+                result.origin.x += inset
+                result.size.width -= inset
+            }
+            if rect.maxX >= bounds.maxX - 0.5 { result.size.width -= inset }
+            result.size.width = max(0, result.size.width)
+            return result
+        }
+        let inset = StreamSceneMetrics.cornerClearance(radius: StreamScreen.inner.cornerRadiusPixels) / camera.scale
         if rect.minX <= bounds.minX + 0.5 {
             result.origin.x += inset
             result.size.width -= inset

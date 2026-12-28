@@ -170,6 +170,9 @@ public struct StreamSceneMetrics: Equatable, Sendable, Codable {
         }
 
         let camera = max(leadingInsetPixels, trailingInsetPixels)
+        if screen == .inner, isLandscape, camera < railWidthPixels {
+            return innerLandscapeSafeRect()
+        }
         guard isLandscape, camera >= railWidthPixels else {
             let clearance = Self.cornerClearance(radius: screen?.cornerRadiusPixels ?? 0)
             let size = safeAreaPixels(cornerRadiusPixels: screen?.cornerRadiusPixels ?? 0)
@@ -192,9 +195,11 @@ public struct StreamSceneMetrics: Equatable, Sendable, Codable {
         func nearVertical(_ radius: CGFloat) -> CGFloat { radius <= camera ? 0 : clearance(radius) }
         func nearHorizontal(_ radius: CGFloat) -> CGFloat { radius <= camera ? 0 : max(0, clearance(radius) - camera) }
 
-        let top = max(clearance(farTop), nearVertical(nearTop))
-        let bottom = max(clearance(farBottom), nearVertical(nearBottom))
-        let farSide = max(farInset, clearance(farTop), clearance(farBottom))
+        // the inner screen gives up its far curved side whole and keeps the full height, like the flat layout
+        let fullHeight = screen == .inner
+        let top = fullHeight ? nearVertical(nearTop) : max(clearance(farTop), nearVertical(nearTop))
+        let bottom = fullHeight ? nearVertical(nearBottom) : max(clearance(farBottom), nearVertical(nearBottom))
+        let farSide = fullHeight ? max(farInset, farTop, farBottom) : max(farInset, clearance(farTop), clearance(farBottom))
         let nearSide = camera + max(nearHorizontal(nearTop), nearHorizontal(nearBottom))
 
         let width = max(0, nativePixels.width - nearSide - farSide)
@@ -232,6 +237,20 @@ public struct StreamSceneMetrics: Equatable, Sendable, Codable {
         let inputs = StreamPoseInputs(size: size, fold: flatFold, camera: camera)
         guard let area = StreamPoseResolver.deckPictureArea(for: inputs), area.width > 0, area.height > 0 else { return nil }
         return CGSize(width: area.width * scale, height: area.height * scale)
+    }
+
+    // full height, in from each curved side by the whole corner radius, so only the curve is left black
+    private func innerLandscapeSafeRect() -> StreamSafeRect {
+        let radius = StreamScreen.inner.cornerRadiusPixels
+        let leading = max(leadingInsetPixels, radius)
+        let trailing = max(trailingInsetPixels, radius)
+        let rect = CGRect(
+            x: leading,
+            y: topInsetPixels,
+            width: max(0, nativePixels.width - leading - trailing),
+            height: max(0, nativePixels.height - topInsetPixels - bottomInsetPixels)
+        )
+        return StreamSafeRect(rect: rect, strip: nil, edge: nil)
     }
 
     private func barSafeRect(screen: StreamScreen, bigCornersOnTop: Bool) -> StreamSafeRect {

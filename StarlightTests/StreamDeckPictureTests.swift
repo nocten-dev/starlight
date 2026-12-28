@@ -100,20 +100,20 @@ final class StreamDeckPictureTests: XCTestCase {
         XCTAssertEqual(result.video.width, window.width, accuracy: 0.001)
     }
 
-    func testFlatInnerLandscapeKeepsThePictureOutOfEveryCornerItWouldTouch() {
+    func testFlatInnerLandscapeFillsTheHeightAndOnlyGivesUpTheCurvedSides() {
         let landscape = CGSize(width: 951, height: 669)
-        let panel = CGRect(origin: .zero, size: landscape)
         let camera = StreamCameraInputs(leading: 0, trailing: 0, scale: scale, screen: .inner)
         let withRail = StreamPoseResolver.frames(for: .overlay, inputs: StreamPoseInputs(size: landscape, camera: camera), hasRail: true)
-        XCTAssertEqual(withRail.video.minX, inset, accuracy: 0.001)
-        XCTAssertEqual(withRail.video.minY, inset, accuracy: 0.001)
-        XCTAssertEqual(withRail.video.maxY, landscape.height - inset, accuracy: 0.001)
-        XCTAssertEqual(withRail.video.maxX, landscape.width - StreamRailMetrics.width, accuracy: 0.001)
+        XCTAssertEqual(withRail.video, CGRect(x: 55, y: 0, width: landscape.width - StreamRailMetrics.width - 55, height: landscape.height))
         XCTAssertEqual(withRail.rail, CGRect(x: landscape.width - StreamRailMetrics.width, y: 0, width: StreamRailMetrics.width, height: landscape.height))
         XCTAssertEqual(withRail.controls, withRail.video)
 
         let withoutRail = StreamPoseResolver.frames(for: .overlay, inputs: StreamPoseInputs(size: landscape, camera: camera), hasRail: false)
-        XCTAssertEqual(withoutRail.video, panel.insetBy(dx: inset, dy: inset))
+        XCTAssertEqual(withoutRail.video, CGRect(x: 55, y: 0, width: landscape.width - 110, height: landscape.height))
+
+        let native = StreamCameraInputs(leading: 0, trailing: 0, scale: scale, screen: .inner, clearsCorners: false)
+        let full = StreamPoseResolver.frames(for: .overlay, inputs: StreamPoseInputs(size: landscape, camera: native), hasRail: false)
+        XCTAssertEqual(full.video, CGRect(origin: .zero, size: landscape))
 
         for result in [withRail, withoutRail] {
             for corner in [
