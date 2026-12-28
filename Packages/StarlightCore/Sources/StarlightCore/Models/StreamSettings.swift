@@ -198,6 +198,7 @@ public enum StreamNetworkMode: String, Codable, CaseIterable, Identifiable, Send
 public enum TouchInputMode: String, Codable, CaseIterable, Identifiable, Sendable {
     case trackpad
     case direct
+    case touch
 
     public var id: String { rawValue }
 
@@ -205,6 +206,15 @@ public enum TouchInputMode: String, Codable, CaseIterable, Identifiable, Sendabl
         switch self {
         case .trackpad: return "Trackpad"
         case .direct: return "Touchscreen"
+        case .touch: return "Native Touch"
+        }
+    }
+
+    public var nextMode: TouchInputMode {
+        switch self {
+        case .trackpad: return .direct
+        case .direct: return .touch
+        case .touch: return .trackpad
         }
     }
 }
@@ -239,6 +249,30 @@ public enum StreamRailMode: String, Codable, CaseIterable, Identifiable, Sendabl
         case .autoHide: return "Auto-hide"
         case .always: return "Always"
         case .off: return "Off"
+        }
+    }
+}
+
+public enum BackgroundGracePeriod: Int, Codable, CaseIterable, Identifiable, Sendable {
+    case off = 0
+    case seconds30 = 30
+    case seconds60 = 60
+    case seconds120 = 120
+    case seconds300 = 300
+
+    public var id: Int { rawValue }
+
+    public var duration: TimeInterval {
+        TimeInterval(rawValue)
+    }
+
+    public var title: String {
+        switch self {
+        case .off: return "Off"
+        case .seconds30: return "30 seconds"
+        case .seconds60: return "60 seconds"
+        case .seconds120: return "2 minutes"
+        case .seconds300: return "5 minutes"
         }
     }
 }
@@ -337,13 +371,18 @@ public struct StreamSettings: Codable, Equatable, Sendable {
     public var railMode: StreamRailMode
     public var multiController: Bool
     public var swapABXYButtons: Bool
+    public var controllerBrowsing: Bool
     public var optimizeGameSettings: Bool
     public var playAudioOnPC: Bool
     public var audioChannels: AudioChannelConfiguration
     public var showStatsOverlay: Bool
     public var networkMode: StreamNetworkMode
     public var openStreamInNewWindow: Bool
+    public var controlLayoutConfig: OnScreenControlsConfiguration
     public var iCloudSyncEnabled: Bool
+    public var enablePictureInPicture: Bool
+    public var backgroundGracePeriod: BackgroundGracePeriod
+    public var duoPosePresets: DuoPosePresets
 
     public static let bitrateStepsKbps: [Int] = [
         500, 1_000, 1_500, 2_000, 2_500, 3_000, 4_000, 5_000,
@@ -380,13 +419,18 @@ public struct StreamSettings: Codable, Equatable, Sendable {
         railMode: .autoHide,
         multiController: true,
         swapABXYButtons: false,
+        controllerBrowsing: true,
         optimizeGameSettings: true,
         playAudioOnPC: false,
         audioChannels: .stereo,
         showStatsOverlay: false,
         networkMode: .automatic,
         openStreamInNewWindow: false,
-        iCloudSyncEnabled: true
+        controlLayoutConfig: .default,
+        iCloudSyncEnabled: true,
+        enablePictureInPicture: true,
+        backgroundGracePeriod: .seconds60,
+        duoPosePresets: .empty
     )
 
     public init(
@@ -406,14 +450,19 @@ public struct StreamSettings: Codable, Equatable, Sendable {
         railMode: StreamRailMode = .autoHide,
         multiController: Bool,
         swapABXYButtons: Bool,
+        controllerBrowsing: Bool = true,
         optimizeGameSettings: Bool,
         playAudioOnPC: Bool,
         audioChannels: AudioChannelConfiguration,
         showStatsOverlay: Bool,
         networkMode: StreamNetworkMode = .automatic,
         openStreamInNewWindow: Bool = false,
+        innerVideo: VideoProfile? = nil,
+        controlLayoutConfig: OnScreenControlsConfiguration = .default,
         iCloudSyncEnabled: Bool = true,
-        innerVideo: VideoProfile? = nil
+        enablePictureInPicture: Bool = true,
+        backgroundGracePeriod: BackgroundGracePeriod = .seconds60,
+        duoPosePresets: DuoPosePresets = .empty
     ) {
         self.resolution = resolution
         self.customWidth = customWidth
@@ -439,13 +488,18 @@ public struct StreamSettings: Codable, Equatable, Sendable {
         self.railMode = railMode
         self.multiController = multiController
         self.swapABXYButtons = swapABXYButtons
+        self.controllerBrowsing = controllerBrowsing
         self.optimizeGameSettings = optimizeGameSettings
         self.playAudioOnPC = playAudioOnPC
         self.audioChannels = audioChannels
         self.showStatsOverlay = showStatsOverlay
         self.networkMode = networkMode
         self.openStreamInNewWindow = openStreamInNewWindow
+        self.controlLayoutConfig = controlLayoutConfig
         self.iCloudSyncEnabled = iCloudSyncEnabled
+        self.enablePictureInPicture = enablePictureInPicture
+        self.backgroundGracePeriod = backgroundGracePeriod
+        self.duoPosePresets = duoPosePresets
     }
 
     public init(from decoder: Decoder) throws {
@@ -474,13 +528,18 @@ public struct StreamSettings: Codable, Equatable, Sendable {
         railMode = try c.decodeIfPresent(StreamRailMode.self, forKey: .railMode) ?? .autoHide
         multiController = try c.decode(Bool.self, forKey: .multiController)
         swapABXYButtons = try c.decode(Bool.self, forKey: .swapABXYButtons)
+        controllerBrowsing = try c.decodeIfPresent(Bool.self, forKey: .controllerBrowsing) ?? true
         optimizeGameSettings = try c.decode(Bool.self, forKey: .optimizeGameSettings)
         playAudioOnPC = try c.decode(Bool.self, forKey: .playAudioOnPC)
         audioChannels = try c.decode(AudioChannelConfiguration.self, forKey: .audioChannels)
         showStatsOverlay = try c.decode(Bool.self, forKey: .showStatsOverlay)
         networkMode = try c.decodeIfPresent(StreamNetworkMode.self, forKey: .networkMode) ?? .automatic
         openStreamInNewWindow = try c.decodeIfPresent(Bool.self, forKey: .openStreamInNewWindow) ?? false
+        controlLayoutConfig = try c.decodeIfPresent(OnScreenControlsConfiguration.self, forKey: .controlLayoutConfig) ?? .default
         iCloudSyncEnabled = try c.decodeIfPresent(Bool.self, forKey: .iCloudSyncEnabled) ?? true
+        enablePictureInPicture = try c.decodeIfPresent(Bool.self, forKey: .enablePictureInPicture) ?? true
+        backgroundGracePeriod = try c.decodeIfPresent(BackgroundGracePeriod.self, forKey: .backgroundGracePeriod) ?? .seconds60
+        duoPosePresets = try c.decodeIfPresent(DuoPosePresets.self, forKey: .duoPosePresets) ?? .empty
     }
 
     public var bitrateMbps: Double {
@@ -610,6 +669,7 @@ public struct StreamSettings: Codable, Equatable, Sendable {
         primary.clamp()
         video = primary
         innerVideo.clamp()
+        controlLayoutConfig.clamp()
     }
 }
 
@@ -619,7 +679,7 @@ public final class SettingsStore: @unchecked Sendable {
     public static let hiddenAppsKey = "starlight.hiddenApps.v1"
     public static let cachedAppsKey = "starlight.cachedApps.v1"
     public static let scenesKey = "starlight.measuredScenes.v2"
-    public static let localSyncStateKey = "starlight.cloudSyncState.v1"
+    public static let localSyncStateKey = "starlight.sync.localState.v1"
 
     private let defaults: UserDefaults
 

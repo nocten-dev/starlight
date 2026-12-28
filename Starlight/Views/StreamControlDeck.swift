@@ -1,65 +1,42 @@
 import SwiftUI
 
-enum StreamDeckMode: String, CaseIterable, Identifiable, Equatable, Sendable {
-    case gamepad
-    case trackpad
-    case keyboard
-
-    var id: String { rawValue }
-
-    var title: String {
-        switch self {
-        case .gamepad: return "Gamepad"
-        case .trackpad: return "Trackpad"
-        case .keyboard: return "Keyboard"
-        }
-    }
-}
-
-enum StreamDeckControl: Equatable, Sendable {
-    case keyboard
-    case trackpad
-}
-
-enum StreamDeckPolicy {
-    static func mode(afterTapping control: StreamDeckControl, current: StreamDeckMode) -> StreamDeckMode {
-        switch (control, current) {
-        case (.keyboard, .keyboard), (.trackpad, .trackpad): return .gamepad
-        case (.keyboard, _): return .keyboard
-        case (.trackpad, _): return .trackpad
-        }
-    }
-
-    static func mode(keyboardShown: Bool, current: StreamDeckMode) -> StreamDeckMode {
-        if keyboardShown { return .keyboard }
-        return current == .keyboard ? .gamepad : current
-    }
-
-    static func keyboardWanted(for mode: StreamDeckMode) -> Bool {
-        mode == .keyboard
-    }
-}
-
 struct StreamControlDeck<Gamepad: View, Trackpad: View>: View {
     @Binding var mode: StreamDeckMode
     @Binding var showSoftwareKeyboard: Bool
+    var stats: StreamStats = StreamStats()
+    var availableModes: [StreamDeckMode] = [.gamepad, .trackpad, .stats, .keyboard]
     var showsCornerToggle = false
     @ViewBuilder let gamepad: () -> Gamepad
     @ViewBuilder let trackpad: () -> Trackpad
 
     var body: some View {
-        VStack(spacing: 0) {
-            if showsCornerToggle {
-                cornerToggle
-            }
+        ZStack(alignment: .bottom) {
+            VStack(spacing: 0) {
+                if showsCornerToggle {
+                    cornerToggle
+                }
 
-            switch mode {
-            case .gamepad:
-                gamepad()
-            case .trackpad:
-                trackpadSurface
-            case .keyboard:
-                keyboardSurface
+                switch mode {
+                case .gamepad:
+                    gamepad()
+                case .trackpad:
+                    trackpadSurface
+                        .padding(.bottom, availableModes.isEmpty ? 0 : 54)
+                case .stats:
+                    statsSurface
+                        .padding(.bottom, availableModes.isEmpty ? 0 : 54)
+                case .keyboard:
+                    keyboardSurface
+                        .padding(.bottom, availableModes.isEmpty ? 0 : 54)
+                case .none:
+                    EmptyView()
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+            if !availableModes.isEmpty {
+                StreamDeckSwitcher(modes: availableModes, selection: $mode)
+                    .padding(.bottom, 12)
             }
         }
     }
@@ -106,6 +83,15 @@ struct StreamControlDeck<Gamepad: View, Trackpad: View>: View {
         .clipShape(RoundedRectangle(cornerRadius: 20))
         .padding(.horizontal, 16)
         .padding(.bottom, 16)
+    }
+
+    private var statsSurface: some View {
+        ScrollView {
+            StreamDeckStatsPanel(stats: stats, compact: false)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private var keyboardSurface: some View {

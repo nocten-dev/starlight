@@ -3,17 +3,52 @@ import CoreGraphics
 import Foundation
 import ImageIO
 import Observation
+#if canImport(UIKit)
+import UIKit
+#endif
 
 public struct ActiveStreamContext: Identifiable, Equatable {
     public let id = UUID()
     public let host: Host
     public let app: StreamApp
     public let isResume: Bool
+    public var ownerWindowID: UUID? = nil
 
-    public init(host: Host, app: StreamApp, isResume: Bool) {
+    public init(host: Host, app: StreamApp, isResume: Bool, ownerWindowID: UUID? = nil) {
         self.host = host
         self.app = app
         self.isResume = isResume
+        self.ownerWindowID = ownerWindowID
+    }
+}
+
+public struct PendingAppSwitch: Identifiable, Equatable {
+    public let id = UUID()
+    public let host: Host
+    public let app: StreamApp
+    public let runningTitle: String
+    public var requestingWindowID: UUID? = nil
+
+    public init(host: Host, app: StreamApp, runningTitle: String, requestingWindowID: UUID? = nil) {
+        self.host = host
+        self.app = app
+        self.runningTitle = runningTitle
+        self.requestingWindowID = requestingWindowID
+    }
+}
+
+public struct PendingStreamReplacement: Identifiable, Equatable {
+    public let id = UUID()
+    public let current: StreamSummary
+    public let targetHost: Host
+    public let targetApp: StreamApp
+    public let requestingWindowID: UUID?
+
+    public init(current: StreamSummary, targetHost: Host, targetApp: StreamApp, requestingWindowID: UUID?) {
+        self.current = current
+        self.targetHost = targetHost
+        self.targetApp = targetApp
+        self.requestingWindowID = requestingWindowID
     }
 }
 
@@ -76,11 +111,50 @@ public final class AppModel {
     public var pairingTargetHost: Host?
     public var hostPendingRename: Host?
     public var renameHostDraft = ""
-    public var activeStream: ActiveStreamContext?
+    public var activeStream: ActiveStreamContext? {
+        didSet {
+            if let activeStream {
+                if streamDisplayTarget == .window(nil) || activeStream.id != oldValue?.id {
+                    streamDisplayTarget = .window(activeStream.ownerWindowID)
+                }
+            } else {
+                streamDisplayTarget = .window(nil)
+            }
+        }
+    }
+    public var pendingSwitch: PendingAppSwitch?
+    public var pendingStreamReplacement: PendingStreamReplacement?
     public var pendingRouteSwitch: PendingRouteSwitch?
     public var pendingRouteReplacement: PendingRouteReplacement?
     public var bannerError: StreamError?
     public var statusNotice: String?
+
+    public private(set) var openWindowIDs: [UUID] = []
+    public private(set) var activeWindowID: UUID?
+    public var modalWindowID: UUID?
+    public private(set) var activeSession: MoonlightSession?
+    private var activeSessionContextID: UUID?
+    public var streamDisplayTarget: StreamDisplayTarget = .window(nil)
+    public private(set) var externalDisplay: ExternalDisplayDescriptor?
+    public let isPadDevice: Bool
+    private var hasBootstrapped = false
+
+    public static var deviceIsPad: Bool {
+        #if canImport(UIKit)
+        UIDevice.current.userInterfaceIdiom == .pad
+        #else
+        false
+        #endif
+    }
+
+    public var shortcutContext: KeyboardShortcutContext {
+        KeyboardShortcutContext(
+            streamActive: activeStream != nil,
+            addHostShowing: isShowingAddHost,
+            settingsShowing: isShowingSettings,
+            pairingShowing: pairingTargetHost != nil
+        )
+    }
 
     public var isRunningNetworkTest = false
     public var networkTestResult: NetworkTestResult?
@@ -100,12 +174,19 @@ public final class AppModel {
     private var lastPathNetworkKeyByHostID: [UUID: String] = [:]
     public private(set) var demoMode = false
     public private(set) var demoStream = false
+    public private(set) var demoRefused = false
+    public private(set) var demoPortsBlocked = false
+    public private(set) var demoEditControls = false
+    public private(set) var demoOpenURL: URL?
     public private(set) var demoVideoAspect: CGFloat = 16.0 / 9.0
+    public private(set) var demoStreamPixels = CGSize(width: 1920, height: 1080)
+    public private(set) var demoRailRevealed = false
 
     public init(
         settingsStore: SettingsStore = SettingsStore(),
         identityStore: ClientIdentityStore = ClientIdentityStore(),
         transport: any HostTransport = NWHostTransport(),
+        isPadDevice: Bool = AppModel.deviceIsPad,
         stunLookup: any StunExternalAddressLookup = LimelightStunClient(),
         pathProbe: @escaping @Sendable () async -> StreamPathSnapshot = { await StreamPathProbe.currentPath() },
         cloudBacking: any CloudKeyValueBacking = UbiquitousKeyValueBacking()
@@ -113,9 +194,10 @@ public final class AppModel {
         AppleCryptoBridge.register()
         self.settingsStore = settingsStore
         self.cloudSync = CloudSyncStore(backing: cloudBacking, settingsStore: settingsStore)
+        self.identityStore = identityStore
+        self.isPadDevice = isPadDevice
         self.stunLookup = stunLookup
         self.pathProbe = pathProbe
-        self.identityStore = identityStore
         self.httpClient = HostHTTPClient(transport: transport, identityStore: identityStore)
         self.pairingService = PairingService(client: self.httpClient, identityStore: identityStore)
         self.settings = settingsStore.loadSettings()
@@ -159,6 +241,7 @@ public final class AppModel {
             localHosts: hosts,
             localSettings: settings,
             localClientUniqueId: identityStore.loadExistingUniqueId(),
+            localClientCert: identityStore.loadExistingCertFingerprint(),
             now: now
         ) else {
             return
@@ -199,6 +282,7 @@ public final class AppModel {
             hosts: hosts,
             removedHostIDs: removedHostIDs,
             localClientUniqueId: identityStore.loadExistingUniqueId(),
+            localClientCert: identityStore.loadExistingCertFingerprint(),
             syncEnabled: settings.iCloudSyncEnabled
         )
     }
@@ -226,6 +310,27 @@ public final class AppModel {
         }
     }
 
+    public func updateControlLayoutConfig(_ config: OnScreenControlsConfiguration) {
+        var clamped = config
+        clamped.clamp()
+        settings.controlLayoutConfig = clamped
+        var persisted = settingsStore.loadSettings()
+        persisted.controlLayoutConfig = clamped
+        settingsStore.saveSettings(persisted)
+    }
+
+    public func updateDuoPosePreset(
+        for key: DuoPosePresetKey,
+        deckMode: StreamDeckMode? = nil,
+        touchMode: TouchInputMode? = nil
+    ) {
+        settings.duoPosePresets.update(deckMode: deckMode, touchMode: touchMode, for: key)
+        guard !demoMode else { return }
+        var persisted = settingsStore.loadSettings()
+        persisted.duoPosePresets.update(deckMode: deckMode, touchMode: touchMode, for: key)
+        settingsStore.saveSettings(persisted)
+    }
+
     public func updateScene(_ metrics: StreamSceneMetrics) {
         guard metrics.nativePixels.width > 0, metrics.nativePixels.height > 0 else { return }
         if currentScene != metrics { currentScene = metrics }
@@ -246,15 +351,76 @@ public final class AppModel {
         currentScene.map { safeAreaPixels(for: $0) } ?? scenePixelSize
     }
 
-    public func safeAreaPixels(for metrics: StreamSceneMetrics) -> CGSize {
-        guard hasHinge else { return metrics.safeRect(screen: nil).rect.size }
-        let screen = StreamScreen.classify(nativePixels: metrics.nativePixels)
-        let source = metrics.isLandscape ? metrics : (lastSeenScenes[screen] ?? screen.tableMetrics)
-        return source.safeRect(screen: screen).rect.size
+    private var railBesidePicture: Bool {
+        #if os(iOS)
+        settings.railMode != .off
+        #else
+        false
+        #endif
     }
 
-    public func screenSizes(for screen: StreamScreen) -> StreamScreenSizes {
-        StreamScreenSizes(screen: screen, seen: lastSeenScenes[screen])
+    public func safeAreaPixels(for metrics: StreamSceneMetrics) -> CGSize {
+        guard hasHinge else { return metrics.streamSafeSize(screen: nil, railBeside: railBesidePicture) }
+        let screen = StreamScreen.classify(nativePixels: metrics.nativePixels)
+        let source = metrics.isLandscape ? metrics : (lastSeenScenes[screen] ?? screen.tableMetrics)
+        return source.streamSafeSize(screen: screen, railBeside: railBesidePicture)
+    }
+
+    public func deckPicturePixels(for metrics: StreamSceneMetrics, fold: StreamFold? = nil) -> CGSize? {
+        hasHinge ? metrics.deckPicturePixels(fold: fold) : nil
+    }
+
+    public func screenSizes(for screen: StreamScreen, scene sceneOverride: StreamSceneMetrics? = nil) -> StreamScreenSizes {
+        let sizes = StreamScreenSizes(screen: screen, seen: lastSeenScenes[screen], railBeside: railBesidePicture)
+        guard screen == .inner, let scene = sceneOverride ?? currentScene, let deck = deckPicturePixels(for: scene) else { return sizes }
+        return StreamScreenSizes(native: deck, safeArea: sizes.safeArea)
+    }
+
+    public func streamSizes(for metrics: StreamSceneMetrics, fold: StreamFold?) -> StreamSizes {
+        let pixelSize = CGSize(
+            width: max(metrics.nativePixels.width, 320 * metrics.scale),
+            height: max(metrics.nativePixels.height, 240 * metrics.scale)
+        )
+        let safeArea = safeAreaPixels(for: metrics)
+        let safePixelSize = CGSize(
+            width: max(safeArea.width, 320 * metrics.scale),
+            height: max(safeArea.height, 240 * metrics.scale)
+        )
+        let deck = deckPicturePixels(for: metrics, fold: fold)
+        return StreamSizes(
+            metrics: metrics,
+            pixelSize: pixelSize,
+            nativeForStream: deck ?? pixelSize,
+            safePixelSize: safePixelSize,
+            usesDeckPicture: deck != nil
+        )
+    }
+
+    public func restartPlan(
+        metrics: StreamSceneMetrics,
+        fold: StreamFold?,
+        pose: StreamPose,
+        streamWidth: Int,
+        streamHeight: Int
+    ) -> StreamRestartPlan? {
+        let sizes = streamSizes(for: metrics, fold: fold)
+        if hasHinge {
+            guard pose == .upright || pose == .laptop, sizes.usesDeckPicture else { return nil }
+        }
+        let settings = settingsForStream(nativePixels: sizes.pixelSize)
+        let target = settings.resolution.dimensions(
+            nativeSize: sizes.nativeForStream,
+            safeAreaSize: sizes.safePixelSize,
+            customWidth: settings.customWidth,
+            customHeight: settings.customHeight
+        )
+        guard StreamRestartPolicy.offersRestart(
+            currentWidth: streamWidth,
+            currentHeight: streamHeight,
+            targetWidth: target.width,
+            targetHeight: target.height
+        ) else { return nil }
+        return StreamRestartPlan(settings: settings, sizes: sizes)
     }
 
     public func streamSizes(for metrics: StreamSceneMetrics, nativeOverride: CGSize? = nil) -> StreamSizes {
@@ -449,9 +615,6 @@ public final class AppModel {
             let resolved = try await httpClient.fetchServerInfoResolved(host: host, useHTTPS: useHTTPS)
             guard !Task.isCancelled else { return }
             host.apply(serverInfo: resolved.info, authenticatedOverHTTPS: useHTTPS)
-            if useHTTPS {
-                host.pairedWithClientUniqueId = host.isPaired ? identityStore.loadExistingUniqueId() : nil
-            }
             if let index = hosts.firstIndex(where: { $0.id == hostID }) {
                 hosts[index] = host
                 persistHosts()
@@ -473,8 +636,13 @@ public final class AppModel {
                     let resolved = try await httpClient.fetchServerInfoResolved(host: host, useHTTPS: false)
                     guard !Task.isCancelled else { return }
                     host.apply(serverInfo: resolved.info, authenticatedOverHTTPS: false)
-                    host.isPaired = false
-                    host.pairedWithClientUniqueId = nil
+                    // a timeout or a dropped handshake over https says nothing about the pairing,
+                    // only a host turning the client away does
+                    if Self.hostRejectedClient(error) {
+                        host.isPaired = false
+                        host.pairedWithClientUniqueId = nil
+                        host.pairedWithClientCert = nil
+                    }
                     if let index = hosts.firstIndex(where: { $0.id == hostID }) {
                         hosts[index] = host
                         persistHosts()
@@ -495,6 +663,17 @@ public final class AppModel {
                 hosts[index].state = .offline
                 settingsStore.saveHosts(hosts)
             }
+        }
+    }
+
+    public nonisolated static func hostRejectedClient(_ error: Error) -> Bool {
+        switch error as? StreamError {
+        case .notPaired:
+            return true
+        case .serverError(let code, _):
+            return code == 401 || code == 403
+        default:
+            return false
         }
     }
 
@@ -609,9 +788,9 @@ public final class AppModel {
         hosts[index].serverCertPEM = outcome.serverCertPEM
         hosts[index].isPaired = true
         hosts[index].pairedWithClientUniqueId = identityStore.loadExistingUniqueId()
+        hosts[index].pairedWithClientCert = identityStore.loadExistingCertFingerprint()
         hosts[index].state = .online
         persistHosts()
-        refreshShortcutParametersIfNeeded()
 
         let updated = hosts[index]
         Task {
@@ -619,26 +798,114 @@ public final class AppModel {
         }
     }
 
-    public func launchOrResume(host: Host, app: StreamApp) {
-        guard host.isPaired else {
-            bannerError = .notPaired(hostName: host.name)
-            return
+    public var activeStreamSummary: StreamSummary? {
+        guard let activeStream else { return nil }
+        return StreamSummary(
+            windowID: activeStream.ownerWindowID,
+            hostID: activeStream.host.id,
+            hostName: activeStream.host.name,
+            appID: activeStream.app.id,
+            appTitle: activeStream.app.title
+        )
+    }
+
+    public func registerWindow(_ id: UUID) {
+        if !openWindowIDs.contains(id) {
+            openWindowIDs.insert(id, at: 0)
         }
-        let isResume = (host.currentGameId == app.id)
-        activeStream = ActiveStreamContext(host: host, app: app, isResume: isResume)
-        markRunning(hostID: host.id, appID: app.id)
+        if activeWindowID == nil {
+            activeWindowID = id
+        }
+    }
+
+    public func activateWindow(_ id: UUID) {
+        openWindowIDs.removeAll { $0 == id }
+        openWindowIDs.insert(id, at: 0)
+        activeWindowID = id
+    }
+
+    public func unregisterWindow(_ id: UUID) {
+        openWindowIDs.removeAll { $0 == id }
+        if activeWindowID == id {
+            activeWindowID = openWindowIDs.first
+        }
+        if modalWindowID == id {
+            modalWindowID = nil
+        }
+        if streamDisplayTarget == .window(id), activeStream != nil {
+            endActiveStream()
+        }
+    }
+
+    public func isModalTarget(windowID: UUID) -> Bool {
+        let target = modalWindowID ?? activeWindowID ?? openWindowIDs.first
+        return target == nil || target == windowID
+    }
+
+    public func presentAddHost(in windowID: UUID? = nil) {
+        modalWindowID = windowID ?? activeWindowID
+        isShowingAddHost = true
+    }
+
+    public func presentSettings(in windowID: UUID? = nil) {
+        modalWindowID = windowID ?? activeWindowID
+        isShowingSettings = true
+    }
+
+    public func presentPairing(for host: Host, in windowID: UUID? = nil) {
+        modalWindowID = windowID ?? activeWindowID
+        pairingTargetHost = host
+    }
+
+    public func bootstrapIfNeeded() -> Bool {
+        guard !hasBootstrapped else { return false }
+        hasBootstrapped = true
+        return true
+    }
+
+    public func ensureSession(for context: ActiveStreamContext) -> MoonlightSession {
+        if activeSessionContextID == context.id, let activeSession {
+            return activeSession
+        }
+        let created = MoonlightSession(httpClient: httpClient)
+        activeSession = created
+        activeSessionContextID = context.id
+        return created
     }
 
     public func endActiveStream() {
+        let session = activeSession
         let hostID = activeStream?.host.id
+        activeSession = nil
+        activeSessionContextID = nil
         activeStream = nil
+        syncExternalDisplayPresentation()
+        if let session, session.state != .idle {
+            session.disconnect()
+        }
+        refreshAfterStreamEnd(hostID: hostID)
+    }
+
+    public func endActiveStreamAndWait() async {
+        let session = activeSession
+        let hostID = activeStream?.host.id
+        activeSession = nil
+        activeSessionContextID = nil
+        activeStream = nil
+        syncExternalDisplayPresentation()
+        if let session, session.state != .idle {
+            await session.disconnectAndWait()
+        }
         refreshAfterStreamEnd(hostID: hostID)
     }
 
     public func clearEndedStream(id: UUID) {
         guard activeStream?.id == id else { return }
         let hostID = activeStream?.host.id
+        activeSession = nil
+        activeSessionContextID = nil
         activeStream = nil
+        syncExternalDisplayPresentation()
         refreshAfterStreamEnd(hostID: hostID)
     }
 
@@ -649,41 +916,301 @@ public final class AppModel {
 
     // the app keeps running on the host after a disconnect, and a refused or
     // failed start leaves the guess from markRunning wrong, so ask the host
-    public func refreshAfterStreamEnd(hostID: UUID?) {
+    private func refreshAfterStreamEnd(hostID: UUID?) {
         guard let hostID, !demoMode else { return }
         Task { @MainActor [weak self] in
             await self?.refreshHost(hostID)
         }
     }
 
-    public func quitRunningApp(on host: Host) async {
-        do {
-            _ = try await httpClient.cancelApp(host: host)
-            if let index = hosts.firstIndex(where: { $0.id == host.id }) {
-                hosts[index].currentGameId = 0
-                settingsStore.saveHosts(hosts)
+    public func updateExternalDisplayAvailable(_ available: Bool) {
+        guard isPadDevice && !hasHinge else {
+            updateExternalDisplay(nil)
+            return
+        }
+        guard available else {
+            updateExternalDisplay(nil)
+            return
+        }
+        if let existing = externalDisplay, !existing.isMirroring {
+            return
+        }
+        // Fallback metrics until the external display scene reports its exact screen bounds.
+        let fallback = ExternalDisplayDescriptor(
+            isExternalNonInteractiveRole: true,
+            isMirroring: false,
+            pixelSize: CGSize(width: 1920, height: 1080),
+            scale: 1,
+            maxFPS: 60,
+            supportsHDR: false
+        )
+        updateExternalDisplay(fallback)
+    }
+
+    public func handleExternalDisplayMetrics(_ descriptor: ExternalDisplayDescriptor, for context: ActiveStreamContext) {
+        updateExternalDisplay(descriptor)
+        guard activeStream?.id == context.id,
+              streamDisplayTarget == .externalDisplay else { return }
+        startSessionForExternalDisplay(context)
+    }
+
+    public func updateExternalDisplay(_ descriptor: ExternalDisplayDescriptor?) {
+        externalDisplay = descriptor
+        guard let activeStream else {
+            syncExternalDisplayPresentation()
+            return
+        }
+        if let descriptor {
+            let nextTarget = ExternalDisplayRoutingPolicy.onExternalDisplayConnected(
+                isPad: isPadDevice,
+                hasHinge: hasHinge,
+                currentTarget: streamDisplayTarget,
+                externalDisplay: descriptor,
+                sessionActive: true
+            )
+            if nextTarget != streamDisplayTarget {
+                streamDisplayTarget = nextTarget
+                syncExternalDisplayPresentation()
+            } else if streamDisplayTarget == .externalDisplay && descriptor.isMirroring {
+                streamDisplayTarget = .window(activeStream.ownerWindowID ?? openWindowIDs.first)
+                syncExternalDisplayPresentation()
             }
-        } catch let error as StreamError {
-            bannerError = error
-        } catch {
-            bannerError = .hostOffline(hostName: host.name)
-        }
-    }
-
-    public func saveOrUpdateHost(_ host: Host) {
-        if let existingIndex = hosts.firstIndex(where: { Self.isSameHost($0, host) }) {
-            let existing = hosts[existingIndex]
-            let merged = Self.mergeSameHost(existing: existing, incoming: host)
-            hosts[existingIndex] = merged
-            selectedHostID = merged.id
         } else {
-            hosts.append(host)
-            selectedHostID = host.id
+            switch ExternalDisplayRoutingPolicy.onExternalDisplayDisconnected(
+                currentTarget: streamDisplayTarget,
+                originWindowID: activeStream.ownerWindowID,
+                openWindowIDs: openWindowIDs,
+                sessionActive: true
+            ) {
+            case .none:
+                syncExternalDisplayPresentation()
+            case .moveToWindow(let targetWindowID):
+                streamDisplayTarget = .window(targetWindowID)
+                syncExternalDisplayPresentation()
+            case .endWithMessage:
+                endActiveStream()
+                statusNotice = "External display disconnected. The stream has ended."
+            }
         }
-        persistHosts()
-        refreshShortcutParametersIfNeeded()
     }
 
+    public func moveStreamToWindow(_ windowID: UUID) {
+        guard activeStream != nil else { return }
+        streamDisplayTarget = .window(windowID)
+        syncExternalDisplayPresentation()
+    }
+
+    private func startStream(host: Host, app: StreamApp, isResume: Bool, fromWindowID: UUID?) {
+        let context = ActiveStreamContext(host: host, app: app, isResume: isResume, ownerWindowID: fromWindowID)
+        let target = ExternalDisplayRoutingPolicy.target(
+            isPad: isPadDevice,
+            hasHinge: hasHinge,
+            originWindowID: fromWindowID,
+            externalDisplay: externalDisplay
+        )
+        activeStream = context
+        markRunning(hostID: host.id, appID: app.id)
+        streamDisplayTarget = target
+        if target == .externalDisplay {
+            _ = ensureSession(for: context)
+            if demoStream {
+                startSessionForExternalDisplay(context)
+            }
+        }
+        syncExternalDisplayPresentation()
+    }
+
+    private func startSessionForExternalDisplay(_ context: ActiveStreamContext) {
+        let session = ensureSession(for: context)
+        guard session.state == .idle else { return }
+        #if DEBUG
+        if demoStream {
+            if demoRefused {
+                session.enterDemoEnded(.serverError(code: 599, message: "MOONSHINE_SERVER_BUSY"))
+            } else if demoPortsBlocked {
+                session.enterDemoEnded(
+                    StreamError.from(terminationCode: ML_ERROR_NO_VIDEO_TRAFFIC),
+                    isRemoteOrTunnel: settings.networkMode == .remote
+                )
+            } else {
+                let width = Int(externalDisplay?.pixelSize.width ?? demoStreamPixels.width)
+                let height = Int(externalDisplay?.pixelSize.height ?? demoStreamPixels.height)
+                session.enterDemoStreaming(width: width, height: height)
+            }
+            return
+        }
+        #endif
+        let nativeSize = externalDisplay?.pixelSize ?? scenePixelSize
+        let supportsHDR = externalDisplay?.supportsHDR ?? displaySupportsHDR
+        session.start(
+            host: context.host,
+            app: context.app,
+            settings: settingsForStream(nativePixels: nativeSize),
+            nativeSize: nativeSize,
+            safeAreaSize: nil,
+            displaySupportsHDR: supportsHDR,
+            isResume: context.isResume
+        )
+    }
+
+    private func syncExternalDisplayPresentation() {
+        if streamDisplayTarget == .externalDisplay, activeStream != nil {
+            #if canImport(UIKit)
+            UIApplication.shared.isIdleTimerDisabled = true
+            #endif
+            StreamPointerState.shared.setExternalDisplay(true)
+        } else {
+            StreamPointerState.shared.setExternalDisplay(false)
+            #if canImport(UIKit)
+            if activeStream == nil {
+                UIApplication.shared.isIdleTimerDisabled = false
+            }
+            #endif
+        }
+    }
+
+    public func closeStreamIfOwned(by windowID: UUID) {
+        guard activeStream != nil,
+              ExternalDisplayRoutingPolicy.showsInWindow(target: streamDisplayTarget, windowID: windowID) else {
+            return
+        }
+        endActiveStream()
+    }
+
+    public func launchOrResume(host: Host, app: StreamApp, fromWindowID: UUID? = nil) {
+        guard host.isPaired else {
+            modalWindowID = fromWindowID ?? activeWindowID
+            bannerError = .notPaired(hostName: host.name)
+            return
+        }
+        if case .askToEndCurrent(let current) = StreamConcurrencyPolicy.decision(
+            active: activeStreamSummary,
+            requestedFromWindowID: fromWindowID,
+            hostID: host.id,
+            appID: app.id
+        ) {
+            modalWindowID = fromWindowID ?? activeWindowID
+            pendingStreamReplacement = PendingStreamReplacement(
+                current: current,
+                targetHost: host,
+                targetApp: app,
+                requestingWindowID: fromWindowID
+            )
+            return
+        }
+        switch RunningSessionPolicy.decision(host: host, app: app, apps: appsByHostID[host.id] ?? []) {
+        case .launch:
+            startStream(host: host, app: app, isResume: false, fromWindowID: fromWindowID)
+        case .resume:
+            startStream(host: host, app: app, isResume: true, fromWindowID: fromWindowID)
+        case .switchApps(let runningTitle):
+            modalWindowID = fromWindowID ?? activeWindowID
+            pendingSwitch = PendingAppSwitch(
+                host: host,
+                app: app,
+                runningTitle: runningTitle,
+                requestingWindowID: fromWindowID
+            )
+        }
+    }
+
+#if os(iOS)
+    /// Shared entry point for starlight:// URLs and App Intents so both routes stay identical to a tap.
+    @discardableResult
+    public func handleRoute(_ route: StarlightRoute, fromWindowID: UUID? = nil) async -> StarlightRouteOutcome {
+        let targetWindow = fromWindowID ?? activeWindowID
+        switch route {
+        case .openHost(let hostQuery):
+            guard let host = StarlightRouteResolver.findHost(matching: hostQuery, in: hosts) else {
+                modalWindowID = targetWindow
+                statusNotice = "Could not find a PC named \"\(hostQuery)\" in Starlight."
+                return .unknownHost(hostQuery)
+            }
+            selectedHostID = host.id
+            return .openedHost(host.id)
+
+        case .startStream(let hostQuery, let appQuery):
+            guard let initialHost = StarlightRouteResolver.findHost(matching: hostQuery, in: hosts) else {
+                modalWindowID = targetWindow
+                statusNotice = "Could not find a PC named \"\(hostQuery)\" in Starlight."
+                return .unknownHost(hostQuery)
+            }
+            selectedHostID = initialHost.id
+
+            guard initialHost.isPaired else {
+                modalWindowID = targetWindow
+                bannerError = .notPaired(hostName: initialHost.name)
+                return .notPaired(hostName: initialHost.name)
+            }
+
+            var host = initialHost
+            var apps = appsByHostID[host.id] ?? []
+            if apps.isEmpty && !demoMode {
+                await refreshHost(host.id)
+                host = hosts.first(where: { $0.id == initialHost.id }) ?? initialHost
+                apps = appsByHostID[host.id] ?? []
+            }
+
+            guard let app = StarlightRouteResolver.findApp(matching: appQuery, in: apps) else {
+                modalWindowID = targetWindow
+                if !host.isPaired {
+                    bannerError = .notPaired(hostName: host.name)
+                    return .notPaired(hostName: host.name)
+                }
+                if host.state == .offline && apps.isEmpty {
+                    bannerError = .hostOffline(hostName: host.name)
+                    return .hostOffline(hostName: host.name)
+                }
+                statusNotice = "Could not find \"\(appQuery)\" on \(host.name)."
+                return .unknownApp(hostName: host.name, appQuery: appQuery)
+            }
+
+            if case .askToEndCurrent(let current) = StreamConcurrencyPolicy.decision(
+                active: activeStreamSummary,
+                requestedFromWindowID: targetWindow,
+                hostID: host.id,
+                appID: app.id
+            ) {
+                launchOrResume(host: host, app: app, fromWindowID: targetWindow)
+                return .promptedReplaceStream(
+                    currentHostName: current.hostName,
+                    currentAppTitle: current.appTitle,
+                    targetHostID: host.id,
+                    targetAppID: app.id
+                )
+            }
+
+            switch RunningSessionPolicy.decision(host: host, app: app, apps: apps) {
+            case .launch, .resume:
+                launchOrResume(host: host, app: app, fromWindowID: targetWindow)
+                return .startedStream(hostID: host.id, appID: app.id)
+            case .switchApps(let runningTitle):
+                launchOrResume(host: host, app: app, fromWindowID: targetWindow)
+                return .promptedSwitch(hostID: host.id, runningTitle: runningTitle, targetAppID: app.id)
+            }
+        }
+    }
+
+    public func handleOpenURL(_ url: URL, fromWindowID: UUID? = nil) async {
+        switch StarlightURLParser.parse(url) {
+        case .success(let route):
+            _ = await handleRoute(route, fromWindowID: fromWindowID)
+        case .failure(let error):
+            modalWindowID = fromWindowID ?? activeWindowID
+            statusNotice = error.userMessage
+        }
+    }
+
+    public func ensureCachedAppsLoadedForIntents() async {
+        guard !demoMode else { return }
+        let hasAnyCachedApps = appsByHostID.values.contains { !$0.isEmpty }
+        guard !hasAnyCachedApps else { return }
+        for host in hosts where host.isPaired {
+            await loadApps(for: host)
+        }
+    }
+
+#else
     public func ensureCachedAppsLoadedForIntents() async {
         guard !demoMode else { return }
         let cached = settingsStore.loadCachedApps()
@@ -792,6 +1319,62 @@ public final class AppModel {
         }
     }
 
+#endif
+
+    public func confirmPendingStreamReplacement() async {
+        guard let pending = pendingStreamReplacement else { return }
+        pendingStreamReplacement = nil
+        await endActiveStreamAndWait()
+        let latestHost = hosts.first(where: { $0.id == pending.targetHost.id }) ?? pending.targetHost
+        launchOrResume(host: latestHost, app: pending.targetApp, fromWindowID: pending.requestingWindowID)
+    }
+
+    /// Quits what the host is running, then starts the app the user asked for.
+    /// A quit that fails leaves the banner error and starts nothing; a host that
+    /// is still busy after a good quit says so.
+    public func confirmPendingSwitch() async {
+        guard let pending = pendingSwitch else { return }
+        pendingSwitch = nil
+        await quitRunningApp(on: pending.host)
+        await refreshHost(pending.host.id)
+        guard let updated = hosts.first(where: { $0.id == pending.host.id }) else { return }
+        guard updated.currentGameId == 0 else {
+            if bannerError == nil {
+                statusNotice = "\(updated.name) still has an app running. Try again in a moment."
+            }
+            return
+        }
+        launchOrResume(host: updated, app: pending.app, fromWindowID: pending.requestingWindowID)
+    }
+
+    public func quitRunningApp(on host: Host) async {
+        do {
+            _ = try await httpClient.cancelApp(host: host)
+            if let index = hosts.firstIndex(where: { $0.id == host.id }) {
+                hosts[index].currentGameId = 0
+                settingsStore.saveHosts(hosts)
+            }
+        } catch let error as StreamError {
+            bannerError = error
+        } catch {
+            bannerError = .hostOffline(hostName: host.name)
+        }
+    }
+
+    public func saveOrUpdateHost(_ host: Host) {
+        if let existingIndex = hosts.firstIndex(where: { Self.isSameHost($0, host) }) {
+            let existing = hosts[existingIndex]
+            let merged = Self.mergeSameHost(existing: existing, incoming: host)
+            hosts[existingIndex] = merged
+            selectedHostID = merged.id
+        } else {
+            hosts.append(host)
+            selectedHostID = host.id
+        }
+        persistHosts()
+        refreshShortcutParametersIfNeeded()
+    }
+
     public func confirmPendingRouteSwitch() async {
         guard let pending = pendingRouteSwitch else { return }
         pendingRouteSwitch = nil
@@ -868,6 +1451,9 @@ public final class AppModel {
         if merged.pairedWithClientUniqueId == nil {
             merged.pairedWithClientUniqueId = existing.pairedWithClientUniqueId
         }
+        if merged.pairedWithClientCert == nil {
+            merged.pairedWithClientCert = existing.pairedWithClientCert
+        }
         if merged.macAddress == nil {
             merged.macAddress = existing.macAddress
         }
@@ -909,11 +1495,31 @@ public final class AppModel {
         discovery.stop()
         if let at = args.firstIndex(of: "-demo-aspect"), at + 1 < args.count {
             let parts = args[at + 1].split(separator: ":").compactMap { Double($0) }
-            if parts.count == 2, parts[1] > 0 { demoVideoAspect = CGFloat(parts[0] / parts[1]) }
+            if parts.count == 2, parts[1] > 0 {
+                demoVideoAspect = CGFloat(parts[0] / parts[1])
+                demoStreamPixels = parts[0] >= 320
+                    ? CGSize(width: parts[0], height: parts[1])
+                    : CGSize(width: (1080 * parts[0] / parts[1]).rounded(), height: 1080)
+            }
+        }
+        if let at = args.firstIndex(of: "-demo-scaling"), at + 1 < args.count,
+           let mode = VideoScalingMode(rawValue: args[at + 1]) {
+            settings.videoScaling = mode
         }
         if let at = args.firstIndex(of: "-demo-controls"), at + 1 < args.count,
            let level = OnScreenControlsLevel(rawValue: args[at + 1]) {
             settings.onScreenControls = level
+        }
+        demoRailRevealed = args.contains("-demo-rail-revealed")
+        demoRefused = args.contains("-demo-refused")
+        demoPortsBlocked = args.contains("-demo-ports-blocked")
+        demoEditControls = args.contains("-demo-edit-controls")
+        if let at = args.firstIndex(of: "-demo-open-url"), at + 1 < args.count {
+            demoOpenURL = URL(string: args[at + 1])
+        }
+        if let at = args.firstIndex(of: "-demo-network"), at + 1 < args.count,
+           let mode = StreamNetworkMode(rawValue: args[at + 1]) {
+            settings.networkMode = mode
         }
         if let at = args.firstIndex(of: "-demo-rail"), at + 1 < args.count,
            let mode = StreamRailMode(rawValue: args[at + 1]) {
@@ -987,10 +1593,16 @@ public final class AppModel {
             pairingTargetHost = livingRoom
         case "stream":
             demoStream = true
-            activeStream = ActiveStreamContext(host: workstation, app: appsByHostID[workstation.id]![0], isResume: false)
+            selectedHostID = workstation.id
+            startStream(host: workstation, app: appsByHostID[workstation.id]![0], isResume: false, fromWindowID: activeWindowID)
         default:
             break
         }
+    }
+
+    public func consumeDemoOpenURL() -> URL? {
+        defer { demoOpenURL = nil }
+        return demoOpenURL
     }
     #endif
 }

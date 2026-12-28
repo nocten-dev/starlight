@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import Security
 
@@ -61,6 +62,19 @@ public final class ClientIdentityStore: @unchecked Sendable {
         }
     }
 
+    public func loadExistingCertFingerprint() -> String? {
+        lock.withLock {
+            let der = cached?.certificateDER
+                ?? ((try? loadCertificate(synchronizable: true)) ?? (try? loadCertificate(synchronizable: false)))
+                    .flatMap { SecCertificateCopyData($0) as Data }
+            return der.map { Self.fingerprint(of: $0) }
+        }
+    }
+
+    public static func fingerprint(of certDER: Data) -> String {
+        SHA256.hash(data: certDER).map { String(format: "%02x", $0) }.joined()
+    }
+
     public func loadOrCreate() throws -> ClientIdentityMaterial {
         try lock.withLock {
             if let cached {
@@ -69,8 +83,8 @@ public final class ClientIdentityStore: @unchecked Sendable {
 
             let uniqueId = try loadOrMigrateUniqueId()
 
-            if let privateKey = loadPrivateKey(synchronizable: true),
-               let cert = loadCertificate(synchronizable: true),
+            if let privateKey = try loadPrivateKey(synchronizable: true),
+               let cert = try loadCertificate(synchronizable: true),
                let certDER = SecCertificateCopyData(cert) as Data? {
                 var material = try makeMaterial(uniqueId: uniqueId, privateKey: privateKey, certDER: certDER)
                 if material.identity == nil, readdSyncedKey(privateKey) {
@@ -80,12 +94,12 @@ public final class ClientIdentityStore: @unchecked Sendable {
                 return material
             }
 
-            if let legacyKey = loadPrivateKey(synchronizable: false),
-               let legacyCert = loadCertificate(synchronizable: false),
+            if let legacyKey = try loadPrivateKey(synchronizable: false),
+               let legacyCert = try loadCertificate(synchronizable: false),
                let legacyCertDER = SecCertificateCopyData(legacyCert) as Data? {
                 let migrated = migrateLegacyKeyAndCert(legacyKey: legacyKey, legacyCert: legacyCert)
-                let finalKey = migrated ? (loadPrivateKey(synchronizable: true) ?? legacyKey) : legacyKey
-                let finalCert = migrated ? (loadCertificate(synchronizable: true) ?? legacyCert) : legacyCert
+                let finalKey = migrated ? ((try? loadPrivateKey(synchronizable: true)) ?? legacyKey) : legacyKey
+                let finalCert = migrated ? ((try? loadCertificate(synchronizable: true)) ?? legacyCert) : legacyCert
                 let finalDER = (SecCertificateCopyData(finalCert) as Data?) ?? legacyCertDER
                 let material = try makeMaterial(uniqueId: uniqueId, privateKey: finalKey, certDER: finalDER)
                 cached = material
@@ -251,6 +265,9 @@ public final class ClientIdentityStore: @unchecked Sendable {
             if addStatus == errSecSuccess || addStatus == errSecDuplicateItem {
                 deleteUniqueId(synchronizable: false)
             }
+            if addStatus == errSecDuplicateItem, let synced = loadUniqueId(synchronizable: true) {
+                return synced
+            }
             return legacy
         }
         return try createAndStoreUniqueId()
@@ -290,6 +307,9 @@ public final class ClientIdentityStore: @unchecked Sendable {
             Self.uniqueIdAddAttributes(service: service, uniqueId: uid, synchronizable: true) as CFDictionary,
             nil
         )
+        if syncStatus == errSecDuplicateItem, let synced = loadUniqueId(synchronizable: true) {
+            return synced
+        }
         if syncStatus == errSecSuccess || syncStatus == errSecDuplicateItem {
             return uid
         }
@@ -305,7 +325,7 @@ public final class ClientIdentityStore: @unchecked Sendable {
         throw StreamError.pairingFailed(reason: "Could not save client identifier to the Keychain (status \(syncStatus)).")
     }
 
-    private func loadPrivateKey(synchronizable: Bool) -> SecKey? {
+    private func loadPrivateKey(synchronizable: Bool) throws -> SecKey? {
         let query = Self.scopedQuery([
             kSecClass: kSecClassKey,
             kSecAttrApplicationTag: Self.keyTag(for: service),
@@ -317,11 +337,12 @@ public final class ClientIdentityStore: @unchecked Sendable {
         ])
         var item: CFTypeRef?
         let status = SecItemCopyMatching(query as CFDictionary, &item)
+        try Self.throwIfUnreadable(status)
         guard status == errSecSuccess, let ref = item else { return nil }
         return (ref as! SecKey)
     }
 
-    private func loadCertificate(synchronizable: Bool) -> SecCertificate? {
+    private func loadCertificate(synchronizable: Bool) throws -> SecCertificate? {
         let query = Self.scopedQuery([
             kSecClass: kSecClassCertificate,
             kSecAttrLabel: Self.certLabel(for: service),
@@ -331,8 +352,16 @@ public final class ClientIdentityStore: @unchecked Sendable {
         ])
         var item: CFTypeRef?
         let status = SecItemCopyMatching(query as CFDictionary, &item)
+        try Self.throwIfUnreadable(status)
         guard status == errSecSuccess, let ref = item else { return nil }
         return (ref as! SecCertificate)
+    }
+
+    // a locked or busy keychain is not a missing key: making a new one here would
+    // replace the paired key on every device that syncs it
+    public static func throwIfUnreadable(_ status: OSStatus) throws {
+        guard status != errSecSuccess, status != errSecItemNotFound else { return }
+        throw StreamError.pairingFailed(reason: "Could not read the client key from the Keychain (status \(status)). Try again in a moment.")
     }
 
     private func loadIdentity(matching certDER: Data) -> SecIdentity? {
@@ -384,7 +413,8 @@ public final class ClientIdentityStore: @unchecked Sendable {
         return SecKeyCreateWithData(keyData, attributes as CFDictionary, nil)
     }
 
-    // a key stored as raw data never forms a SecIdentity; re-add as a SecKey ref
+    // build 28 migrated the key as raw data, which left no identity and made
+    // hosts see an unpaired client. add it again the way that works
     private func readdSyncedKey(_ privateKey: SecKey) -> Bool {
         guard let copy = Self.detachedCopy(of: privateKey),
               let keyData = SecKeyCopyExternalRepresentation(privateKey, nil) as Data? else {

@@ -3,10 +3,15 @@ import SwiftUI
 struct HostDetailView: View {
     let host: Host
     @Bindable var model: AppModel
+    var windowID: UUID? = nil
 
     @State private var searchText = ""
     @State private var showHiddenApps = false
     @State private var showQuitConfirmation = false
+    @State private var controllerFocusID: Int?
+    @State private var controllerPoller = LibraryControllerPoller()
+    @Environment(\.scenePhase) private var scenePhase
+    private static let scrollTopID = "library-top"
 
     private var allApps: [StreamApp] {
         model.appsByHostID[host.id] ?? []
@@ -26,6 +31,10 @@ struct HostDetailView: View {
         return allApps.first(where: { $0.id == host.currentGameId })
     }
 
+    private var resumeTarget: StreamApp {
+        runningApp ?? StreamApp(id: host.currentGameId, title: "Running App")
+    }
+
     @State private var gridWidth: CGFloat = 0
 
     private var columnCount: Int {
@@ -41,7 +50,7 @@ struct HostDetailView: View {
                     Text("Pair this device with \(host.name) before viewing apps or starting a stream.")
                 } actions: {
                     Button {
-                        model.pairingTargetHost = host
+                        model.presentPairing(for: host, in: windowID)
                     } label: {
                         Label("Pair with \(host.name)", systemImage: "lock.open")
                     }
@@ -51,7 +60,11 @@ struct HostDetailView: View {
                 ContentUnavailableView {
                     Label("Host Offline", systemImage: "wifi.exclamationmark")
                 } description: {
-                    Text("\(host.name) could not be reached at \(host.displayAddress). Check that the PC is awake and Sunshine or Moonshine is running.")
+                    if let external = host.resolvedExternalAddress {
+                        Text("\(host.name) could not be reached at \(host.displayAddress). Check that the PC is awake and Sunshine or Moonshine is running.\n\(external.detailLine)")
+                    } else {
+                        Text("\(host.name) could not be reached at \(host.displayAddress). Check that the PC is awake and Sunshine or Moonshine is running.")
+                    }
                 } actions: {
                     HStack(spacing: 12) {
                         if host.macAddress != nil {
@@ -104,43 +117,67 @@ struct HostDetailView: View {
                     }
                 }
             } else {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 20) {
-                        if host.currentGameId != 0 {
-                            runningSessionBanner
-                        }
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 20) {
+                            if let external = host.resolvedExternalAddress {
+                                Label(external.detailLine, systemImage: "globe")
+                                    .font(.footnote)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                            }
 
-                        let columns = Array(
-                            repeating: GridItem(.flexible(), spacing: LibraryGridMetrics.spacing, alignment: .top),
-                            count: columnCount
-                        )
-                        LazyVGrid(columns: columns, spacing: LibraryGridMetrics.spacing) {
-                            ForEach(visibleApps) { app in
-                                let isHidden = model.isAppHidden(app.id, on: host.id)
-                                AppTileView(
-                                    host: host,
-                                    app: app,
-                                    isRunning: host.currentGameId == app.id,
-                                    isHidden: isHidden,
-                                    boxArt: model.boxArtCGImage(hostID: host.id, appID: app.id).map(UIImage.init(cgImage:)),
-                                    onSelect: {
-                                        model.launchOrResume(host: host, app: app)
-                                    },
-                                    onQuit: {
-                                        showQuitConfirmation = true
-                                    },
-                                    onToggleHidden: {
-                                        model.setAppHidden(!isHidden, appId: app.id, on: host.id)
+                            if host.currentGameId != 0 {
+                                runningSessionBanner
+                            }
+
+                            let columns = Array(
+                                repeating: GridItem(.flexible(), spacing: LibraryGridMetrics.spacing, alignment: .top),
+                                count: columnCount
+                            )
+                            LazyVGrid(columns: columns, spacing: LibraryGridMetrics.spacing) {
+                                ForEach(visibleApps) { app in
+                                    let isHidden = model.isAppHidden(app.id, on: host.id)
+                                    AppTileView(
+                                        host: host,
+                                        app: app,
+                                        isRunning: host.currentGameId == app.id,
+                                        isHidden: isHidden,
+                                        isControllerFocused: controllerFocusID == app.id,
+                                        boxArt: model.boxArtImage(hostID: host.id, appID: app.id),
+                                        onSelect: {
+                                            model.launchOrResume(host: host, app: app, fromWindowID: windowID)
+                                        },
+                                        onQuit: {
+                                            showQuitConfirmation = true
+                                        },
+                                        onToggleHidden: {
+                                            model.setAppHidden(!isHidden, appId: app.id, on: host.id)
+                                        }
+                                    )
+                                    .id(app.id)
+                                    .task(id: app.id) {
+                                        await model.loadBoxArtIfNeeded(host: host, app: app)
                                     }
-                                )
-                                .task(id: app.id) {
-                                    await model.loadBoxArtIfNeeded(host: host, app: app)
                                 }
                             }
                         }
+                        .padding(.horizontal, LibraryGridMetrics.margin)
+                        .padding(.vertical, 12)
+                        .id(Self.scrollTopID)
                     }
-                    .padding(.horizontal, LibraryGridMetrics.margin)
-                    .padding(.vertical, 12)
+                    .onChange(of: controllerFocusID) { _, id in
+                        guard let id, let index = visibleApps.firstIndex(where: { $0.id == id }) else { return }
+                        withAnimation(.easeOut(duration: 0.15)) {
+                            // the first row brings the running banner back into view too
+                            if index < columnCount {
+                                proxy.scrollTo(Self.scrollTopID, anchor: .top)
+                            } else {
+                                proxy.scrollTo(id, anchor: nil)
+                            }
+                        }
+                    }
                 }
                 .onGeometryChange(for: CGFloat.self) { $0.size.width - 2 * LibraryGridMetrics.margin } action: {
                     gridWidth = $0
@@ -155,6 +192,7 @@ struct HostDetailView: View {
         .navigationSubtitle(host.displayAddress)
         .toolbarTitleMenu {
             Button {
+                model.modalWindowID = windowID
                 model.beginRenameHost(host)
             } label: {
                 Label("Rename Host", systemImage: "pencil")
@@ -180,18 +218,13 @@ struct HostDetailView: View {
                         }
                     case .pairHost:
                         Button {
-                            model.pairingTargetHost = host
+                            model.presentPairing(for: host, in: windowID)
                         } label: {
                             Label("Pair Host", systemImage: "lock.shield")
                         }
                     case .resumeApp:
                         Button {
-                            let target = runningApp ?? StreamApp(
-                                id: host.currentGameId,
-                                title: "Running App",
-                                isHDRSupported: false
-                            )
-                            model.launchOrResume(host: host, app: target)
+                            model.launchOrResume(host: host, app: resumeTarget, fromWindowID: windowID)
                         } label: {
                             Label("Resume App", systemImage: "play.fill")
                         }
@@ -232,6 +265,56 @@ struct HostDetailView: View {
         } message: {
             Text("Quitting closes the active app on \(host.name). Any unsaved progress in the game may be lost.")
         }
+        .confirmationDialog(
+            switchDialogTitle,
+            isPresented: Binding(
+                get: {
+                    let isTarget = windowID.map { model.isModalTarget(windowID: $0) } ?? true
+                    return isTarget && model.pendingSwitch != nil
+                },
+                set: { if !$0 { model.pendingSwitch = nil } }
+            ),
+            titleVisibility: .visible,
+            presenting: model.pendingSwitch
+        ) { pending in
+            Button("Quit and Start \(pending.app.title)", role: .destructive) {
+                Task { await model.confirmPendingSwitch() }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { pending in
+            Text("\(pending.host.name) runs one stream at a time. Quitting closes \(pending.runningTitle) on \(pending.host.name), and any unsaved progress there will be lost.")
+        }
+        .task(id: "status-\(host.id)") {
+            // picks up a session left on the host or started from another device
+            let hostID = host.id
+            while !Task.isCancelled {
+                try? await Task.sleep(for: RunningSessionPolicy.refreshInterval)
+                guard !Task.isCancelled,
+                      model.hosts.first(where: { $0.id == hostID })?.isPaired == true,
+                      model.activeStream == nil else { continue }
+                await model.refreshHost(hostID)
+            }
+        }
+        .onAppear {
+            updateControllerPoller()
+        }
+        .onChange(of: controllerBrowsingAllowed) {
+            updateControllerPoller()
+        }
+        .onChange(of: controllerPoller.queued) {
+            for command in controllerPoller.drain() {
+                handleControllerCommand(command)
+            }
+        }
+        .onChange(of: controllerPoller.hasController) { _, connected in
+            if !connected { controllerFocusID = nil }
+        }
+        .onDisappear {
+            controllerPoller.stop()
+        }
+        .onChange(of: host.id) {
+            controllerFocusID = nil
+        }
         .task(id: host.id) {
             if host.isPaired && (model.appsByHostID[host.id]?.isEmpty ?? true) {
                 await model.refreshHost(host.id)
@@ -239,8 +322,54 @@ struct HostDetailView: View {
         }
     }
 
+    /// Off while anything else owns the controller or the screen: a stream, a dialog, a sheet or another window.
+    private var controllerBrowsingAllowed: Bool {
+        guard model.settings.controllerBrowsing, host.isPaired, scenePhase == .active else { return false }
+        if let windowID, let active = model.activeWindowID, active != windowID { return false }
+        return model.activeStream == nil
+            && model.pendingSwitch == nil
+            && model.pendingStreamReplacement == nil
+            && model.bannerError == nil
+            && model.pairingTargetHost == nil
+            && model.hostPendingRename == nil
+            && !model.isShowingSettings
+            && !model.isShowingAddHost
+            && !showQuitConfirmation
+    }
+
+    private func updateControllerPoller() {
+        controllerPoller.swapConfirmAndBack = model.settings.swapABXYButtons
+        if controllerBrowsingAllowed {
+            controllerPoller.start()
+        } else {
+            controllerPoller.stop()
+        }
+    }
+
+    private func handleControllerCommand(_ command: LibraryCommand) {
+        let apps = visibleApps
+        let focus = controllerFocusID.flatMap { id in apps.firstIndex { $0.id == id } }
+        let startIndex = runningApp.flatMap { running in apps.firstIndex { $0.id == running.id } }
+        let outcome = LibraryGridNavigation.apply(
+            command,
+            focus: focus,
+            count: apps.count,
+            columns: columnCount,
+            startIndex: startIndex
+        )
+        controllerFocusID = outcome.focus.map { apps[$0].id }
+        if let launch = outcome.launch {
+            model.launchOrResume(host: host, app: apps[launch], fromWindowID: windowID)
+        }
+    }
+
+    private var switchDialogTitle: String {
+        guard let pending = model.pendingSwitch else { return "" }
+        return "Quit \(pending.runningTitle) and start \(pending.app.title)?"
+    }
+
     private var runningSessionBanner: some View {
-        let title = runningApp?.title ?? "Running App"
+        let title = runningApp?.title ?? "An app that isn't in this list"
         return ViewThatFits(in: .horizontal) {
             HStack(spacing: 12) {
                 runningInfo(title: title)
@@ -279,15 +408,13 @@ struct HostDetailView: View {
 
     private var runningActions: some View {
         HStack(spacing: 10) {
-            if let app = runningApp {
-                Button {
-                    model.launchOrResume(host: host, app: app)
-                } label: {
-                    Label("Resume", systemImage: "play.fill")
-                }
-                .buttonStyle(.borderedProminent)
-                .frame(minHeight: 44)
+            Button {
+                model.launchOrResume(host: host, app: resumeTarget, fromWindowID: windowID)
+            } label: {
+                Label("Resume", systemImage: "play.fill")
             }
+            .buttonStyle(.borderedProminent)
+            .frame(minHeight: 44)
 
             Button(role: .destructive) {
                 showQuitConfirmation = true
@@ -305,6 +432,7 @@ private struct AppTileView: View {
     let app: StreamApp
     let isRunning: Bool
     let isHidden: Bool
+    let isControllerFocused: Bool
     let boxArt: UIImage?
     let onSelect: () -> Void
     let onQuit: () -> Void
@@ -347,6 +475,15 @@ private struct AppTileView: View {
 
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+            .overlay {
+                if isControllerFocused {
+                    RoundedRectangle(cornerRadius: 15)
+                        .strokeBorder(Color.accentColor, lineWidth: 3)
+                        .padding(-5)
+                }
+            }
+            .scaleEffect(isControllerFocused ? 1.04 : 1)
+            .animation(.easeOut(duration: 0.12), value: isControllerFocused)
         }
         .buttonStyle(.plain)
         .contextMenu {

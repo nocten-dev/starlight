@@ -58,4 +58,55 @@ final class InputControllerTests: XCTestCase {
         XCTAssertEqual(HardwareKeyboardMouseInput.win32VirtualKey(for: .scrollLock)?.0, 0x91)
         XCTAssertEqual(HardwareKeyboardMouseInput.win32VirtualKey(for: .pause)?.0, 0x13)
     }
+
+    func testHardwareKeyboardMapsISOKeysAsNormalizedPositionalVKs() {
+        XCTAssertEqual(
+            HardwareKeyboardMouseInput.mappedKey(for: .nonUSBackslash),
+            MappedHardwareKey(vk: 0xE2, isExtended: false, flags: 0)
+        )
+        XCTAssertEqual(
+            HardwareKeyboardMouseInput.mappedKey(for: .nonUSPound),
+            MappedHardwareKey(vk: 0xDC, isExtended: false, flags: 0)
+        )
+        XCTAssertEqual(
+            HardwareKeyboardMouseInput.mappedKey(for: .backslash),
+            MappedHardwareKey(vk: 0xDC, isExtended: false, flags: 0)
+        )
+        XCTAssertEqual(
+            HardwareKeyboardMouseInput.mappedKey(for: .quote),
+            MappedHardwareKey(vk: 0xDE, isExtended: false, flags: 0)
+        )
+    }
+
+    func testHardwareKeyboardMapsJISAndIMEKeysWithNonNormalizedOnlyForExtraJISKeys() {
+        let nonNormalized = CChar(SS_KBE_FLAG_NON_NORMALIZED)
+        XCTAssertEqual(
+            HardwareKeyboardMouseInput.mappedKey(for: .international1),
+            MappedHardwareKey(vk: 0xE2, isExtended: false, flags: nonNormalized)
+        )
+        XCTAssertEqual(
+            HardwareKeyboardMouseInput.mappedKey(for: .international3),
+            MappedHardwareKey(vk: 0xDC, isExtended: false, flags: nonNormalized)
+        )
+        XCTAssertEqual(
+            HardwareKeyboardMouseInput.mappedKey(for: .international2),
+            MappedHardwareKey(vk: 0xF2, isExtended: false, flags: 0)
+        )
+        XCTAssertEqual(
+            HardwareKeyboardMouseInput.mappedKey(for: .international4),
+            MappedHardwareKey(vk: 0x1C, isExtended: false, flags: 0)
+        )
+        XCTAssertEqual(
+            HardwareKeyboardMouseInput.mappedKey(for: .international5),
+            MappedHardwareKey(vk: 0x1D, isExtended: false, flags: 0)
+        )
+        XCTAssertEqual(
+            HardwareKeyboardMouseInput.mappedKey(for: .LANG1),
+            MappedHardwareKey(vk: 0x1C, isExtended: false, flags: 0)
+        )
+        XCTAssertEqual(
+            HardwareKeyboardMouseInput.mappedKey(for: .LANG2),
+            MappedHardwareKey(vk: 0x1D, isExtended: false, flags: 0)
+        )
+    }
 }

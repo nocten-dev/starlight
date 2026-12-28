@@ -5,6 +5,7 @@ struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
 
     @State private var draft: StreamSettings
+    @State private var isEditingControls = false
 
     init(model: AppModel) {
         self.model = model
@@ -63,6 +64,8 @@ struct SettingsView: View {
                     Toggle("Enable HDR", isOn: $draft.enableHDR)
                         .disabled(!model.displaySupportsHDR)
 
+                    Toggle("Full Color Range", isOn: $draft.fullColorRange)
+
                     Picker("Frame Pacing", selection: $draft.framePacing) {
                         ForEach(FramePacingMode.allCases) { mode in
                             Text(mode.title).tag(mode)
@@ -78,9 +81,9 @@ struct SettingsView: View {
                     Text("Video")
                 } footer: {
                     if model.displaySupportsHDR {
-                        Text("HDR requests 10-bit HEVC or AV1 with BT.2020 PQ metadata and falls back to SDR automatically when unsupported by the host.")
+                        Text("HDR requests 10-bit HEVC or AV1 with BT.2020 PQ metadata and falls back to SDR automatically when unsupported by the host. Full color range uses 0-255 levels instead of 16-235 when supported by the host.")
                     } else {
-                        Text("This display does not report EDR headroom, so streams use SDR automatically.")
+                        Text("This display does not report EDR headroom, so streams use SDR automatically. Full color range uses 0-255 levels instead of 16-235 when supported by the host.")
                     }
                 }
 
@@ -111,6 +114,13 @@ struct SettingsView: View {
                         }
                     }
 
+                    Button {
+                        isEditingControls = true
+                    } label: {
+                        Label("Edit Controls", systemImage: "slider.horizontal.3")
+                    }
+                    .accessibilityIdentifier("edit-controls-button")
+
                     Picker("Rail", selection: $draft.railMode) {
                         ForEach(StreamRailMode.allCases) { mode in
                             Text(mode.title).tag(mode)
@@ -120,10 +130,12 @@ struct SettingsView: View {
 
                     Toggle("Multi-Controller Mode", isOn: $draft.multiController)
                     Toggle("Swap A/B and X/Y Buttons", isOn: $draft.swapABXYButtons)
+                    Toggle("Browse Apps with a Controller", isOn: $draft.controllerBrowsing)
+                        .accessibilityIdentifier("controller-browsing-toggle")
                 } header: {
                     Text("Input & Controls")
                 } footer: {
-                    Text("In Trackpad mode, drag moves the cursor relatively. In Touchscreen mode, taps map directly to screen coordinates. Press L1 + R1 + Start + Select on a gamepad or swipe from the left edge to disconnect.")
+                    Text("In Trackpad mode, drag moves the cursor relatively. In Touchscreen mode, taps map directly to screen coordinates. Native Touch sends multi-touch directly to Sunshine and falls back to Touchscreen on hosts without touch support. Press L1 + R1 + Start + Select on a gamepad or swipe from the left edge to disconnect. With Browse Apps on, the d-pad or left stick moves through the app tiles, A starts the highlighted app and B clears the highlight.")
                 }
 
                 Section {
@@ -136,6 +148,31 @@ struct SettingsView: View {
                     Text("Network")
                 } footer: {
                     Text("Automatic switches to remote mode with smaller packets when a VPN is active. Pick VPN or Remote if video never arrives over a tunnel the app does not detect, or Local Network to never use it.")
+                }
+
+                Section {
+                    Toggle("Picture in Picture", isOn: $draft.enablePictureInPicture)
+                        .accessibilityIdentifier("pip-toggle")
+
+                    Picker("Background Grace Period", selection: $draft.backgroundGracePeriod) {
+                        ForEach(BackgroundGracePeriod.allCases) { period in
+                            Text(period.title).tag(period)
+                        }
+                    }
+                    .accessibilityIdentifier("background-grace-period")
+                } header: {
+                    Text("Background")
+                } footer: {
+                    Text("Moves the live stream to Picture in Picture when you leave Starlight, or keeps the session alive for the grace period when Picture in Picture is unavailable.")
+                }
+
+                Section {
+                    Toggle("Sync with iCloud", isOn: $draft.iCloudSyncEnabled)
+                        .accessibilityIdentifier("icloud-sync-toggle")
+                } header: {
+                    Text("iCloud")
+                } footer: {
+                    Text("Syncs your PCs, pairing state, and general settings across your devices; display and control layouts stay local.")
                 }
 
                 Section {
@@ -163,14 +200,6 @@ struct SettingsView: View {
                 }
 
                 Section {
-                    Toggle("Sync with iCloud", isOn: $draft.iCloudSyncEnabled)
-                } header: {
-                    Text("iCloud")
-                } footer: {
-                    Text("Keeps saved PCs and shared stream preferences in sync across your Apple devices. Per-device resolution, frame rate, and bitrate stay local.")
-                }
-
-                Section {
                     LabeledContent("Client ID", value: model.clientUniqueIdPreview)
                     LabeledContent("Version", value: appVersionString)
                     LabeledContent("License", value: "GPL-3.0")
@@ -193,6 +222,14 @@ struct SettingsView: View {
             .onChange(of: draft) { _, updated in
                 model.updateSettings(updated)
             }
+            .onChange(of: model.settings) { _, latest in
+                if draft != latest {
+                    draft = latest
+                }
+            }
+            .fullScreenCover(isPresented: $isEditingControls) {
+                SettingsControlsEditorView(model: model, settings: $draft)
+            }
         }
     }
 
@@ -203,11 +240,38 @@ struct SettingsView: View {
     }
 }
 
+private enum FrameRatePickerChoice: Hashable {
+    case preset(FrameRateOption)
+    case custom
+}
+
 private struct VideoProfileRows: View {
     @Binding var profile: VideoProfile
     let sizes: StreamScreenSizes
     let frameRates: [FrameRateOption]
     let idPrefix: String
+    @State private var customFPSSelected = false
+
+    private var showingCustomFPS: Bool {
+        customFPSSelected || !frameRates.contains(profile.fps)
+    }
+
+    private var fpsSelection: Binding<FrameRatePickerChoice> {
+        Binding(
+            get: {
+                showingCustomFPS ? .custom : .preset(profile.fps)
+            },
+            set: { choice in
+                switch choice {
+                case .preset(let option):
+                    customFPSSelected = false
+                    profile.fps = option
+                case .custom:
+                    customFPSSelected = true
+                }
+            }
+        )
+    }
 
     var body: some View {
         let nativeDims = ResolutionPreset.fullNative.dimensions(nativeSize: sizes.native, safeAreaSize: sizes.safeArea)
@@ -249,13 +313,45 @@ private struct VideoProfileRows: View {
             Stepper("Height: \(customDims.height) px", value: $profile.customHeight, in: 360...4320, step: 8)
         }
 
-        Picker("Frame Rate", selection: $profile.fps) {
+        Picker("Frame Rate", selection: fpsSelection) {
             ForEach(frameRates) { option in
-                Text(option.title).tag(option)
+                Text(option.title).tag(FrameRatePickerChoice.preset(option))
             }
+            Text("Custom (\(profile.fps.rawValue) fps)").tag(FrameRatePickerChoice.custom)
         }
         .onChange(of: profile.fps) { _, _ in
             profile.resetBitrateToAutomatic()
+        }
+
+        if showingCustomFPS {
+            HStack {
+                Text("Custom Frame Rate")
+                Spacer()
+                TextField(
+                    "FPS",
+                    value: Binding(
+                        get: { profile.fps.rawValue },
+                        set: { profile.fps = FrameRateOption($0) }
+                    ),
+                    format: .number
+                )
+                .keyboardType(.numberPad)
+                .multilineTextAlignment(.trailing)
+                .monospacedDigit()
+                .frame(width: 60)
+                Text("fps")
+                    .foregroundStyle(.secondary)
+                Stepper(
+                    "",
+                    value: Binding(
+                        get: { profile.fps.rawValue },
+                        set: { profile.fps = FrameRateOption($0) }
+                    ),
+                    in: FrameRateOption.minFPS...FrameRateOption.maxFPS,
+                    step: 1
+                )
+                .labelsHidden()
+            }
         }
 
         let shownKbps = profile.resolvedBitrateKbps(width: currentDims.width, height: currentDims.height)

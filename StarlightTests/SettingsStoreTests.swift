@@ -65,6 +65,105 @@ final class SettingsStoreTests: XCTestCase {
         XCTAssertTrue(loaded.playAudioOnPC)
         XCTAssertEqual(loaded.audioChannels, .surround71)
         XCTAssertTrue(loaded.showStatsOverlay)
+        XCTAssertFalse(loaded.fullColorRange)
+    }
+
+    func testFullColorRangeRoundTripAndLegacyDecode() throws {
+        let store = SettingsStore(defaults: defaults)
+        XCTAssertFalse(StreamSettings.default.fullColorRange)
+
+        var updated = StreamSettings.default
+        updated.fullColorRange = true
+        store.saveSettings(updated)
+        XCTAssertTrue(store.loadSettings().fullColorRange)
+
+        let encoded = try JSONEncoder().encode(updated)
+        var raw = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+        raw.removeValue(forKey: "fullColorRange")
+        let legacyData = try JSONSerialization.data(withJSONObject: raw)
+        let decoded = try JSONDecoder().decode(StreamSettings.self, from: legacyData)
+        XCTAssertFalse(decoded.fullColorRange)
+    }
+
+    func testFrameRateDecodesOldValuesClampsRangeAndListsDisplayPresets() throws {
+        XCTAssertEqual(try JSONDecoder().decode(FrameRateOption.self, from: Data("30".utf8)), .fps30)
+        XCTAssertEqual(try JSONDecoder().decode(FrameRateOption.self, from: Data("60".utf8)), .fps60)
+        XCTAssertEqual(try JSONDecoder().decode(FrameRateOption.self, from: Data("120".utf8)), .fps120)
+        XCTAssertEqual(try JSONDecoder().decode(FrameRateOption.self, from: Data("90".utf8)), FrameRateOption(90))
+
+        // Out-of-range values clamp to minFPS...maxFPS on init and decode.
+        XCTAssertEqual(FrameRateOption(0).rawValue, FrameRateOption.minFPS)
+        XCTAssertEqual(FrameRateOption(-5).rawValue, FrameRateOption.minFPS)
+        XCTAssertEqual(FrameRateOption(999).rawValue, FrameRateOption.maxFPS)
+        XCTAssertEqual(try JSONDecoder().decode(FrameRateOption.self, from: Data("4".utf8)).rawValue, FrameRateOption.minFPS)
+        XCTAssertEqual(try JSONDecoder().decode(FrameRateOption.self, from: Data("1000".utf8)).rawValue, FrameRateOption.maxFPS)
+
+        // Round-trip a custom frame rate through SettingsStore.
+        let store = SettingsStore(defaults: defaults)
+        var custom = StreamSettings.default
+        custom.fps = FrameRateOption(40)
+        custom.innerVideo.fps = FrameRateOption(90)
+        store.saveSettings(custom)
+        let loaded = store.loadSettings()
+        XCTAssertEqual(loaded.fps, FrameRateOption(40))
+        XCTAssertEqual(loaded.innerVideo.fps, FrameRateOption(90))
+
+        // Supported presets follow display max refresh rate.
+        XCTAssertEqual(FrameRateOption.supported(maxDisplayFPS: 60).map(\.rawValue), [30, 40, 48, 60])
+        XCTAssertEqual(FrameRateOption.supported(maxDisplayFPS: 120).map(\.rawValue), [30, 40, 48, 60, 90, 120])
+        XCTAssertEqual(FrameRateOption.supported(maxDisplayFPS: 144).map(\.rawValue), [30, 40, 48, 60, 90, 120, 144])
+        XCTAssertEqual(FrameRateOption.supported(maxDisplayFPS: 240).map(\.rawValue), [30, 40, 48, 60, 90, 120, 144, 165, 240])
+        XCTAssertEqual(FrameRateOption.supported(maxDisplayFPS: 75).map(\.rawValue), [30, 40, 48, 60, 75])
+    }
+
+    func testBitrateDefaultScalesAcrossIntermediateAndHighFrameRates() {
+        let b1080_30 = StreamSettings.defaultBitrateKbps(width: 1920, height: 1080, fps: 30)
+        let b1080_40 = StreamSettings.defaultBitrateKbps(width: 1920, height: 1080, fps: 40)
+        let b1080_48 = StreamSettings.defaultBitrateKbps(width: 1920, height: 1080, fps: 48)
+        let b1080_60 = StreamSettings.defaultBitrateKbps(width: 1920, height: 1080, fps: 60)
+        let b1080_120 = StreamSettings.defaultBitrateKbps(width: 1920, height: 1080, fps: 120)
+        XCTAssertEqual(b1080_30, 10_000)
+        XCTAssertEqual(b1080_40, 12_000)
+        XCTAssertEqual(b1080_48, 15_000)
+        XCTAssertEqual(b1080_60, 20_000)
+        XCTAssertEqual(b1080_120, 30_000)
+
+        let b1440_60 = StreamSettings.defaultBitrateKbps(width: 2560, height: 1440, fps: 60)
+        let b1440_90 = StreamSettings.defaultBitrateKbps(width: 2560, height: 1440, fps: 90)
+        let b1440_120 = StreamSettings.defaultBitrateKbps(width: 2560, height: 1440, fps: 120)
+        let b1440_165 = StreamSettings.defaultBitrateKbps(width: 2560, height: 1440, fps: 165)
+        let b1440_240 = StreamSettings.defaultBitrateKbps(width: 2560, height: 1440, fps: 240)
+        XCTAssertEqual(b1440_60, 40_000)
+        XCTAssertEqual(b1440_90, 50_000)
+        XCTAssertEqual(b1440_120, 60_000)
+        XCTAssertEqual(b1440_165, 70_000)
+        XCTAssertEqual(b1440_240, 80_000)
+    }
+
+    func testStreamConfigurationCarriesArbitraryFPSAndRefreshRate() {
+        for fps in [40, 90, 144] {
+            let params = NativeStartParameters(
+                address: "10.0.0.52",
+                appVersion: "7.1.431.-1",
+                gfeVersion: nil,
+                rtspSessionURL: nil,
+                serverCodecModeSupport: Int32(SCM_H264),
+                width: 1920,
+                height: 1080,
+                fps: Int32(fps),
+                bitrateKbps: 20_000,
+                audioConfiguration: AudioChannelConfiguration.stereo.moonlightAudioConfiguration,
+                supportedVideoFormats: Int32(VIDEO_FORMAT_H264),
+                colorSpace: Int32(COLORSPACE_REC_709),
+                colorRange: Int32(COLOR_RANGE_LIMITED),
+                encryptionFlags: 0,
+                riKey: Data(repeating: 0x11, count: 16),
+                riKeyId: 1
+            )
+            let config = LimelightConnectionDriver.makeStreamConfiguration(from: params)
+            XCTAssertEqual(config.fps, Int32(fps))
+            XCTAssertEqual(config.clientRefreshRateX100, Int32(fps * 100))
+        }
     }
 
     func testNativeAndSafeAreaResolutionsAlignDownToEightInLandscape() {
@@ -353,14 +452,14 @@ final class SettingsStoreTests: XCTestCase {
         let insets = EdgeInsets(top: 50, leading: 0, bottom: 34, trailing: 0)
 
         XCTAssertEqual(model.screenSizes(for: .outer).safeArea, StreamScreenSizes(screen: .outer, seen: nil).safeArea)
-        assertSize(model.screenSizes(for: .inner).safeArea, 2853 - 2 * innerClearance, 2007 - 2 * innerClearance)
+        assertSize(model.screenSizes(for: .inner).safeArea, innerBesideRail.width, innerBesideRail.height)
 
         model.recordStreamScene(StreamSceneMetrics(windowSize: CGSize(width: 678, height: 466), safeAreaInsets: insets, scale: 3))
         assertSize(model.screenSizes(for: .outer).safeArea, 2034, outerPictureHeight)
-        assertSize(model.screenSizes(for: .inner).safeArea, 2853 - 2 * innerClearance, 2007 - 2 * innerClearance)
+        assertSize(model.screenSizes(for: .inner).safeArea, innerBesideRail.width, innerBesideRail.height)
 
         model.recordStreamScene(StreamSceneMetrics(windowSize: CGSize(width: 951, height: 669), safeAreaInsets: insets, scale: 3))
-        assertSize(model.screenSizes(for: .inner).safeArea, 2853 - 2 * innerClearance, 2007 - 2 * innerClearance)
+        assertSize(model.screenSizes(for: .inner).safeArea, innerBesideRail.width, innerBesideRail.height)
         assertSize(model.screenSizes(for: .outer).safeArea, 2034, outerPictureHeight)
 
         model.recordStreamScene(StreamSceneMetrics(windowSize: CGSize(width: 600, height: 400), safeAreaInsets: insets, scale: 3))
@@ -369,6 +468,39 @@ final class SettingsStoreTests: XCTestCase {
     }
 
     private var outerPictureHeight: CGFloat { 1398 - (StreamRailMetrics.horizontalSize.height + 2 * StreamRailMetrics.stripMargin) * 3 }
+    @MainActor
+    func testSafeAreaOnTheInnerScreenIsThePictureBesideTheRail() {
+        let (model, identityStore) = makeModel()
+        defer { identityStore.deleteAll() }
+        model.hasHinge = true
+        let table = StreamScreen.inner.tableMetrics
+        let camera = StreamCameraInputs(leading: 0, trailing: 0, scale: table.scale, screen: .inner)
+        let inputs = StreamPoseInputs(size: CGSize(width: table.nativePixels.width / table.scale, height: table.nativePixels.height / table.scale), camera: camera)
+        let drawn = StreamPoseResolver.frames(for: .overlay, inputs: inputs, hasRail: true).video
+
+        let sent = model.safeAreaPixels(for: table)
+        assertSize(sent, drawn.width * table.scale, drawn.height * table.scale)
+        assertSize(sent, innerBesideRail.width, innerBesideRail.height)
+
+        model.settings.railMode = .off
+        assertSize(model.safeAreaPixels(for: table), 2853 - 2 * innerClearance, 2007 - 2 * innerClearance)
+    }
+
+    @MainActor
+    func testTheOuterSafeAreaKeepsItsSizeBecauseTheRailSitsInTheCameraStrip() {
+        let (model, identityStore) = makeModel()
+        defer { identityStore.deleteAll() }
+        model.hasHinge = true
+        let withRail = model.screenSizes(for: .outer).safeArea
+        model.settings.railMode = .off
+        XCTAssertEqual(model.screenSizes(for: .outer).safeArea, withRail)
+        assertSize(withRail, 2034, outerPictureHeight)
+    }
+
+    private var innerBesideRail: CGSize {
+        CGSize(width: 2853 - StreamRailMetrics.width * 3 - innerClearance, height: 2007 - 2 * innerClearance)
+    }
+
     private var innerClearance: CGFloat { StreamSceneMetrics.cornerClearance(radius: StreamScreen.inner.cornerRadiusPixels) }
 
     private func assertSize(_ size: CGSize?, _ width: CGFloat, _ height: CGFloat, file: StaticString = #filePath, line: UInt = #line) {
@@ -423,6 +555,8 @@ final class SettingsStoreTests: XCTestCase {
         defer { identityStore.deleteAll() }
         let scene = StreamSceneMetrics(windowSize: CGSize(width: 678, height: 466), safeAreaInsets: EdgeInsets(top: 50, leading: 17, bottom: 34, trailing: 17), scale: 3)
 
+        assertSize(model.safeAreaPixels(for: scene), 2034 - StreamRailMetrics.width * 3, 1398)
+        model.settings.railMode = .off
         assertSize(model.safeAreaPixels(for: scene), 2034 - 2 * 51, 1398)
         model.hasHinge = true
         assertSize(model.safeAreaPixels(for: scene), 2034, outerPictureHeight)
@@ -452,7 +586,7 @@ final class SettingsStoreTests: XCTestCase {
         model.hasHinge = true
         let portrait = StreamSceneMetrics(windowSize: CGSize(width: 669, height: 951), safeAreaInsets: EdgeInsets(top: 50, leading: 0, bottom: 34, trailing: 0), scale: 3)
 
-        assertSize(model.safeAreaPixels(for: portrait), 2853 - 2 * innerClearance, 2007 - 2 * innerClearance)
+        assertSize(model.safeAreaPixels(for: portrait), innerBesideRail.width, innerBesideRail.height)
     }
 
     @MainActor

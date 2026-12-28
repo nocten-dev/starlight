@@ -1,6 +1,6 @@
 import Foundation
 
-/// Host-busy rules shared across platforms: the host reports its running app in
+/// Host-busy rules for the library: the host reports its running app in
 /// serverinfo `currentgame` and rejects a new launch while one is held.
 public enum RunningSessionPolicy {
     public enum LaunchDecision: Equatable, Sendable {
@@ -16,6 +16,8 @@ public enum RunningSessionPolicy {
         return apps.first(where: { $0.id == host.currentGameId })?.title
     }
 
+    /// Moonshine's current game id may not be in the app list, so a match is
+    /// only used to name the app, never to decide that a session is running.
     public static func statusText(host: Host, apps: [StreamApp]) -> String {
         guard host.currentGameId != 0 else { return "Online" }
         if let title = runningTitle(host: host, apps: apps) {
@@ -27,7 +29,7 @@ public enum RunningSessionPolicy {
     public static func decision(host: Host, app: StreamApp, apps: [StreamApp]) -> LaunchDecision {
         if host.currentGameId == 0 { return .launch }
         if host.currentGameId == app.id { return .resume }
-        return .switchApps(runningTitle: runningTitle(host: host, apps: apps) ?? "the running app")
+        return .switchApps(runningTitle: runningTitle(host: host, apps: apps) ?? "another app")
     }
 
     /// Only the host's own rejection of /launch or /resume counts. A stream that

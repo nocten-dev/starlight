@@ -6,6 +6,9 @@ struct StreamOverlayView: View {
     let onResumeAfterBackground: () -> Void
     let onDisconnect: () -> Void
     let onQuitAndDisconnect: () -> Void
+    /// Set when the host refused the launch because it still runs another session.
+    var blockedByRunningTitle: String?
+    var onQuitRunningAndClose: () -> Void = {}
 
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
@@ -61,22 +64,20 @@ struct StreamOverlayView: View {
     }
 
     private var statsPill: some View {
-        let stats = session.stats
-        let resText = stats.width > 0 ? "\(stats.width)×\(stats.height)" : "—"
-        let codecText = stats.codecName.isEmpty ? "Video" : stats.codecName
-        let fpsText = stats.renderedFPS > 0 ? String(format: "%.0f fps", stats.renderedFPS) : "— fps"
-        let decodeText = stats.decodeLatencyMs > 0 ? String(format: "%.1f ms", stats.decodeLatencyMs) : "— ms"
-        let rttText = stats.networkRTTMs > 0 ? "\(stats.networkRTTMs) ms RTT" : "—"
-        let idrText = "\(stats.idrRequests) IDR"
-        let dropText = stats.droppedFrames > 0 ? String(format: " · %d dropped (%.1f%%)", stats.droppedFrames, stats.droppedPercent) : ""
+        let lines = session.stats.overlayLines
 
-        return Text("\(resText) · \(codecText) · \(fpsText) · \(decodeText) · \(rttText) · \(idrText)\(dropText)")
-            .font(.caption.monospacedDigit())
-            .foregroundStyle(.primary)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-            .modifier(GlassSurfaceModifier(reduceTransparency: reduceTransparency, interactive: false))
-            .accessibilityLabel("Stream stats: \(resText), \(codecText), \(fpsText), decode latency \(decodeText), network latency \(rttText), \(idrText)")
+        return VStack(alignment: .leading, spacing: 2) {
+            ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
+                Text(line)
+            }
+        }
+        .font(.caption.monospacedDigit())
+        .foregroundStyle(.primary)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .modifier(GlassSurfaceModifier(reduceTransparency: reduceTransparency, interactive: false, rounded: true))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Stream stats: \(lines.joined(separator: ", "))")
     }
 
     private func audioMutedNotice(message: String) -> some View {
@@ -183,6 +184,39 @@ struct StreamOverlayView: View {
             .frame(maxWidth: 420)
             .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 20))
 
+        case .ended where blockedByRunningTitle != nil:
+            VStack(spacing: 14) {
+                Image(systemName: "play.circle.fill")
+                    .font(.title)
+                    .foregroundStyle(.orange)
+                    .accessibilityHidden(true)
+
+                Text("Session Still Running")
+                    .font(.headline)
+
+                Text("\(session.host?.name ?? "Your PC") still has \(blockedByRunningTitle ?? "another app") running from an earlier stream and won't start a new one until it's quit.")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+
+                HStack(spacing: 12) {
+                    Button("Close") {
+                        onDisconnect()
+                    }
+                    .buttonStyle(.bordered)
+                    .frame(minHeight: 44)
+
+                    Button("Quit \(blockedByRunningTitle ?? "It")", role: .destructive) {
+                        onQuitRunningAndClose()
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .frame(minHeight: 44)
+                }
+            }
+            .padding(20)
+            .frame(maxWidth: 420)
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 20))
+
         case .ended(let error):
             if let error {
                 VStack(spacing: 12) {
@@ -238,12 +272,23 @@ struct StreamOverlayView: View {
 private struct GlassSurfaceModifier: ViewModifier {
     let reduceTransparency: Bool
     let interactive: Bool
+    var rounded = false
+
+    private static let corner: CGFloat = 16
 
     func body(content: Content) -> some View {
         if reduceTransparency {
-            content
-                .background(Color(.systemBackground), in: Capsule())
-                .overlay(Capsule().strokeBorder(Color(.separator), lineWidth: 1))
+            if rounded {
+                content
+                    .background(Color(.systemBackground), in: RoundedRectangle(cornerRadius: Self.corner))
+                    .overlay(RoundedRectangle(cornerRadius: Self.corner).strokeBorder(Color(.separator), lineWidth: 1))
+            } else {
+                content
+                    .background(Color(.systemBackground), in: Capsule())
+                    .overlay(Capsule().strokeBorder(Color(.separator), lineWidth: 1))
+            }
+        } else if rounded {
+            content.glassEffect(.regular, in: .rect(cornerRadius: Self.corner))
         } else if interactive {
             content.glassEffect(.regular.interactive(), in: .capsule)
         } else {

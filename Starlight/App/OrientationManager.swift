@@ -70,11 +70,66 @@ final class StreamHostingController<Content: View>: UIHostingController<Content>
     override var prefersStatusBarHidden: Bool { true }
     override var prefersHomeIndicatorAutoHidden: Bool { true }
     override var preferredScreenEdgesDeferringSystemGestures: UIRectEdge { .all }
-    override var prefersPointerLocked: Bool { true }
+    override var prefersPointerLocked: Bool { inputCaptured }
     override var supportedInterfaceOrientations: UIInterfaceOrientationMask { StarlightAppDelegate.orientationMask }
+    override var canBecomeFirstResponder: Bool { true }
+
+    private var inputCaptured = true
+    private var captureObserver: NSObjectProtocol?
+    private var lockObserver: NSObjectProtocol?
+
+    /// Only there so the Cmd-hold overlay lists the combo: a combo of modifiers alone cannot be a key command.
+    override var keyCommands: [UIKeyCommand]? {
+        let title = inputCaptured ? "Release Keyboard and Pointer (Ctrl+Option+Shift)" : "Capture Keyboard and Pointer (Ctrl+Option+Shift)"
+        return [UIKeyCommand(title: title, action: #selector(captureComboHint), input: "", modifierFlags: [.control, .alternate, .shift])]
+    }
+
+    @objc private func captureComboHint() {}
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        captureObserver = NotificationCenter.default.addObserver(
+            forName: .streamInputCaptureDidChange,
+            object: nil,
+            queue: .main
+        ) { [weak self] note in
+            let captured = note.userInfo?["captured"] as? Bool ?? true
+            MainActor.assumeIsolated {
+                self?.inputCaptured = captured
+                self?.setNeedsUpdateOfPrefersPointerLocked()
+            }
+        }
+        lockObserver = NotificationCenter.default.addObserver(
+            forName: UIPointerLockState.didChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] note in
+            let scene = note.object as? UIScene
+            MainActor.assumeIsolated {
+                guard let self, let scene, scene === self.view.window?.windowScene else { return }
+                self.publishPointerLock()
+            }
+        }
+    }
+
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        if let captureObserver { NotificationCenter.default.removeObserver(captureObserver) }
+        captureObserver = nil
+        if let lockObserver { NotificationCenter.default.removeObserver(lockObserver) }
+        lockObserver = nil
+        StreamPointerState.shared.setLocked(false)
+    }
+
+    /// What the system says, not what prefersPointerLocked asked for: slide over and small windows refuse the lock.
+    private func publishPointerLock() {
+        StreamPointerState.shared.setLocked(view.window?.windowScene?.pointerLockState?.isLocked ?? false)
+    }
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        publishPointerLock()
+        becomeFirstResponder()
         setNeedsStatusBarAppearanceUpdate()
         setNeedsUpdateOfHomeIndicatorAutoHidden()
         setNeedsUpdateOfScreenEdgesDeferringSystemGestures()
@@ -85,6 +140,7 @@ final class StreamHostingController<Content: View>: UIHostingController<Content>
         super.viewWillTransition(to: size, with: coordinator)
         coordinator.animate(alongsideTransition: nil) { [weak self] _ in
             guard let scene = self?.view.window?.windowScene else { return }
+            self?.publishPointerLock()
             NotificationCenter.default.post(name: .streamSceneDidTransition, object: scene)
         }
     }

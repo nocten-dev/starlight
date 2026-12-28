@@ -154,4 +154,167 @@ final class AppModelTests: XCTestCase {
             XCTAssertEqual(current.state, .online)
         }
     }
+
+    @MainActor
+    func testRefreshHostOnLANWiFiRunsStunOnceAndSkipsCellular() async throws {
+        final class RecordingStunLookup: StunExternalAddressLookup, @unchecked Sendable {
+            private let lock = NSLock()
+            var response: String? = "203.0.113.44"
+            private(set) var calls = 0
+
+            func findExternalIPv4(server: StunServerEndpoint, timeout: TimeInterval) async -> String? {
+                lock.withLock {
+                    calls += 1
+                    return response
+                }
+            }
+        }
+
+        final class PathBox: @unchecked Sendable {
+            private let lock = NSLock()
+            private var value: StreamPathSnapshot
+            init(_ initial: StreamPathSnapshot) { self.value = initial }
+            var current: StreamPathSnapshot {
+                get { lock.withLock { value } }
+                set { lock.withLock { value = newValue } }
+            }
+        }
+
+        final class LANServerInfoTransport: HostTransport {
+            func send(_ request: HostHTTPRequest) async throws -> Data {
+                if request.url.path == "/applist" {
+                    return Data("<root status_code=\"200\"></root>".utf8)
+                }
+                return Data("""
+                <root status_code="200">
+                  <hostname>Desk PC</hostname>
+                  <appversion>7.1.431.-1</appversion>
+                  <uniqueid>HOSTSTUN00000001</uniqueid>
+                  <HttpsPort>47984</HttpsPort>
+                  <PairStatus>1</PairStatus>
+                </root>
+                """.utf8)
+            }
+        }
+
+        let suite = "com.patrickhere.starlight.stun.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let identityStore = ClientIdentityStore(service: "com.patrickhere.starlight.stun.\(UUID().uuidString)")
+        defer { identityStore.deleteAll() }
+
+        let certIdentity = try ClientIdentityStore.generateEphemeral(uniqueId: "SERVER0000000088")
+        let host = Host(
+            name: "Desk PC",
+            address: "10.0.0.10",
+            httpPort: 47989,
+            httpsPort: 47984,
+            uniqueId: "HOSTSTUN00000001",
+            serverCertPEM: certIdentity.certificatePEM,
+            appVersion: "7.1.431.-1",
+            isPaired: true,
+            state: .unknown
+        )
+        let store = SettingsStore(defaults: defaults)
+        store.saveHosts([host])
+
+        let stun = RecordingStunLookup()
+        let pathBox = PathBox(StreamPathSnapshot(isVPN: false, isCellular: true, isWiFiOrWired: false, networkKey: "pdp_ip0"))
+        let model = AppModel(
+            settingsStore: store,
+            identityStore: identityStore,
+            transport: LANServerInfoTransport(),
+            stunLookup: stun,
+            pathProbe: { pathBox.current }
+        )
+
+        // Cellular path must never trigger STUN.
+        await model.refreshHost(host.id)
+        XCTAssertEqual(stun.calls, 0)
+        XCTAssertNil(model.hosts.first?.externalAddress)
+
+        // Switch to Wi-Fi LAN: STUN runs once and saves the public address.
+        pathBox.current = StreamPathSnapshot(isVPN: false, isCellular: false, isWiFiOrWired: true, networkKey: "en0")
+        await model.refreshHost(host.id)
+        XCTAssertEqual(stun.calls, 1)
+        let saved = try XCTUnwrap(model.hosts.first)
+        XCTAssertEqual(saved.externalAddress, HostAddress(address: "203.0.113.44", port: 47989))
+        XCTAssertEqual(saved.resolvedExternalAddress?.source, .automatic)
+        XCTAssertEqual(saved.endpoints.map(\.address), ["10.0.0.10", "203.0.113.44"])
+
+        // Immediate second refresh on the same network does not re-query STUN.
+        await model.refreshHost(host.id)
+        XCTAssertEqual(stun.calls, 1)
+    }
+
+    @MainActor
+    func testRefreshHostWithManualExternalAddressSkipsStunAndKeepsManual() async throws {
+        final class RecordingStunLookup: StunExternalAddressLookup, @unchecked Sendable {
+            private let lock = NSLock()
+            private(set) var calls = 0
+
+            func findExternalIPv4(server: StunServerEndpoint, timeout: TimeInterval) async -> String? {
+                lock.withLock { calls += 1 }
+                return "203.0.113.99"
+            }
+        }
+
+        final class LANServerInfoTransport: HostTransport {
+            func send(_ request: HostHTTPRequest) async throws -> Data {
+                if request.url.path == "/applist" {
+                    return Data("<root status_code=\"200\"></root>".utf8)
+                }
+                return Data("""
+                <root status_code="200">
+                  <hostname>Desk PC</hostname>
+                  <appversion>7.1.431.-1</appversion>
+                  <uniqueid>HOSTSTUN00000002</uniqueid>
+                  <HttpsPort>47984</HttpsPort>
+                  <PairStatus>1</PairStatus>
+                </root>
+                """.utf8)
+            }
+        }
+
+        let suite = "com.patrickhere.starlight.stunmanual.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let identityStore = ClientIdentityStore(service: "com.patrickhere.starlight.stunmanual.\(UUID().uuidString)")
+        defer { identityStore.deleteAll() }
+
+        let certIdentity = try ClientIdentityStore.generateEphemeral(uniqueId: "SERVER0000000089")
+        let host = Host(
+            name: "Desk PC",
+            address: "10.0.0.10",
+            httpPort: 47989,
+            httpsPort: 47984,
+            uniqueId: "HOSTSTUN00000002",
+            serverCertPEM: certIdentity.certificatePEM,
+            appVersion: "7.1.431.-1",
+            isPaired: true,
+            state: .unknown,
+            alternateAddresses: [HostAddress(address: "203.0.113.5", port: 47989)]
+        )
+        let store = SettingsStore(defaults: defaults)
+        store.saveHosts([host])
+
+        let stun = RecordingStunLookup()
+        let wifi = StreamPathSnapshot(isVPN: false, isCellular: false, isWiFiOrWired: true, networkKey: "en0")
+        let model = AppModel(
+            settingsStore: store,
+            identityStore: identityStore,
+            transport: LANServerInfoTransport(),
+            stunLookup: stun,
+            pathProbe: { wifi }
+        )
+
+        await model.refreshHost(host.id)
+        XCTAssertEqual(stun.calls, 0)
+        let saved = try XCTUnwrap(model.hosts.first)
+        XCTAssertNil(saved.externalAddress)
+        XCTAssertEqual(saved.resolvedExternalAddress?.endpoint.address, "203.0.113.5")
+        XCTAssertEqual(saved.resolvedExternalAddress?.source, .manual)
+    }
 }

@@ -12,6 +12,28 @@ struct DebugOrientationMarker: View {
     }
 }
 
+struct StreamAuditProbe: View {
+    let area: CGRect
+    let state: String
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            Color.clear
+                .frame(width: max(area.width, 1), height: max(area.height, 1))
+                .position(x: area.midX, y: area.midY)
+                .accessibilityElement(children: .ignore)
+                .accessibilityIdentifier("audit-area")
+            Color.clear
+                .frame(width: 1, height: 1)
+                .accessibilityElement(children: .ignore)
+                .accessibilityIdentifier("audit-state")
+                .accessibilityValue(state)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .allowsHitTesting(false)
+    }
+}
+
 struct StreamDemoVideoCard: View {
     var scalingMode: VideoScalingMode = .fit
     var aspect: CGFloat = 16.0 / 9.0

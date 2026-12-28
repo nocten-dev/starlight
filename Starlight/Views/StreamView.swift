@@ -22,6 +22,11 @@ struct StreamView: View {
     @State private var hingeReported = false
     @State private var pose: StreamPose = .overlay
     @State private var deckMode: StreamDeckMode = .gamepad
+    @State private var activePresetKey: DuoPosePresetKey?
+    @State private var lastRestoredDeckMode: StreamDeckMode?
+    @State private var lastRestoredTouchMode: TouchInputMode?
+    @State private var isEditingControls = false
+    @State private var wasInputCapturedBeforeEditing = true
 
     init(context: ActiveStreamContext, model: AppModel, onClose: @escaping () -> Void = {}) {
         self.context = context
@@ -49,10 +54,75 @@ struct StreamView: View {
         }
     }
 
+    private func streamSizes(in proxy: GeometryProxy) -> StreamSizes {
+        let metrics = StreamSceneMetrics(
+            sizeInsideSafeArea: proxy.size,
+            safeAreaInsets: proxy.safeAreaInsets,
+            scale: displayScale
+        )
+        return model.streamSizes(for: metrics, fold: fold(in: proxy))
+    }
+
+    private func fold(in proxy: GeometryProxy) -> StreamFold? {
+        StreamPoseInputs(proxy: proxy, hinge: hinge).fold.map {
+            StreamFold(
+                frame: $0.frame.offsetBy(dx: proxy.safeAreaInsets.leading, dy: proxy.safeAreaInsets.top),
+                isActive: $0.isActive
+            )
+        }
+    }
+
+    private func restartAtCurrentSize(session: MoonlightSession, pose: StreamPose, proxy: GeometryProxy) -> (() -> Void)? {
+        guard session.state == .streaming else { return nil }
+        let metrics = StreamSceneMetrics(
+            sizeInsideSafeArea: proxy.size,
+            safeAreaInsets: proxy.safeAreaInsets,
+            scale: displayScale
+        )
+        guard let plan = model.restartPlan(
+            metrics: metrics,
+            fold: fold(in: proxy),
+            pose: pose,
+            streamWidth: session.stats.width,
+            streamHeight: session.stats.height
+        ) else { return nil }
+        return {
+            session.restart(settings: plan.settings, nativeSize: plan.sizes.nativeForStream, safeAreaSize: plan.sizes.safePixelSize)
+        }
+    }
+
+    @ViewBuilder
+    private func auditProbe(
+        pose: StreamPose,
+        frames: StreamPoseFrames,
+        inputs: StreamPoseInputs,
+        railVisible: Bool,
+        session: MoonlightSession,
+        sent: CGSize,
+        streamScene: StreamSceneMetrics
+    ) -> some View {
+        #if DEBUG
+        if model.demoStream {
+            let sizes = inputs.camera?.screen.map { model.screenSizes(for: $0, scene: streamScene) }
+            let native = sizes?.native ?? model.scenePixelSize
+            let safe = sizes?.safeArea ?? model.sceneSafeAreaPixelSize
+            let fold = inputs.fold.map {
+                "\(Int($0.frame.minX.rounded())),\(Int($0.frame.minY.rounded())),\(Int($0.frame.width.rounded())),\(Int($0.frame.height.rounded())),\($0.isActive ? 1 : 0)"
+            } ?? "none"
+            let screen = inputs.camera?.screen?.rawValue ?? "single"
+            StreamAuditProbe(
+                area: frames.pictureArea,
+                state: "pose=\(pose) screen=\(screen) native=\(Int(native.width))x\(Int(native.height)) safe=\(Int(safe.width))x\(Int(safe.height)) fold=\(fold) sent=\(Int(sent.width))x\(Int(sent.height)) rail=\(railVisible ? 1 : 0) bigTop=\(bigCornersOnTop ? 1 : 0) stream=\(session.stats.width)x\(session.stats.height)"
+            )
+        }
+        #endif
+    }
+
     private func disconnect(_ session: MoonlightSession) {
         guard !leaving else { return }
         leaving = true
         session.disconnect()
+        model.clearEndedStream(id: context.id)
         closeStream()
     }
 
@@ -63,14 +133,69 @@ struct StreamView: View {
                 model.bannerError = err
             }
             await model.refreshHost(context.host.id)
+            model.clearEndedStream(id: context.id)
             closeStream()
         }
     }
 
+    private func quitRunningAndClose(_ session: MoonlightSession) {
+        guard !leaving else { return }
+        leaving = true
+        session.disconnect()
+        Task {
+            await model.quitRunningApp(on: context.host)
+            await model.refreshHost(context.host.id)
+            model.clearEndedStream(id: context.id)
+            closeStream()
+        }
+    }
+
+    private func blockedByRunningTitle(_ session: MoonlightSession) -> String? {
+        guard case .ended(let error) = session.state else { return nil }
+        let host = model.hosts.first(where: { $0.id == context.host.id })
+        guard RunningSessionPolicy.isBlockedByRunningSession(error: error, host: host), let host else { return nil }
+        return RunningSessionPolicy.runningTitle(host: host, apps: model.appsByHostID[host.id] ?? []) ?? "another app"
+    }
+
+    private func beginEditingControls(_ session: MoonlightSession) {
+        guard !isEditingControls else { return }
+        wasInputCapturedBeforeEditing = session.isInputCaptured
+        showSoftwareKeyboard = false
+        deckMode = .gamepad
+        session.setInputCaptured(false)
+        isEditingControls = true
+    }
+
+    private func endEditingControls(_ session: MoonlightSession) {
+        guard isEditingControls else { return }
+        isEditingControls = false
+        if wasInputCapturedBeforeEditing {
+            session.setInputCaptured(true)
+        }
+    }
+
+    private func editorAvoidRects(inputs: StreamPoseInputs, poseFrames: StreamPoseFrames) -> [CGRect] {
+        var rects: [CGRect] = []
+        if let fold = inputs.fold, fold.isActive, fold.frame.width > 0, fold.frame.height > 0 {
+            rects.append(fold.frame)
+        }
+        if let rail = poseFrames.rail, rail.intersects(poseFrames.controls) {
+            rects.append(rail)
+        }
+        return rects
+    }
+
     @ViewBuilder
-    private func gamepadControls(_ session: MoonlightSession, pose: StreamPose, width: CGFloat) -> some View {
+    private func gamepadControls(
+        _ session: MoonlightSession,
+        pose: StreamPose,
+        width: CGFloat,
+        shape: OnScreenControlLayoutShape
+    ) -> some View {
         let style = padStyle(pose: pose, width: width)
-        if let level = StreamControlsPolicy.gamepadLevel(
+        if !isEditingControls,
+           session.backgroundMode == .foreground,
+           let level = StreamControlsPolicy.gamepadLevel(
             pose: pose,
             setting: model.settings.onScreenControls,
             streaming: session.state == .streaming,
@@ -79,6 +204,8 @@ struct StreamView: View {
             OnScreenControlsView(
                 level: level,
                 style: style,
+                savedLayout: model.settings.controlLayoutConfig.layout(for: shape),
+                opacity: model.settings.controlLayoutConfig.opacity,
                 swapABXY: model.settings.swapABXYButtons,
                 gamepad: session.onScreenGamepad
             )
@@ -93,6 +220,92 @@ struct StreamView: View {
         }
     }
 
+    @ViewBuilder
+    private func streamControlsContent(
+        session: MoonlightSession,
+        activePose: StreamPose,
+        usesDeck: Bool,
+        railVisible: Bool,
+        availableModes: [StreamDeckMode],
+        width: CGFloat,
+        layoutShape: OnScreenControlLayoutShape
+    ) -> some View {
+        if usesDeck {
+            StreamControlDeck(
+                mode: $deckMode,
+                showSoftwareKeyboard: $showSoftwareKeyboard,
+                stats: session.stats,
+                availableModes: availableModes,
+                showsCornerToggle: !railVisible,
+                gamepad: {
+                    gamepadControls(session, pose: activePose, width: width, shape: layoutShape)
+                },
+                trackpad: {
+                    trackpadSurface(session)
+                }
+            )
+        } else if activePose == .book && model.hasHinge {
+            StreamBookDeck(
+                columnWidth: StreamBookMetrics.columnWidth(forWidth: width),
+                stats: session.stats,
+                availableModes: availableModes,
+                mode: $deckMode,
+                showSoftwareKeyboard: $showSoftwareKeyboard,
+                gamepad: {
+                    gamepadControls(session, pose: activePose, width: width, shape: layoutShape)
+                },
+                trackpad: {
+                    trackpadSurface(session)
+                }
+            )
+        } else if activePose == .tent && model.hasHinge {
+            StreamTentExtrasOverlay(
+                stats: session.stats,
+                mode: deckMode,
+                showSoftwareKeyboard: $showSoftwareKeyboard
+            )
+        } else {
+            gamepadControls(session, pose: activePose, width: width, shape: layoutShape)
+        }
+    }
+
+    @ViewBuilder
+    private func tentSwitcherOverlay(
+        activePose: StreamPose,
+        railVisible: Bool,
+        railRect: CGRect?,
+        windowSize: CGSize,
+        availableModes: [StreamDeckMode]
+    ) -> some View {
+        if activePose == .tent,
+           model.hasHinge,
+           railVisible,
+           !isEditingControls,
+           let railRect,
+           !availableModes.isEmpty {
+            let switcherWidth: CGFloat = 116
+            let switcherHeight: CGFloat = 42
+            let preferredX = railRect.maxX + 12
+            let maxX = max(preferredX, windowSize.width - 20 - switcherWidth)
+            let x = min(preferredX, maxX)
+            let y = railRect.midY - switcherHeight / 2
+
+            StreamDeckSwitcher(
+                modes: availableModes,
+                selection: Binding(
+                    get: { deckMode },
+                    set: { newMode in
+                        revealRailTemporarily()
+                        deckMode = newMode
+                    }
+                ),
+                compact: true
+            )
+            .frame(width: switcherWidth, height: switcherHeight)
+            .position(x: x + switcherWidth / 2, y: y + switcherHeight / 2)
+        }
+    }
+
     private func videoAspect(_ session: MoonlightSession) -> CGFloat {
         #if DEBUG
         if model.demoStream { return model.demoVideoAspect }
@@ -104,7 +317,7 @@ struct StreamView: View {
 
     private func trackpadSurface(_ session: MoonlightSession) -> some View {
         TouchMouseInputView(
-            isEnabled: session.state == .streaming,
+            isEnabled: session.state == .streaming && !isEditingControls && session.backgroundMode == .foreground,
             touchMode: .trackpad,
             scalingMode: scalingMode,
             videoSize: CGSize(
@@ -135,13 +348,14 @@ struct StreamView: View {
             #endif
 
             TouchMouseInputView(
-                isEnabled: session.state == .streaming,
+                isEnabled: session.state == .streaming && !isEditingControls && session.backgroundMode == .foreground,
                 touchMode: touchMode,
-                scalingMode: scalingMode,
+                scalingMode: scaling,
                 videoSize: CGSize(
                     width: max(session.stats.width, 0),
                     height: max(session.stats.height, 0)
                 ),
+                tracksPointer: true,
                 onEdgeSwipeDisconnect: {
                     disconnect(session)
                 },
@@ -219,6 +433,23 @@ struct StreamView: View {
                             hasShoulders: hasShoulders
                         )
                         let railHorizontal = poseFrames.railIsHorizontal
+                        let layoutShape = OnScreenControlLayoutShape.resolve(
+                            pose: activePose,
+                            screen: camera.screen,
+                            isPad: model.isPadDevice,
+                            hasHinge: model.hasHinge,
+                            size: full.size
+                        )
+                        let availableDeckModes = StreamDeckPolicy.availableModes(
+                            for: activePose,
+                            hasHinge: model.hasHinge
+                        )
+                        let presetKey = DuoPosePresetKey.resolve(
+                            pose: activePose,
+                            screen: camera.screen,
+                            hasHinge: model.hasHinge,
+                            size: full.size
+                        )
                         let layout = StreamPoseLayouts.make(
                             for: activePose,
                             fold: inputs.fold,
@@ -232,23 +463,16 @@ struct StreamView: View {
                             videoSurface(session, pose: activePose)
                                 .streamRole(.video)
 
-                            if usesDeck {
-                                StreamControlDeck(
-                                    mode: $deckMode,
-                                    showSoftwareKeyboard: $showSoftwareKeyboard,
-                                    showsCornerToggle: !railVisible,
-                                    gamepad: {
-                                        gamepadControls(session, pose: activePose, width: full.size.width)
-                                    },
-                                    trackpad: {
-                                        trackpadSurface(session)
-                                    }
-                                )
-                                .streamRole(.controls)
-                            } else {
-                                gamepadControls(session, pose: activePose, width: full.size.width)
-                                    .streamRole(.controls)
-                            }
+                            streamControlsContent(
+                                session: session,
+                                activePose: activePose,
+                                usesDeck: usesDeck,
+                                railVisible: railVisible,
+                                availableModes: availableDeckModes,
+                                width: full.size.width,
+                                layoutShape: layoutShape
+                            )
+                            .streamRole(.controls)
 
                             StreamOverlayView(
                                 session: session,
@@ -261,6 +485,10 @@ struct StreamView: View {
                                 },
                                 onQuitAndDisconnect: {
                                     quitAndDisconnect(session)
+                                },
+                                blockedByRunningTitle: blockedByRunningTitle(session),
+                                onQuitRunningAndClose: {
+                                    quitRunningAndClose(session)
                                 }
                             )
                             .streamRole(.hud)
@@ -280,6 +508,10 @@ struct StreamView: View {
                                     onSendSpecialKey: { shortcut in
                                         shortcut.send()
                                     },
+                                    onEditControls: activePose != .tent ? {
+                                        beginEditingControls(session)
+                                    } : nil,
+                                    onRestartAtCurrentSize: restartAtCurrentSize(session: session, pose: activePose, proxy: proxy),
                                     onDisconnect: {
                                         disconnect(session)
                                     },
@@ -291,16 +523,89 @@ struct StreamView: View {
                             }
                         }
                         .overlay(alignment: .leading) {
-                            if poseFrames.stripEdge?.isSide == true {
+                            if !isEditingControls, poseFrames.stripEdge?.isSide == true {
                                 LeftEdgeSwipeZone {
                                     disconnect(session)
                                 }
                                 .frame(width: 12)
                                 .frame(maxHeight: .infinity)
+                            } else if !isEditingControls, activePose != .book, poseFrames.stripEdge == nil, poseFrames.video.minX > 0.5 {
+                                LeftEdgeSwipeZone {
+                                    disconnect(session)
+                                }
+                                .frame(width: 12, height: poseFrames.video.height)
+                                .padding(.top, poseFrames.video.minY)
+                                .frame(maxHeight: .infinity, alignment: .top)
                             }
+                        }
+                        .overlay {
+                            tentSwitcherOverlay(
+                                activePose: activePose,
+                                railVisible: railVisible,
+                                railRect: poseFrames.rail,
+                                windowSize: full.size,
+                                availableModes: availableDeckModes
+                            )
+                        }
+                        .overlay {
+                            if isEditingControls {
+                                OnScreenControlsEditorView(
+                                    controlsRect: poseFrames.controls,
+                                    windowSize: full.size,
+                                    windowSafeInsets: proxy.safeAreaInsets,
+                                    style: padStyle(pose: activePose, width: full.size.width),
+                                    level: model.settings.onScreenControls,
+                                    shape: layoutShape,
+                                    avoidRectsInWindow: editorAvoidRects(inputs: inputs, poseFrames: poseFrames),
+                                    initialConfig: model.settings.controlLayoutConfig,
+                                    onCancel: {
+                                        endEditingControls(session)
+                                    },
+                                    onSave: { updatedConfig in
+                                        model.updateControlLayoutConfig(updatedConfig)
+                                        endEditingControls(session)
+                                    }
+                                )
+                            }
+                        }
+                        .overlay {
+                            auditProbe(
+                                pose: activePose,
+                                frames: poseFrames,
+                                inputs: inputs,
+                                railVisible: railVisible,
+                                session: session,
+                                sent: streamSizes(in: proxy).nativeForStream,
+                                streamScene: streamSizes(in: proxy).metrics
+                            )
                         }
                         .onChange(of: activePose, initial: true) { _, newPose in
                             pose = newPose
+                        }
+                        .onChange(of: presetKey, initial: true) { _, newKey in
+                            activePresetKey = newKey
+                            let restoredDeck = DuoPosePresetPolicy.resolvedDeckMode(
+                                for: newKey,
+                                pose: activePose,
+                                hasHinge: model.hasHinge,
+                                presets: model.settings.duoPosePresets
+                            )
+                            let restoredTouch = DuoPosePresetPolicy.resolvedTouchMode(
+                                for: newKey,
+                                fallback: model.settings.touchMode,
+                                presets: model.settings.duoPosePresets
+                            )
+                            if deckMode != restoredDeck {
+                                lastRestoredDeckMode = restoredDeck
+                                deckMode = restoredDeck
+                            }
+                            if touchMode != restoredTouch {
+                                lastRestoredTouchMode = restoredTouch
+                                touchMode = restoredTouch
+                            }
+                            if !isEditingControls && StreamDeckPolicy.showsSwitcher(for: activePose, hasHinge: model.hasHinge) {
+                                showSoftwareKeyboard = StreamDeckPolicy.keyboardWanted(for: restoredDeck)
+                            }
                         }
                     }
                     .ignoresSafeArea()
@@ -311,10 +616,34 @@ struct StreamView: View {
                 }
             }
             .onChange(of: showSoftwareKeyboard) { _, shown in
-                deckMode = StreamDeckPolicy.mode(keyboardShown: shown, current: deckMode)
+                guard StreamDeckPolicy.showsSwitcher(for: pose, hasHinge: model.hasHinge) else { return }
+                let defaultMode = StreamDeckPolicy.defaultMode(for: pose)
+                let next = StreamDeckPolicy.mode(keyboardShown: shown, current: deckMode, defaultMode: defaultMode)
+                if deckMode != next {
+                    deckMode = next
+                }
             }
             .onChange(of: deckMode) { _, mode in
-                showSoftwareKeyboard = StreamDeckPolicy.keyboardWanted(for: mode)
+                if StreamDeckPolicy.showsSwitcher(for: pose, hasHinge: model.hasHinge) {
+                    showSoftwareKeyboard = StreamDeckPolicy.keyboardWanted(for: mode)
+                }
+                if lastRestoredDeckMode == mode {
+                    lastRestoredDeckMode = nil
+                    return
+                }
+                if let key = activePresetKey,
+                   StreamDeckPolicy.availableModes(for: pose, hasHinge: model.hasHinge).contains(mode) {
+                    model.updateDuoPosePreset(for: key, deckMode: mode)
+                }
+            }
+            .onChange(of: touchMode) { _, mode in
+                if lastRestoredTouchMode == mode {
+                    lastRestoredTouchMode = nil
+                    return
+                }
+                if let key = activePresetKey {
+                    model.updateDuoPosePreset(for: key, touchMode: mode)
+                }
             }
             .background {
                 SceneOrientationProbe { orientation in
@@ -326,74 +655,137 @@ struct StreamView: View {
             .onHingeChange { _, new in
                 hinge = new.hinge
                 hingeReported = true
+                if new.hinge != nil, !model.hasHinge { model.hasHinge = true }
             }
             .onChange(of: foldPresent, initial: true) { _, present in
                 StarlightAppDelegate.lockLandscape(!present)
             }
             .onAppear {
                 UIApplication.shared.isIdleTimerDisabled = true
-                let activeSession: MoonlightSession
-                if let existing = session {
-                    activeSession = existing
+                let activeSession = model.ensureSession(for: context)
+                activeSession.setExternalDisplayActive(model.streamDisplayTarget == .externalDisplay)
+                activeSession.updateBackgroundSettings(
+                    pipEnabled: model.settings.enablePictureInPicture,
+                    gracePeriod: model.settings.backgroundGracePeriod
+                )
+                session = activeSession
+                if activeSession.state == .idle && !hasStarted {
+                    hasStarted = true
+                    #if DEBUG
+                    if model.demoStream {
+                        railRevealedByTouch = model.demoRailRevealed
+                        if model.demoRefused {
+                            activeSession.enterDemoEnded(.serverError(code: 599, message: "MOONSHINE_SERVER_BUSY"))
+                        } else if model.demoPortsBlocked {
+                            activeSession.enterDemoEnded(
+                                StreamError.from(terminationCode: ML_ERROR_NO_VIDEO_TRAFFIC),
+                                isRemoteOrTunnel: model.settings.networkMode == .remote
+                            )
+                        } else {
+                            activeSession.enterDemoStreaming(
+                                width: Int(model.demoStreamPixels.width),
+                                height: Int(model.demoStreamPixels.height)
+                            )
+                            if model.demoEditControls {
+                                beginEditingControls(activeSession)
+                            }
+                        }
+                    }
+                    #endif
+                    if !model.demoStream {
+                        let sizes = streamSizes(in: proxy)
+                        model.recordStreamScene(sizes.metrics)
+                        activeSession.start(
+                            host: context.host,
+                            app: context.app,
+                            settings: model.settingsForStream(nativePixels: sizes.pixelSize),
+                            nativeSize: sizes.nativeForStream,
+                            safeAreaSize: sizes.safePixelSize,
+                            displaySupportsHDR: model.displaySupportsHDR,
+                            isResume: context.isResume
+                        )
+                    }
                 } else {
-                    let created = MoonlightSession(httpClient: model.httpClient)
-                    session = created
-                    activeSession = created
-                }
-                #if DEBUG
-                if model.demoStream {
                     hasStarted = true
-                    activeSession.enterDemoStreaming()
-                }
-                #endif
-                if !hasStarted {
-                    hasStarted = true
-                    let metrics = StreamSceneMetrics(
-                        sizeInsideSafeArea: proxy.size,
-                        safeAreaInsets: proxy.safeAreaInsets,
-                        scale: displayScale
-                    )
-                    let pixelSize = CGSize(
-                        width: max(metrics.nativePixels.width, 320 * displayScale),
-                        height: max(metrics.nativePixels.height, 240 * displayScale)
-                    )
-                    model.recordStreamScene(metrics)
-                    let safeArea = model.safeAreaPixels(for: metrics)
-                    let safePixelSize = CGSize(
-                        width: max(safeArea.width, 320 * displayScale),
-                        height: max(safeArea.height, 240 * displayScale)
-                    )
-                    activeSession.start(
-                        host: context.host,
-                        app: context.app,
-                        settings: model.settingsForStream(nativePixels: pixelSize),
-                        nativeSize: pixelSize,
-                        safeAreaSize: safePixelSize,
-                        displaySupportsHDR: model.displaySupportsHDR,
-                        isResume: context.isResume
-                    )
                 }
             }
             .onDisappear {
                 railDimTask?.cancel()
-                UIApplication.shared.isIdleTimerDisabled = false
                 StarlightAppDelegate.lockLandscape(false)
-                if let session, session.state != .idle {
-                    session.disconnect()
+                let movedToExternal = model.activeStream?.id == context.id && model.streamDisplayTarget == .externalDisplay
+                if !movedToExternal {
+                    UIApplication.shared.isIdleTimerDisabled = false
+                    if let session, session.state != .idle {
+                        session.disconnect()
+                    }
                 }
             }
+            .onChange(of: model.streamDisplayTarget) { _, target in
+                session?.setExternalDisplayActive(target == .externalDisplay)
+            }
             .onChange(of: scenePhase) { _, newPhase in
-                if newPhase == .background {
+                switch newPhase {
+                case .background:
                     session?.handleDidEnterBackground()
+                case .active:
+                    session?.handleDidBecomeActive()
+                default:
+                    break
                 }
             }
             .onChange(of: session?.state) { _, newState in
+                if case .ended(let error?) = newState, error != .cancelled {
+                    // tells the error card whether the host still holds a session
+                    Task { await model.refreshHost(context.host.id) }
+                }
                 if case .ended(nil) = newState {
+                    model.clearEndedStream(id: context.id)
                     closeStream()
                 }
             }
         }
         .statusBarHidden(true)
         .persistentSystemOverlays(.hidden)
+        .confirmationDialog(
+            model.pendingStreamReplacement.map { "End \($0.current.appTitle) and start \($0.targetApp.title)?" } ?? "",
+            isPresented: Binding(
+                get: { model.activeStream?.id == context.id && model.pendingStreamReplacement != nil },
+                set: { if !$0 { model.pendingStreamReplacement = nil } }
+            ),
+            titleVisibility: .visible,
+            presenting: model.pendingStreamReplacement
+        ) { _ in
+            Button("End Current Stream and Start", role: .destructive) {
+                Task { await model.confirmPendingStreamReplacement() }
+            }
+            Button("Cancel", role: .cancel) {
+                model.pendingStreamReplacement = nil
+            }
+        } message: { pending in
+            Text("Starlight runs one stream at a time. Ending \(pending.current.appTitle) on \(pending.current.hostName) disconnects that window without quitting the app on the PC.")
+        }
+        .sceneAccessory {
+            if model.isPadDevice && !model.hasHinge {
+                ExternalNonInteractiveAccessory(
+                    isEnabled: Binding(
+                        get: { model.activeStream != nil && model.streamDisplayTarget == .externalDisplay },
+                        set: { _ in }
+                    )
+                ) {
+                    if let active = model.activeStream, let activeSession = model.activeSession {
+                        ExternalStreamDisplayView(
+                            context: active,
+                            session: activeSession,
+                            model: model
+                        )
+                    } else {
+                        Color.black.ignoresSafeArea()
+                    }
+                }
+                .onAvailabilityChange { available in
+                    model.updateExternalDisplayAvailable(available)
+                }
+            }
+        }
     }
 }

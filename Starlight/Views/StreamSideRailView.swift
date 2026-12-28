@@ -54,6 +54,8 @@ struct StreamSideRailView: View {
     @Binding var showStatsOverlay: Bool
     let onTouchReveal: () -> Void
     let onSendSpecialKey: (SpecialKeyShortcut) -> Void
+    var onEditControls: (() -> Void)?
+    var onRestartAtCurrentSize: (() -> Void)?
     let onDisconnect: () -> Void
     let onQuitAndDisconnect: () -> Void
 
@@ -115,14 +117,12 @@ struct StreamSideRailView: View {
                         }
                     } else {
                         railButton(
-                            title: touchMode == .trackpad ? "Touch Mode: Trackpad" : "Touch Mode: Touchscreen",
-                            symbol: touchMode == .trackpad
-                                ? "rectangle.and.hand.point.up.left"
-                                : "hand.point.up.left.fill",
-                            isActive: touchMode == .direct
+                            title: "Touch Mode: \(touchMode.title)",
+                            symbol: touchModeSymbol,
+                            isActive: touchMode != .trackpad
                         ) {
                             onTouchReveal()
-                            touchMode = (touchMode == .trackpad) ? .direct : .trackpad
+                            touchMode = touchMode.nextMode
                         }
                     }
 
@@ -148,6 +148,14 @@ struct StreamSideRailView: View {
                 .padding(.vertical, horizontal ? 6 : 8)
                 .padding(.horizontal, 6)
                 .modifier(RailGlassModifier(reduceTransparency: reduceTransparency))
+        }
+    }
+
+    private var touchModeSymbol: String {
+        switch touchMode {
+        case .trackpad: return "rectangle.and.hand.point.up.left"
+        case .direct: return "hand.point.up.left.fill"
+        case .touch: return "hand.tap.fill"
         }
     }
 
@@ -194,6 +202,13 @@ struct StreamSideRailView: View {
                     }
                 }
             }
+            if let onEditControls {
+                Divider()
+                Button("Edit Controls", systemImage: "slider.horizontal.3") {
+                    onTouchReveal()
+                    onEditControls()
+                }
+            }
         } label: {
             Image(systemName: "command")
                 .font(.title3.weight(.semibold))
@@ -207,6 +222,18 @@ struct StreamSideRailView: View {
 
     private var disconnectControl: some View {
         Menu {
+            if let onEditControls {
+                Button("Edit Controls", systemImage: "slider.horizontal.3") {
+                    onTouchReveal()
+                    onEditControls()
+                }
+            }
+            if let onRestartAtCurrentSize {
+                Button("Restart at This Size", systemImage: "arrow.clockwise") {
+                    onTouchReveal()
+                    onRestartAtCurrentSize()
+                }
+            }
             Button("Disconnect") {
                 onDisconnect()
             }
@@ -223,7 +250,11 @@ struct StreamSideRailView: View {
             onDisconnect()
         }
         .accessibilityLabel("Disconnect")
-        .accessibilityHint("Tap to disconnect, or press and hold to quit the app on your PC")
+        .accessibilityHint(
+            onRestartAtCurrentSize == nil
+                ? "Tap to disconnect, or press and hold to quit the app on your PC"
+                : "Tap to disconnect, or press and hold to restart the stream at this size or quit the app on your PC"
+        )
     }
 }
 

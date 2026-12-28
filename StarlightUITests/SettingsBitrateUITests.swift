@@ -67,9 +67,10 @@ final class SettingsBitrateUITests: XCTestCase {
         XCTAssertFalse(app.buttons["\(prefix)bitrate-reset"].exists)
     }
 
-    func testNativeResolutionIsTheWholeWindowInPixels() {
+    func testNativeResolutionIsTheWholeWindowInPixels() throws {
+        try XCTSkipIf(XCUIDevice.shared.hinge != nil, "the Duo inner window shows its picture area, see the upright native row test")
         openSettings()
-        let native = app.buttons[XCUIDevice.shared.hinge == nil ? "resolution" : "inner-resolution"]
+        let native = app.buttons["resolution"]
         XCTAssertTrue(native.waitForExistence(timeout: 5))
         XCTAssertEqual(windowPixels(), size(in: native.label, named: "Native"))
 
@@ -81,10 +82,15 @@ final class SettingsBitrateUITests: XCTestCase {
         XCTAssertLessThanOrEqual(safe[0], reported[0])
         XCTAssertLessThanOrEqual(safe[1], reported[1])
         XCTAssertTrue(safe[0] < reported[0] || safe[1] < reported[1], "safe area equals native, insets were not subtracted")
-        if XCUIDevice.shared.hinge != nil {
-            XCTAssertEqual(safe[1], 1904, "inner short side is the panel minus the corner clearance twice, aligned to 8")
-            XCTAssertEqual(safe[0], 2752, "inner long side is the panel minus the corner clearance twice, aligned to 8")
-        }
+    }
+
+    private func turnTheInnerWindowUpright() {
+        let frame = app.windows.firstMatch.frame
+        guard frame.width > frame.height else { return }
+        XCUIDevice.shared.orientation = .landscapeRight
+        RunLoop.current.run(until: Date().addingTimeInterval(2))
+        app.terminate()
+        app.launch()
     }
 
     func testEachScreenGroupShowsItsOwnNativeSize() throws {
@@ -95,6 +101,7 @@ final class SettingsBitrateUITests: XCTestCase {
         let outerWindow = windowPixels()
         hinge.angle = .pi
         RunLoop.current.run(until: Date().addingTimeInterval(3))
+        turnTheInnerWindowUpright()
         let innerWindow = windowPixels()
         XCTAssertNotEqual(outerWindow, innerWindow)
 
@@ -107,9 +114,25 @@ final class SettingsBitrateUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Inner Screen"].exists || app.staticTexts["INNER SCREEN"].exists)
 
         XCTAssertEqual(size(in: outer.label, named: "Native"), outerWindow, outer.label)
-        XCTAssertEqual(size(in: inner.label, named: "Native"), innerWindow, inner.label)
         XCTAssertEqual(size(in: outer.label, named: "Native"), [2032, 1392], outer.label)
-        XCTAssertEqual(size(in: inner.label, named: "Native"), [2848, 2000], inner.label)
+        XCTAssertEqual(size(in: inner.label, named: "Native"), [1904, 1376], inner.label)
+        XCTAssertNotEqual(size(in: inner.label, named: "Native"), innerWindow, inner.label)
+    }
+
+    func testTheInnerNativeRowIsThePictureAreaWhileTheInnerWindowIsUpright() throws {
+        try XCTSkipIf(XCUIDevice.shared.hinge == nil, "needs the iPhone Duo simulator")
+        turnTheInnerWindowUpright()
+        openSettings()
+        let window = app.windows.firstMatch.frame
+        XCTAssertLessThan(window.width, window.height, "the inner window is not upright")
+        let inner = app.buttons["inner-resolution"]
+        reveal(inner)
+        XCTAssertEqual(size(in: inner.label, named: "Native"), [1904, 1376], inner.label)
+
+        inner.tap()
+        let safeItem = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Safe Area'")).firstMatch
+        XCTAssertTrue(safeItem.waitForExistence(timeout: 5))
+        XCTAssertEqual(size(in: safeItem.label, named: "Safe Area"), [2752, 1904], safeItem.label)
     }
 
     func testTheOtherScreenShowsItsSafeAreaSizeAfterAFullCloseAndAFoldedLaunch() throws {
