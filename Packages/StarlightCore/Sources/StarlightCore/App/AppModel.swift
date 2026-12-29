@@ -513,7 +513,10 @@ public final class AppModel {
               httpPort > 0 && httpPort <= 65535 else {
             throw StreamError.invalidAddress(rawAddress)
         }
-        if trimmed.lowercased() == "demo", activeStream == nil {
+        if trimmed.lowercased() == "demo" {
+            guard activeStream == nil else {
+                throw StreamError.serverError(code: 0, message: "End the stream to open the demo.")
+            }
             return enterDemoMode()
         }
 
@@ -569,10 +572,7 @@ public final class AppModel {
             selectedHostID = hosts.first?.id
         }
         persistHosts(removedHostIDs: [host.id])
-        if demoMode {
-            if hosts.isEmpty { leaveDemoMode() }
-            return
-        }
+        guard !demoMode else { return }
         settingsStore.saveCachedApps(appsByHostID)
         settingsStore.saveHiddenApps(hiddenAppIDsByHostID)
         refreshShortcutParametersIfNeeded()
@@ -641,7 +641,7 @@ public final class AppModel {
         do {
             let useHTTPS = host.isPaired && (host.serverCertPEM?.isEmpty == false)
             let resolved = try await httpClient.fetchServerInfoResolved(host: host, useHTTPS: useHTTPS)
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, !demoMode else { return }
             host.apply(serverInfo: resolved.info, authenticatedOverHTTPS: useHTTPS)
             if let index = hosts.firstIndex(where: { $0.id == hostID }) {
                 hosts[index] = host
@@ -656,13 +656,13 @@ public final class AppModel {
                 externalPort: resolved.info.externalPort
             )
         } catch {
-            if Self.isCancellation(error) {
+            if Self.isCancellation(error) || demoMode {
                 return
             }
             if host.isPaired {
                 do {
                     let resolved = try await httpClient.fetchServerInfoResolved(host: host, useHTTPS: false)
-                    guard !Task.isCancelled else { return }
+                    guard !Task.isCancelled, !demoMode else { return }
                     host.apply(serverInfo: resolved.info, authenticatedOverHTTPS: false)
                     // a timeout or a dropped handshake over https says nothing about the pairing,
                     // only a host turning the client away does
@@ -682,7 +682,7 @@ public final class AppModel {
                     )
                     return
                 } catch {
-                    if Self.isCancellation(error) {
+                    if Self.isCancellation(error) || demoMode {
                         return
                     }
                 }
@@ -720,7 +720,7 @@ public final class AppModel {
         }
 
         let path = await pathProbe()
-        guard !Task.isCancelled else { return }
+        guard !Task.isCancelled, !demoMode else { return }
         let previousKey = lastPathNetworkKeyByHostID[hostID]
         let networkChanged = previousKey != nil && !path.networkKey.isEmpty && previousKey != path.networkKey
         if !path.networkKey.isEmpty {
@@ -742,7 +742,7 @@ public final class AppModel {
         defer { inFlightStunHostIDs.remove(hostID) }
 
         let wanIP = await stunLookup.findExternalIPv4(server: .default, timeout: 4.0)
-        guard !Task.isCancelled, let index = hosts.firstIndex(where: { $0.id == hostID }) else { return }
+        guard !Task.isCancelled, !demoMode, let index = hosts.firstIndex(where: { $0.id == hostID }) else { return }
         let port = externalPort ?? hosts[index].httpPort
         _ = StunExternalAddressPolicy.applyResult(wanIP, port: port, to: &hosts[index], now: Date())
         persistHosts()
@@ -797,6 +797,7 @@ public final class AppModel {
 
         do {
             let data = try await httpClient.fetchAppAsset(host: host, appId: app.id)
+            guard !demoMode else { return }
             if let image = BoxArtDiskCache.decodeImage(from: data) {
                 boxArtByKey[key] = image
                 BoxArtDiskCache.save(data: data, key: key)
@@ -1585,20 +1586,6 @@ public final class AppModel {
         demoStream = true
         selectedHostID = hosts[0].id
         return hosts[0]
-    }
-
-    private func leaveDemoMode() {
-        demoMode = false
-        demoStream = false
-        settings = settingsStore.loadSettings()
-        hosts = settingsStore.loadHosts()
-        appsByHostID = settingsStore.loadCachedApps()
-        hiddenAppIDsByHostID = settingsStore.loadHiddenApps()
-        boxArtByKey = [:]
-        selectedHostID = hosts.first?.id
-        startDiscovery()
-        startCloudSync()
-        Task { await refreshAllHosts() }
     }
 
     #if DEBUG

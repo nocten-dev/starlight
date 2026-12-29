@@ -16,6 +16,46 @@ private final class RecordingTransport: HostTransport, @unchecked Sendable {
     }
 }
 
+private final class Hook: @unchecked Sendable {
+    var run: (@MainActor @Sendable () async -> Void)?
+}
+
+private final class HookTransport: HostTransport, @unchecked Sendable {
+    private let lock = NSLock()
+    private var count = 0
+    var beforeFailing: (@MainActor @Sendable () async -> Void)?
+
+    var sent: Int {
+        lock.withLock { count }
+    }
+
+    func send(_ request: HostHTTPRequest) async throws -> Data {
+        lock.withLock { count += 1 }
+        await beforeFailing?()
+        throw StreamError.hostOffline(hostName: "test")
+    }
+}
+
+private final class ServerInfoTransport: HostTransport {
+    func send(_ request: HostHTTPRequest) async throws -> Data {
+        Data("<root status_code=\"200\"><hostname>LAN PC</hostname><appversion>7.1.431.-1</appversion><PairStatus>0</PairStatus></root>".utf8)
+    }
+}
+
+private final class CountingStun: StunExternalAddressLookup, @unchecked Sendable {
+    private let lock = NSLock()
+    private var count = 0
+
+    var calls: Int {
+        lock.withLock { count }
+    }
+
+    func findExternalIPv4(server: StunServerEndpoint, timeout: TimeInterval) async -> String? {
+        lock.withLock { count += 1 }
+        return nil
+    }
+}
+
 @MainActor
 final class DemoModeTests: XCTestCase {
     private var suite = ""
@@ -142,20 +182,86 @@ final class DemoModeTests: XCTestCase {
         XCTAssertEqual(relaunched.hosts.map(\.name), ["Real PC"])
     }
 
-    func testRemovingEveryDemoHostLeavesDemoMode() async throws {
+    func testRemovingEveryDemoHostStaysInDemoMode() async throws {
         let model = makeModel()
         _ = try await model.addHost(address: "demo", httpPort: 47989, customName: nil)
+        let before = stored()
 
-        model.removeHost(model.hosts[0])
-        model.removeHost(model.hosts[0])
+        for host in model.hosts {
+            model.removeHost(host)
+        }
+
         XCTAssertTrue(model.demoMode)
-        model.removeHost(model.hosts[0])
-        model.stopDiscovery()
+        XCTAssertTrue(model.demoStream)
+        XCTAssertEqual(model.hosts, [])
+        XCTAssertNil(model.selectedHostID)
+        model.updateSettings(model.settings)
+        model.updateControlLayoutConfig(model.settings.controlLayoutConfig)
+        XCTAssertEqual(stored(), before)
+        XCTAssertEqual(transport.requestedPaths, [])
+    }
+
+    func testTheDemoAddressDoesNothingWhileAStreamIsRunning() async throws {
+        let model = makeModel()
+        model.launchOrResume(host: realHost, app: StreamApp(id: 1, title: "Desktop"))
+        XCTAssertNotNil(model.activeStream)
+        let before = stored()
+
+        do {
+            _ = try await model.addHost(address: " Demo ", httpPort: 47989, customName: nil)
+            XCTFail("demo was added over a running stream")
+        } catch {
+            XCTAssertEqual(error.localizedDescription, "End the stream to open the demo.")
+        }
 
         XCTAssertFalse(model.demoMode)
-        XCTAssertFalse(model.demoStream)
         XCTAssertEqual(model.hosts.map(\.name), ["Real PC"])
-        XCTAssertEqual(model.selectedHostID, realHost.id)
+        XCTAssertEqual(stored(), before)
+        XCTAssertEqual(cloud.allKeys, [])
+        XCTAssertEqual(transport.requestedPaths, [])
+        XCTAssertNil(identityStore.loadExistingUniqueId())
+    }
+
+    func testAHostRefreshInFlightSendsNoFallbackOnceDemoIsOn() async throws {
+        let transport = HookTransport()
+        let model = AppModel(
+            settingsStore: SettingsStore(defaults: defaults),
+            identityStore: identityStore,
+            transport: transport,
+            cloudBacking: cloud
+        )
+        transport.beforeFailing = { _ = try? await model.addHost(address: "demo", httpPort: 47989, customName: nil) }
+        let before = stored()
+
+        await model.refreshHost(realHost.id)
+
+        XCTAssertTrue(model.demoMode)
+        XCTAssertEqual(transport.sent, 1)
+        XCTAssertEqual(stored(), before)
+    }
+
+    func testAPathProbeInFlightStartsNoStunLookupOnceDemoIsOn() async throws {
+        let stun = CountingStun()
+        let hook = Hook()
+        let model = AppModel(
+            settingsStore: SettingsStore(defaults: defaults),
+            identityStore: identityStore,
+            transport: ServerInfoTransport(),
+            stunLookup: stun,
+            pathProbe: {
+                await hook.run?()
+                return StreamPathSnapshot(isVPN: false, isCellular: false, isWiFiOrWired: true, networkKey: "en0")
+            },
+            cloudBacking: cloud
+        )
+        let lan = Host(name: "LAN PC", address: "10.0.0.10")
+        model.saveOrUpdateHost(lan)
+        hook.run = { _ = try? await model.addHost(address: "demo", httpPort: 47989, customName: nil) }
+
+        await model.refreshHost(lan.id)
+
+        XCTAssertTrue(model.demoMode)
+        XCTAssertEqual(stun.calls, 0)
     }
 
     func testAGameOnTheDemoHostStreamsAndQuitsWithoutAHost() async throws {
