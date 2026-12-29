@@ -88,7 +88,7 @@ struct MacPairingSheet: View {
         .onAppear {
             guard !hasStartedInitialAttempt else { return }
             hasStartedInitialAttempt = true
-            if !ProcessInfo.processInfo.arguments.contains("-ui-screenshot") {
+            if !model.demoMode {
                 controller.start()
             }
         }

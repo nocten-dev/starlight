@@ -309,10 +309,6 @@ struct TVHostDetailView: View {
 
     private func confirmSwitch(_ pending: TVPendingAppSwitch, on host: Host) async {
         pendingSwitch = nil
-        if model.demoMode {
-            model.launchOrResume(host: host, app: pending.app)
-            return
-        }
         await model.quitRunningApp(on: host)
         await model.refreshHost(host.id)
         guard let latest = model.hosts.first(where: { $0.id == host.id }) else { return }

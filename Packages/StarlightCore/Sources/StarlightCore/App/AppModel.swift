@@ -279,8 +279,8 @@ public final class AppModel {
     }
 
     private func persistHosts(removedHostIDs: [UUID] = []) {
-        settingsStore.saveHosts(hosts)
         guard !demoMode else { return }
+        settingsStore.saveHosts(hosts)
         cloudSync.recordLocalHostsChanged(
             hosts: hosts,
             removedHostIDs: removedHostIDs,
@@ -296,7 +296,8 @@ public final class AppModel {
     }
 
     public var clientUniqueIdPreview: String {
-        (try? identityStore.loadOrCreate().uniqueId) ?? "Unavailable"
+        if demoMode { return "Demo" }
+        return (try? identityStore.loadOrCreate().uniqueId) ?? "Unavailable"
     }
 
     public func updateSettings(_ newSettings: StreamSettings) {
@@ -304,8 +305,8 @@ public final class AppModel {
         var clamped = newSettings
         clamped.clamp()
         settings = clamped
-        settingsStore.saveSettings(clamped)
         guard !demoMode else { return }
+        settingsStore.saveSettings(clamped)
         if !wasSyncEnabled && clamped.iCloudSyncEnabled {
             syncWithCloud()
         } else {
@@ -317,6 +318,7 @@ public final class AppModel {
         var clamped = config
         clamped.clamp()
         settings.controlLayoutConfig = clamped
+        guard !demoMode else { return }
         var persisted = settingsStore.loadSettings()
         persisted.controlLayoutConfig = clamped
         settingsStore.saveSettings(persisted)
@@ -344,6 +346,7 @@ public final class AppModel {
         let screen = StreamScreen.classify(nativePixels: metrics.nativePixels)
         guard screen.accepts(metrics), lastSeenScenes[screen] != metrics else { return }
         lastSeenScenes[screen] = metrics
+        guard !demoMode else { return }
         settingsStore.saveScenes(lastSeenScenes)
     }
 
@@ -497,6 +500,7 @@ public final class AppModel {
     }
 
     public func undiscoveredNearbyHosts() -> [DiscoveredHost] {
+        guard !demoMode else { return [] }
         let savedAddresses = Set(hosts.flatMap(\.endpoints).map { $0.address.lowercased() })
         return discovery.discoveredHosts.filter { !savedAddresses.contains($0.address.lowercased()) }
     }
@@ -515,11 +519,15 @@ public final class AppModel {
         let displayName = hasCustom ? custom! : trimmed
 
         var host = Host(name: displayName, hasCustomName: hasCustom, address: trimmed, httpPort: httpPort)
-        do {
-            let info = try await httpClient.fetchServerInfo(host: host, useHTTPS: false)
-            host.apply(serverInfo: info, authenticatedOverHTTPS: false)
-        } catch {
+        if demoMode {
             host.state = .offline
+        } else {
+            do {
+                let info = try await httpClient.fetchServerInfo(host: host, useHTTPS: false)
+                host.apply(serverInfo: info, authenticatedOverHTTPS: false)
+            } catch {
+                host.state = .offline
+            }
         }
 
         saveOrUpdateHost(host)
@@ -558,6 +566,7 @@ public final class AppModel {
             selectedHostID = hosts.first?.id
         }
         persistHosts(removedHostIDs: [host.id])
+        guard !demoMode else { return }
         settingsStore.saveCachedApps(appsByHostID)
         settingsStore.saveHiddenApps(hiddenAppIDsByHostID)
         refreshShortcutParametersIfNeeded()
@@ -581,6 +590,10 @@ public final class AppModel {
 
     public func runNetworkTest() async {
         guard !isRunningNetworkTest else { return }
+        if demoMode {
+            networkTestResult = .interpret(resultFlags: 0)
+            return
+        }
         isRunningNetworkTest = true
         defer { isRunningNetworkTest = false }
         networkTestResult = await NetworkTester.run()
@@ -602,6 +615,7 @@ public final class AppModel {
             set.remove(appId)
         }
         hiddenAppIDsByHostID[hostID] = set
+        guard !demoMode else { return }
         settingsStore.saveHiddenApps(hiddenAppIDsByHostID)
     }
 
@@ -735,12 +749,12 @@ public final class AppModel {
 
         do {
             let apps = try await httpClient.fetchAppList(host: host)
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, !demoMode else { return }
             appsByHostID[host.id] = apps
             settingsStore.saveCachedApps(appsByHostID)
             refreshShortcutParametersIfNeeded()
         } catch {
-            if Self.isCancellation(error) {
+            if Self.isCancellation(error) || demoMode {
                 return
             }
             if let streamError = error as? StreamError {
@@ -1356,6 +1370,10 @@ public final class AppModel {
     }
 
     public func quitRunningApp(on host: Host) async {
+        if demoMode {
+            markRunning(hostID: host.id, appID: 0)
+            return
+        }
         do {
             _ = try await httpClient.cancelApp(host: host)
             if let index = hosts.firstIndex(where: { $0.id == host.id }) {

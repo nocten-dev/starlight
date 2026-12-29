@@ -191,6 +191,7 @@ struct StreamView: View {
             if let err {
                 model.bannerError = err
             }
+            if model.demoMode { model.markRunning(hostID: context.host.id, appID: 0) }
             await model.refreshHost(context.host.id)
             model.clearEndedStream(id: context.id)
             closeStream()

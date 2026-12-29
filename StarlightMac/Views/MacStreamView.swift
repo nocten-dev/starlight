@@ -73,6 +73,7 @@ struct MacStreamView: View {
             if let err {
                 model.bannerError = err
             }
+            if model.demoMode { model.markRunning(hostID: context.host.id, appID: 0) }
             await model.refreshHost(context.host.id)
             onClose()
         }
@@ -315,6 +316,7 @@ struct MacStreamView: View {
                         captureController.isStreamActive = false
                         activityGuard.end()
                         streamCommands.reset()
+                        if model.demoMode { model.markRunning(hostID: context.host.id, appID: 0) }
                         return await activeSession.quitAppAndDisconnect()
                     }
                 )
