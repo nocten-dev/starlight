@@ -1,11 +1,13 @@
 import SwiftUI
 import UIKit
 
-struct LeftEdgeSwipeZone: UIViewRepresentable {
+struct EdgeSwipeZone: UIViewRepresentable {
+    var edge: UIRectEdge = .left
+    var distance: CGFloat = 80
     var onSwipe: () -> Void
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(onSwipe: onSwipe)
+        Coordinator(edge: edge, distance: distance, onSwipe: onSwipe)
     }
 
     func makeUIView(context: Context) -> UIView {
@@ -15,7 +17,7 @@ struct LeftEdgeSwipeZone: UIViewRepresentable {
             target: context.coordinator,
             action: #selector(Coordinator.handle(_:))
         )
-        recognizer.edges = .left
+        recognizer.edges = edge
         view.addGestureRecognizer(recognizer)
         return view
     }
@@ -25,14 +27,20 @@ struct LeftEdgeSwipeZone: UIViewRepresentable {
     }
 
     final class Coordinator: NSObject {
+        let edge: UIRectEdge
+        let distance: CGFloat
         var onSwipe: () -> Void
 
-        init(onSwipe: @escaping () -> Void) {
+        init(edge: UIRectEdge, distance: CGFloat, onSwipe: @escaping () -> Void) {
+            self.edge = edge
+            self.distance = distance
             self.onSwipe = onSwipe
         }
 
         @objc func handle(_ gesture: UIScreenEdgePanGestureRecognizer) {
-            guard gesture.state == .ended, gesture.translation(in: gesture.view).x > 80 else { return }
+            guard gesture.state == .ended else { return }
+            let x = gesture.translation(in: gesture.view).x
+            guard edge == .right ? x < -distance : x > distance else { return }
             onSwipe()
         }
     }

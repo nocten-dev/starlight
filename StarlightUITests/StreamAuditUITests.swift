@@ -349,6 +349,7 @@ final class StreamAuditUITests: PoseUITestCase {
         frames.safePixels = pixels(state["safe"])
         frames.sentPixels = pixels(state["sent"])
         frames.clearsCorners = state["shape"] != "whole"
+        frames.railFloats = state["railFloats"] == "1"
         if let fold = state["fold"], fold != "none" {
             let n = fold.split(separator: ",").compactMap { Double($0) }
             if n.count == 5 {

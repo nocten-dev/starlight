@@ -227,6 +227,7 @@ final class StreamDeckPictureTests: XCTestCase {
     @MainActor
     func testTheSettingsRowsStayTheFlatLayoutWhateverTheCurrentScene() {
         let (model, identityStore, defaults, suite) = makeModel()
+        model.settings.railMode = .always
         defer {
             identityStore.deleteAll()
             defaults.removePersistentDomain(forName: suite)
@@ -253,8 +254,42 @@ final class StreamDeckPictureTests: XCTestCase {
     }
 
     @MainActor
+    func testAutoHideAsksAPhoneForTheWholeWidthBecauseTheRailFloatsOverIt() {
+        let (model, identityStore, defaults, suite) = makeModel()
+        defer {
+            identityStore.deleteAll()
+            defaults.removePersistentDomain(forName: suite)
+        }
+        XCTAssertEqual(model.settings.railMode, .autoHide)
+        let landscape = StreamSceneMetrics(
+            windowSize: CGSize(width: 874, height: 402),
+            safeAreaInsets: EdgeInsets(top: 0, leading: 62, bottom: 21, trailing: 62),
+            scale: 3
+        )
+        let sizes = model.streamSizes(for: landscape, fold: nil, pose: .overlay)
+        XCTAssertEqual(sizes.nativeForStream, CGSize(width: 874 * 3, height: 1206))
+        XCTAssertEqual(sizes.safePixelSize, CGSize(width: (874 - 2 * 62) * 3, height: 1206))
+    }
+
+    @MainActor
+    func testAutoHideGivesTheFlatDuoTheWholeInnerScreenButKeepsTheDeckPicture() {
+        let (model, identityStore, defaults, suite) = makeModel()
+        defer {
+            identityStore.deleteAll()
+            defaults.removePersistentDomain(forName: suite)
+        }
+        model.hasHinge = true
+        XCTAssertEqual(model.screenSizes(for: .inner).native, CGSize(width: 2853, height: 2007))
+        let portrait = StreamSceneMetrics(windowSize: window, safeAreaInsets: EdgeInsets(), scale: scale)
+        let upright = model.streamSizes(for: portrait, fold: flatFold, pose: .upright)
+        model.settings.railMode = .always
+        XCTAssertEqual(model.streamSizes(for: portrait, fold: flatFold, pose: .upright).nativeForStream, upright.nativeForStream)
+    }
+
+    @MainActor
     func testAPhoneKeepsTheFittedPictureOutOfTheCameraInset() {
         let (model, identityStore, defaults, suite) = makeModel()
+        model.settings.railMode = .always
         defer {
             identityStore.deleteAll()
             defaults.removePersistentDomain(forName: suite)
@@ -291,6 +326,7 @@ final class StreamDeckPictureTests: XCTestCase {
     @MainActor
     func testAWindowThatShrankOnADeviceWithoutAHingeOffersARestartAtTheNewSize() throws {
         let (model, identityStore, defaults, suite) = makeModel()
+        model.settings.railMode = .always
         defer {
             identityStore.deleteAll()
             defaults.removePersistentDomain(forName: suite)
@@ -335,6 +371,7 @@ final class StreamDeckPictureTests: XCTestCase {
     @MainActor
     func testTheDuoOffersTheRestartInEveryPoseWhoseShapeDiffersFromTheStream() throws {
         let (model, identityStore, defaults, suite) = makeModel()
+        model.settings.railMode = .always
         defer {
             identityStore.deleteAll()
             defaults.removePersistentDomain(forName: suite)

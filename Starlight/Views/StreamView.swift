@@ -7,6 +7,7 @@ struct StreamView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.displayScale) private var displayScale
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var session: MoonlightSession?
     @State private var showStatsOverlay: Bool
@@ -18,6 +19,10 @@ struct StreamView: View {
     @State private var bigCornersOnTop = false
     @State private var railRevealedByTouch = false
     @State private var railDimTask: Task<Void, Never>?
+    @State private var railTucked = false
+    @State private var railTuckTask: Task<Void, Never>?
+    @State private var railHandleShown = false
+    @State private var railFloatsNow = false
     @State private var hinge: DeviceHinge?
     @State private var hingeReported = false
     @State private var pose: StreamPose = .overlay
@@ -39,6 +44,7 @@ struct StreamView: View {
 
     private func closeStream() {
         railDimTask?.cancel()
+        railTuckTask?.cancel()
         onClose()
         dismiss()
     }
@@ -52,6 +58,36 @@ struct StreamView: View {
             guard !Task.isCancelled else { return }
             railRevealedByTouch = false
         }
+    }
+
+    static let railTuckDelay: Duration = .seconds(30)
+
+    private func scheduleRailTuck() {
+        railTuckTask?.cancel()
+        railTuckTask = Task {
+            try? await Task.sleep(for: Self.railTuckDelay)
+            guard !Task.isCancelled else { return }
+            tuckRail()
+        }
+    }
+
+    // the handle shows for a moment so the swipe back in is easy to find
+    private func tuckRail() {
+        guard !railTucked else { return }
+        railTuckTask?.cancel()
+        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) { railTucked = true }
+        railHandleShown = true
+        railTuckTask = Task {
+            try? await Task.sleep(for: .seconds(2))
+            guard !Task.isCancelled else { return }
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.4)) { railHandleShown = false }
+        }
+    }
+
+    private func untuckRail() {
+        railHandleShown = false
+        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) { railTucked = false }
+        scheduleRailTuck()
     }
 
     // the stream asks for the area of the pose the phone is in right now, read from the geometry so it is right before the first frame
@@ -118,6 +154,7 @@ struct StreamView: View {
         frames: StreamPoseFrames,
         inputs: StreamPoseInputs,
         railVisible: Bool,
+        railFloats: Bool,
         session: MoonlightSession,
         sizes: StreamSizes
     ) -> some View {
@@ -134,7 +171,7 @@ struct StreamView: View {
             let screen = inputs.camera?.screen?.rawValue ?? "single"
             StreamAuditProbe(
                 area: frames.pictureArea,
-                state: "pose=\(pose) screen=\(screen) shape=\(streamSettings.shape.rawValue) native=\(Int(native.width))x\(Int(native.height)) safe=\(Int(safe.width))x\(Int(safe.height)) fold=\(fold) sent=\(Int(sent.width))x\(Int(sent.height)) rail=\(railVisible ? 1 : 0) bigTop=\(bigCornersOnTop ? 1 : 0) stream=\(session.stats.width)x\(session.stats.height)"
+                state: "pose=\(pose) screen=\(screen) shape=\(streamSettings.shape.rawValue) native=\(Int(native.width))x\(Int(native.height)) safe=\(Int(safe.width))x\(Int(safe.height)) fold=\(fold) sent=\(Int(sent.width))x\(Int(sent.height)) rail=\(railVisible ? 1 : 0) railFloats=\(railFloats ? 1 : 0) bigTop=\(bigCornersOnTop ? 1 : 0) stream=\(session.stats.width)x\(session.stats.height)"
             )
         }
         #endif
@@ -444,12 +481,9 @@ struct StreamView: View {
                         )
                         let wholeScreen = DuoPosePresetPolicy.wholeScreen(for: presetKey, presets: model.settings.duoPosePresets)
                         let activePose = StreamPoseResolver.layoutPose(rawPose, wholeScreen: wholeScreen)
-                        let railVisible = StreamControlsPolicy.showsRail(
-                            pose: activePose,
-                            mode: railMode,
-                            railState: railState,
-                            overlayRevealed: railRevealedByTouch
-                        )
+                        let railCanFloat = StreamControlsPolicy.railFloats(pose: activePose, mode: railMode)
+                        let liveRailState = railCanFloat && railState == .dimmed ? StreamRailDisplayState.visible : railState
+                        let railVisible = StreamControlsPolicy.showsRail(mode: railMode, railState: liveRailState)
                         let usesDeck = activePose == .upright || activePose == .laptop
                         let gamepadLevel = StreamControlsPolicy.gamepadLevel(
                             pose: activePose,
@@ -462,9 +496,12 @@ struct StreamView: View {
                             for: activePose,
                             inputs: inputs,
                             hasRail: railVisible,
+                            railFloats: railCanFloat,
                             videoAspect: videoAspect(session),
                             hasShoulders: hasShoulders
                         )
+                        let railFloating = railCanFloat && railVisible && poseFrames.stripEdge == nil
+                        let railDrawn = railVisible && !(railFloating && railTucked)
                         let railHorizontal = poseFrames.railIsHorizontal
                         let layoutShape = OnScreenControlLayoutShape.resolve(
                             pose: activePose,
@@ -481,6 +518,7 @@ struct StreamView: View {
                             for: activePose,
                             fold: inputs.fold,
                             hasRail: railVisible,
+                            railFloats: railCanFloat,
                             videoAspect: videoAspect(session),
                             hasShoulders: hasShoulders,
                             camera: camera
@@ -520,17 +558,18 @@ struct StreamView: View {
                             )
                             .streamRole(.hud)
 
-                            if railVisible {
+                            if railDrawn {
                                 StreamSideRailView(
-                                    displayState: railState,
+                                    displayState: liveRailState,
                                     showSoftwareKeyboard: $showSoftwareKeyboard,
                                     touchMode: $touchMode,
                                     deckMode: usesDeck ? $deckMode : nil,
-                                    floating: activePose != .overlay,
+                                    floating: activePose != .overlay || railFloating,
                                     horizontal: railHorizontal,
                                     showStatsOverlay: $showStatsOverlay,
                                     onTouchReveal: {
                                         revealRailTemporarily()
+                                        if railFloating { scheduleRailTuck() }
                                     },
                                     onSendSpecialKey: { shortcut in
                                         shortcut.send()
@@ -543,6 +582,7 @@ struct StreamView: View {
                                     onToggleWholeScreen: presetKey.map { key in
                                         { model.updateDuoPosePreset(for: key, wholeScreen: !wholeScreen) }
                                     },
+                                    onHide: railFloating ? { tuckRail() } : nil,
                                     onDisconnect: {
                                         disconnect(session)
                                     },
@@ -550,18 +590,19 @@ struct StreamView: View {
                                         quitAndDisconnect(session)
                                     }
                                 )
+                                .transition(.move(edge: .trailing).combined(with: .opacity))
                                 .streamRole(.rail)
                             }
                         }
                         .overlay(alignment: .leading) {
                             if !isEditingControls, poseFrames.stripEdge?.isSide == true {
-                                LeftEdgeSwipeZone {
+                                EdgeSwipeZone {
                                     disconnect(session)
                                 }
                                 .frame(width: 12)
                                 .frame(maxHeight: .infinity)
                             } else if !isEditingControls, activePose != .book, poseFrames.stripEdge == nil, poseFrames.video.minX > 0.5 {
-                                LeftEdgeSwipeZone {
+                                EdgeSwipeZone {
                                     disconnect(session)
                                 }
                                 .frame(width: 12, height: poseFrames.video.height)
@@ -569,10 +610,32 @@ struct StreamView: View {
                                 .frame(maxHeight: .infinity, alignment: .top)
                             }
                         }
+                        .overlay(alignment: .trailing) {
+                            if !isEditingControls, railFloating, railTucked {
+                                ZStack(alignment: .trailing) {
+                                    Capsule()
+                                        .fill(.white.opacity(0.45))
+                                        .frame(width: 5, height: 56)
+                                        .padding(.trailing, 4)
+                                        .opacity(railHandleShown ? 1 : 0)
+                                        .allowsHitTesting(false)
+                                    EdgeSwipeZone(edge: .right, distance: 40) {
+                                        untuckRail()
+                                    }
+                                    .frame(width: 16)
+                                    .accessibilityElement()
+                                    .accessibilityLabel("Show Rail")
+                                    .accessibilityAddTraits(.isButton)
+                                    .accessibilityIdentifier("show-rail-edge")
+                                    .accessibilityAction { untuckRail() }
+                                }
+                                .frame(maxHeight: .infinity)
+                            }
+                        }
                         .overlay {
                             tentSwitcherOverlay(
                                 activePose: activePose,
-                                railVisible: railVisible,
+                                railVisible: railDrawn,
                                 railRect: poseFrames.rail,
                                 windowSize: full.size,
                                 availableModes: availableDeckModes
@@ -604,10 +667,21 @@ struct StreamView: View {
                                 pose: activePose,
                                 frames: poseFrames,
                                 inputs: inputs,
-                                railVisible: railVisible,
+                                railVisible: railDrawn,
+                                railFloats: railFloating,
                                 session: session,
                                 sizes: streamSizes(in: proxy)
                             )
+                        }
+                        .onChange(of: railFloating, initial: true) { _, floats in
+                            railFloatsNow = floats
+                            if floats {
+                                if !railTucked { scheduleRailTuck() }
+                            } else {
+                                railTuckTask?.cancel()
+                                railTucked = false
+                                railHandleShown = false
+                            }
                         }
                         .onChange(of: rawPose, initial: true) { _, newPose in
                             pose = newPose
@@ -642,6 +716,7 @@ struct StreamView: View {
                     .onChange(of: session.lastControllerInputDate) { _, _ in
                         railDimTask?.cancel()
                         railRevealedByTouch = false
+                        if railFloatsNow { tuckRail() }
                     }
                 }
             }
@@ -704,6 +779,7 @@ struct StreamView: View {
                     #if DEBUG
                     if model.demoStream {
                         railRevealedByTouch = model.demoRailRevealed
+                        railTucked = model.demoRailTucked
                         if model.demoRefused {
                             activeSession.enterDemoEnded(.serverError(code: 599, message: "MOONSHINE_SERVER_BUSY"))
                         } else if model.demoPortsBlocked {
@@ -741,6 +817,7 @@ struct StreamView: View {
             }
             .onDisappear {
                 railDimTask?.cancel()
+                railTuckTask?.cancel()
                 StarlightAppDelegate.lockLandscape(false)
                 let movedToExternal = model.activeStream?.id == context.id && model.streamDisplayTarget == .externalDisplay
                 if !movedToExternal {

@@ -19,20 +19,16 @@ enum StreamControlsPolicy {
         }
     }
 
-    static func showsRail(
-        pose: StreamPose,
-        mode: StreamRailMode = .autoHide,
-        railState: StreamRailDisplayState,
-        overlayRevealed: Bool
-    ) -> Bool {
-        guard railState != .hidden, mode != .off else { return false }
-        switch mode {
-        case .off:
-            return false
-        case .always:
-            return true
-        case .autoHide:
-            return pose != .tent || overlayRevealed
+    static func showsRail(mode: StreamRailMode = .autoHide, railState: StreamRailDisplayState) -> Bool {
+        railState != .hidden && mode != .off
+    }
+
+    // poses where the picture is the whole screen float the rail over it and tuck it away, the deck poses keep it in their spare space
+    static func railFloats(pose: StreamPose, mode: StreamRailMode) -> Bool {
+        guard mode == .autoHide else { return false }
+        switch pose {
+        case .overlay, .tent: return true
+        case .upright, .laptop, .book: return false
         }
     }
 

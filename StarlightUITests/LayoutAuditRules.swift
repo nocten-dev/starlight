@@ -29,6 +29,7 @@ struct AuditFrames {
     var picture: CGRect
     var area: CGRect
     var rail: [String: CGRect] = [:]
+    var railFloats = false
     var pad: [String: CGRect] = [:]
     var fold: CGRect?
     var nativePixels: CGSize?
@@ -57,7 +58,7 @@ enum LayoutAuditRules {
     static let railLabels = [
         "Show Keyboard", "Hide Keyboard", "Use Gamepad", "Use Trackpad",
         "Touch Mode: Trackpad", "Touch Mode: Touchscreen",
-        "Show Performance Stats", "Hide Performance Stats", "Special Keys", "Disconnect"
+        "Show Performance Stats", "Hide Performance Stats", "Special Keys", "Disconnect", "Hide Rail"
     ]
 
     static let padLabels = [
@@ -149,8 +150,8 @@ enum LayoutAuditRules {
     static func rule2NothingCoversThePicture(pose: AuditPose, frames f: AuditFrames, into result: inout AuditResult) {
         let p = f.picture.insetBy(dx: 0.5, dy: 0.5)
         guard p.width > 0, p.height > 0 else { return }
-        if !f.clearsCorners, f.rail.values.contains(where: { $0.intersects(p) }) {
-            result.notes.append("rail floats over the picture in \(pose.rawValue) (whole screen)")
+        if !f.clearsCorners || f.railFloats, f.rail.values.contains(where: { $0.intersects(p) }) {
+            result.notes.append("rail floats over the picture in \(pose.rawValue) (\(f.railFloats ? "auto-hide" : "whole screen"))")
         } else {
             for (label, frame) in f.rail where frame.intersects(p) {
                 result.violations.append("rule 2: rail button \(label) \(fmt(frame)) covers the picture \(fmt(f.picture))")

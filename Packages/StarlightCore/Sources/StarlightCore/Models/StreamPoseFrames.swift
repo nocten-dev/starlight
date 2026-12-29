@@ -42,19 +42,24 @@ extension StreamPoseResolver {
         for pose: StreamPose,
         inputs: StreamPoseInputs,
         hasRail: Bool,
+        railFloats: Bool = false,
         videoAspect: CGFloat = 16.0 / 9.0,
         hasShoulders: Bool = true
     ) -> StreamPoseFrames {
         let bounds = CGRect(origin: .zero, size: inputs.size)
         let railWidth = hasRail ? StreamRailMetrics.width : 0
+        // a floating rail hides over the picture, so the picture keeps its column and only the pad stays clear of it
+        let railColumn = railFloats ? 0 : railWidth
 
         switch pose {
         case .overlay:
             if let strip = cameraStripFrames(inputs: inputs, hasRail: hasRail) { return strip }
-            let full = CGRect(x: 0, y: 0, width: bounds.width - railWidth, height: bounds.height)
+            let full = CGRect(x: 0, y: 0, width: bounds.width - railColumn, height: bounds.height)
             let cleared = clearingPanelCorners(full, in: bounds, camera: inputs.camera)
             let video = inputs.camera?.screen != nil ? pinnedLandscape(cleared) : clearingCameraInsets(cleared, in: bounds, camera: inputs.camera)
-            return StreamPoseFrames(video: video, controls: cleared, rail: railFrame(x: full.maxX, height: bounds.height, width: railWidth))
+            let railX = bounds.width - railWidth
+            let controls = CGRect(x: cleared.minX, y: cleared.minY, width: max(0, min(cleared.maxX, railX) - cleared.minX), height: cleared.height)
+            return StreamPoseFrames(video: video, controls: controls, rail: railFrame(x: railX, height: bounds.height, width: railWidth))
 
         case .upright, .laptop:
             let (top, bottom) = horizontalHalves(bounds: bounds, fold: inputs.fold)
@@ -175,9 +180,9 @@ extension StreamPoseResolver {
         return size
     }
 
-    public static func streamPixels(for pose: StreamPose, inputs: StreamPoseInputs, hasRail: Bool) -> CGSize? {
+    public static func streamPixels(for pose: StreamPose, inputs: StreamPoseInputs, hasRail: Bool, railFloats: Bool = false) -> CGSize? {
         guard let scale = inputs.camera?.scale, scale > 0 else { return nil }
-        let area = frames(for: pose, inputs: inputs, hasRail: hasRail, videoAspect: streamAspectRange.lowerBound).pictureArea
+        let area = frames(for: pose, inputs: inputs, hasRail: hasRail, railFloats: railFloats, videoAspect: streamAspectRange.lowerBound).pictureArea
         guard area.width > 0, area.height > 0 else { return nil }
         let size = clampedToStreamAspect(area.size)
         return CGSize(width: size.width * scale, height: size.height * scale)
@@ -190,6 +195,7 @@ extension StreamPoseResolver {
         fold: StreamFold?,
         pose: StreamPose,
         hasRail: Bool,
+        railFloats: Bool = false,
         wholeScreen: Bool = false
     ) -> StreamScreenSizes {
         let scale = metrics.scale
@@ -204,7 +210,7 @@ extension StreamPoseResolver {
                 clearsCorners: clearsCorners
             )
             let inputs = StreamPoseInputs(size: points, fold: fold, camera: camera)
-            return streamPixels(for: layoutPose, inputs: inputs, hasRail: hasRail) ?? metrics.nativePixels
+            return streamPixels(for: layoutPose, inputs: inputs, hasRail: hasRail, railFloats: railFloats) ?? metrics.nativePixels
         }
         return StreamScreenSizes(native: pixels(clearsCorners: false), safeArea: pixels(clearsCorners: true))
     }

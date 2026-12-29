@@ -181,6 +181,7 @@ public final class AppModel {
     public private(set) var demoVideoAspect: CGFloat = 16.0 / 9.0
     public private(set) var demoStreamPixels = CGSize(width: 1920, height: 1080)
     public private(set) var demoRailRevealed = false
+    public private(set) var demoRailTucked = false
     public private(set) var demoListing = false
     public private(set) var demoStreamFrame: CGImage?
 
@@ -359,13 +360,18 @@ public final class AppModel {
         return StreamScreenSizes(native: pictureSizes(for: scene, fold: nil, pose: .overlay).native, safeArea: safeAreaPixels(for: scene))
     }
 
-    private var railBesidePicture: Bool {
+    private var railShown: Bool {
         #if os(iOS)
         settings.railMode != .off
         #else
         false
         #endif
     }
+
+    // auto-hide floats over whole screen poses, only always keeps a column beside the picture
+    private var railFloats: Bool { railShown && settings.railMode == .autoHide }
+
+    private var railBesidePicture: Bool { railShown && !railFloats }
 
     public func safeAreaPixels(for metrics: StreamSceneMetrics) -> CGSize {
         let innerPortrait = !metrics.isLandscape && StreamScreen.classify(nativePixels: metrics.nativePixels) == .inner
@@ -386,7 +392,8 @@ public final class AppModel {
             screen: screen,
             fold: fold,
             pose: pose,
-            hasRail: railBesidePicture,
+            hasRail: railShown,
+            railFloats: railFloats,
             wholeScreen: wholeScreen
         )
     }
@@ -1520,6 +1527,7 @@ public final class AppModel {
             settings.onScreenControls = level
         }
         demoRailRevealed = args.contains("-demo-rail-revealed")
+        demoRailTucked = args.contains("-demo-rail-tucked")
         demoRefused = args.contains("-demo-refused")
         demoPortsBlocked = args.contains("-demo-ports-blocked")
         demoEditControls = args.contains("-demo-edit-controls")

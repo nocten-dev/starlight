@@ -58,6 +58,7 @@ struct StreamSideRailView: View {
     var onRestartAtCurrentSize: (() -> Void)?
     var wholeScreen: Bool?
     var onToggleWholeScreen: (() -> Void)?
+    var onHide: (() -> Void)?
     let onDisconnect: () -> Void
     let onQuitAndDisconnect: () -> Void
 
@@ -99,6 +100,13 @@ struct StreamSideRailView: View {
         let layout = horizontal ? AnyLayout(HStackLayout(spacing: 4)) : AnyLayout(VStackLayout(spacing: 6))
         return GlassEffectContainer(spacing: 6) {
             layout {
+                    if let onHide {
+                        railButton(title: "Hide Rail", symbol: "chevron.right", isActive: false) {
+                            onHide()
+                        }
+                        .accessibilityHint("Swipe in from the right edge to bring it back")
+                    }
+
                     railButton(
                         title: showSoftwareKeyboard ? "Hide Keyboard" : "Show Keyboard",
                         symbol: showSoftwareKeyboard ? "keyboard.fill" : "keyboard",

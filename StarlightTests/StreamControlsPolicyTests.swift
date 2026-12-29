@@ -54,22 +54,25 @@ final class StreamControlsPolicyTests: XCTestCase {
         }
     }
 
-    func testTentRailOverlaysOnlyWhileRevealed() {
+    func testRailShowsWhileStreamingUnlessOff() {
         typealias Policy = StreamControlsPolicy
-        XCTAssertFalse(Policy.showsRail(pose: .tent, railState: .dimmed, overlayRevealed: false))
-        XCTAssertTrue(Policy.showsRail(pose: .tent, railState: .visible, overlayRevealed: true))
-        XCTAssertFalse(Policy.showsRail(pose: .tent, railState: .hidden, overlayRevealed: true))
-        XCTAssertTrue(Policy.showsRail(pose: .laptop, railState: .dimmed, overlayRevealed: false))
-        XCTAssertTrue(Policy.showsRail(pose: .overlay, railState: .visible, overlayRevealed: false))
-        XCTAssertFalse(Policy.showsRail(pose: .overlay, railState: .hidden, overlayRevealed: false))
+        XCTAssertTrue(Policy.showsRail(railState: .visible))
+        XCTAssertTrue(Policy.showsRail(railState: .dimmed))
+        XCTAssertFalse(Policy.showsRail(railState: .hidden))
+        XCTAssertTrue(Policy.showsRail(mode: .always, railState: .visible))
+        XCTAssertFalse(Policy.showsRail(mode: .off, railState: .visible))
     }
 
-    func testRailModeAlwaysAndOffOverridePoseVisibility() {
+    func testAutoHideRailFloatsOnlyWhereThePictureIsTheWholeScreen() {
         typealias Policy = StreamControlsPolicy
+        XCTAssertTrue(Policy.railFloats(pose: .overlay, mode: .autoHide))
+        XCTAssertTrue(Policy.railFloats(pose: .tent, mode: .autoHide))
+        for pose in [StreamPose.upright, .laptop, .book] {
+            XCTAssertFalse(Policy.railFloats(pose: pose, mode: .autoHide))
+        }
         for pose in [StreamPose.overlay, .upright, .laptop, .book, .tent] {
-            XCTAssertTrue(Policy.showsRail(pose: pose, mode: .always, railState: .visible, overlayRevealed: false))
-            XCTAssertFalse(Policy.showsRail(pose: pose, mode: .off, railState: .visible, overlayRevealed: true))
-            XCTAssertFalse(Policy.showsRail(pose: pose, mode: .off, railState: .hidden, overlayRevealed: true))
+            XCTAssertFalse(Policy.railFloats(pose: pose, mode: .always))
+            XCTAssertFalse(Policy.railFloats(pose: pose, mode: .off))
         }
     }
 }

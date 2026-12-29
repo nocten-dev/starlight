@@ -21,10 +21,11 @@ protocol StreamPoseLayout: Layout {
     static var pose: StreamPose { get }
     var fold: StreamFold? { get }
     var hasRail: Bool { get }
+    var railFloats: Bool { get }
     var videoAspect: CGFloat { get }
     var hasShoulders: Bool { get }
     var camera: StreamCameraInputs? { get }
-    init(fold: StreamFold?, hasRail: Bool, videoAspect: CGFloat, hasShoulders: Bool, camera: StreamCameraInputs?)
+    init(fold: StreamFold?, hasRail: Bool, railFloats: Bool, videoAspect: CGFloat, hasShoulders: Bool, camera: StreamCameraInputs?)
 }
 
 extension StreamPoseLayout {
@@ -38,6 +39,7 @@ extension StreamPoseLayout {
             for: Self.pose,
             inputs: inputs,
             hasRail: hasRail,
+            railFloats: railFloats,
             videoAspect: videoAspect,
             hasShoulders: hasShoulders
         )
@@ -61,6 +63,7 @@ struct OverlayPoseLayout: StreamPoseLayout {
     static let pose = StreamPose.overlay
     var fold: StreamFold?
     var hasRail: Bool
+    var railFloats: Bool
     var videoAspect: CGFloat
     var hasShoulders: Bool
     var camera: StreamCameraInputs?
@@ -70,6 +73,7 @@ struct UprightPoseLayout: StreamPoseLayout {
     static let pose = StreamPose.upright
     var fold: StreamFold?
     var hasRail: Bool
+    var railFloats: Bool
     var videoAspect: CGFloat
     var hasShoulders: Bool
     var camera: StreamCameraInputs?
@@ -79,6 +83,7 @@ struct LaptopPoseLayout: StreamPoseLayout {
     static let pose = StreamPose.laptop
     var fold: StreamFold?
     var hasRail: Bool
+    var railFloats: Bool
     var videoAspect: CGFloat
     var hasShoulders: Bool
     var camera: StreamCameraInputs?
@@ -88,6 +93,7 @@ struct BookPoseLayout: StreamPoseLayout {
     static let pose = StreamPose.book
     var fold: StreamFold?
     var hasRail: Bool
+    var railFloats: Bool
     var videoAspect: CGFloat
     var hasShoulders: Bool
     var camera: StreamCameraInputs?
@@ -97,6 +103,7 @@ struct TentPoseLayout: StreamPoseLayout {
     static let pose = StreamPose.tent
     var fold: StreamFold?
     var hasRail: Bool
+    var railFloats: Bool
     var videoAspect: CGFloat
     var hasShoulders: Bool
     var camera: StreamCameraInputs?
@@ -107,16 +114,17 @@ enum StreamPoseLayouts {
         for pose: StreamPose,
         fold: StreamFold?,
         hasRail: Bool,
+        railFloats: Bool = false,
         videoAspect: CGFloat,
         hasShoulders: Bool = true,
         camera: StreamCameraInputs? = nil
     ) -> AnyLayout {
         switch pose {
-        case .overlay: AnyLayout(OverlayPoseLayout(fold: fold, hasRail: hasRail, videoAspect: videoAspect, hasShoulders: hasShoulders, camera: camera))
-        case .upright: AnyLayout(UprightPoseLayout(fold: fold, hasRail: hasRail, videoAspect: videoAspect, hasShoulders: hasShoulders, camera: camera))
-        case .laptop: AnyLayout(LaptopPoseLayout(fold: fold, hasRail: hasRail, videoAspect: videoAspect, hasShoulders: hasShoulders, camera: camera))
-        case .book: AnyLayout(BookPoseLayout(fold: fold, hasRail: hasRail, videoAspect: videoAspect, hasShoulders: hasShoulders, camera: camera))
-        case .tent: AnyLayout(TentPoseLayout(fold: fold, hasRail: hasRail, videoAspect: videoAspect, hasShoulders: hasShoulders, camera: camera))
+        case .overlay: AnyLayout(OverlayPoseLayout(fold: fold, hasRail: hasRail, railFloats: railFloats, videoAspect: videoAspect, hasShoulders: hasShoulders, camera: camera))
+        case .upright: AnyLayout(UprightPoseLayout(fold: fold, hasRail: hasRail, railFloats: railFloats, videoAspect: videoAspect, hasShoulders: hasShoulders, camera: camera))
+        case .laptop: AnyLayout(LaptopPoseLayout(fold: fold, hasRail: hasRail, railFloats: railFloats, videoAspect: videoAspect, hasShoulders: hasShoulders, camera: camera))
+        case .book: AnyLayout(BookPoseLayout(fold: fold, hasRail: hasRail, railFloats: railFloats, videoAspect: videoAspect, hasShoulders: hasShoulders, camera: camera))
+        case .tent: AnyLayout(TentPoseLayout(fold: fold, hasRail: hasRail, railFloats: railFloats, videoAspect: videoAspect, hasShoulders: hasShoulders, camera: camera))
         }
     }
 }

@@ -135,7 +135,7 @@ struct SettingsView: View {
                 } header: {
                     Text("Input & Controls")
                 } footer: {
-                    Text("In Trackpad mode, drag moves the cursor relatively. In Touchscreen mode, taps map directly to screen coordinates. Native Touch sends multi-touch directly to Sunshine and falls back to Touchscreen on hosts without touch support. Press L1 + R1 + Start + Select on a gamepad or swipe from the left edge to disconnect. With Browse Apps on, the d-pad or left stick moves through the app tiles, A starts the highlighted app and B clears the highlight.")
+                    Text("In Trackpad mode, drag moves the cursor relatively. In Touchscreen mode, taps map directly to screen coordinates. Native Touch sends multi-touch directly to Sunshine and falls back to Touchscreen on hosts without touch support. Press L1 + R1 + Start + Select on a gamepad or swipe from the left edge to disconnect. On Auto-hide, the rail floats over a full screen picture and tucks away after 30 seconds or with its arrow, and a swipe in from the right edge brings it back. With Browse Apps on, the d-pad or left stick moves through the app tiles, A starts the highlighted app and B clears the highlight.")
                 }
 
                 Section {

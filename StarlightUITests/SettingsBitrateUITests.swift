@@ -71,13 +71,14 @@ final class SettingsBitrateUITests: XCTestCase {
         XCTAssertFalse(app.buttons["\(prefix)bitrate-reset"].exists)
     }
 
-    func testNativeResolutionIsTheWindowBesideTheRailInPixels() throws {
+    func testNativeResolutionIsTheWindowInPixelsLessARailThatIsAlwaysBesideIt() throws {
         try XCTSkipIf(XCUIDevice.shared.hinge != nil, "the Duo inner window shows its picture area, see the upright native row test")
         openSettings()
         let rail = app.buttons["rail-mode"]
         reveal(rail)
         let railLabel = rail.label
-        let column = railLabel.contains("Off") ? 0 : railWidth
+        // auto-hide floats over the picture, only always keeps its own column
+        let column = railLabel.contains("Always") ? railWidth : 0
         closeSettings()
 
         // the side insets only exist in landscape, which is how a stream runs
@@ -135,7 +136,6 @@ final class SettingsBitrateUITests: XCTestCase {
         XCTAssertEqual(size(in: outer.label, named: "Native"), outerWindow, outer.label)
         XCTAssertEqual(size(in: outer.label, named: "Native"), [2032, 1392], outer.label)
         XCTAssertEqual(size(in: inner.label, named: "Native"), innerFlatWholeScreen, inner.label)
-        XCTAssertNotEqual(size(in: inner.label, named: "Native"), innerWindow, inner.label)
     }
 
     func testTheInnerRowsStayTheFlatSizesWhileTheInnerWindowIsUpright() throws {
@@ -156,9 +156,9 @@ final class SettingsBitrateUITests: XCTestCase {
         XCTAssertEqual(size(in: safeItem.label, named: "Fit the Screen"), innerFlatFit, safeItem.label)
     }
 
-    // the rail column sits beside the picture on the flat inner screen, the curved sides give up 55pt each
-    private let innerFlatWholeScreen = [2648, 2000]
-    private let innerFlatFit = [2480, 2000]
+    // auto-hide floats the rail over the flat inner picture, the curved sides give up 55pt each
+    private let innerFlatWholeScreen = [2848, 2000]
+    private let innerFlatFit = [2520, 2000]
 
     private func fitItem() -> XCUIElement {
         app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Fit the Screen ('")).firstMatch

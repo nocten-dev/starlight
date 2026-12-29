@@ -483,6 +483,7 @@ final class SettingsStoreTests: XCTestCase {
     @MainActor
     func testSafeAreaFollowsTheTableUntilThatScreenIsMeasuredAndNativeNeverFollowsTheWindow() {
         let (model, identityStore) = makeModel()
+        model.settings.railMode = .always
         defer { identityStore.deleteAll() }
         let insets = EdgeInsets(top: 50, leading: 0, bottom: 34, trailing: 0)
 
@@ -506,6 +507,7 @@ final class SettingsStoreTests: XCTestCase {
     @MainActor
     func testSafeAreaOnTheInnerScreenIsThePictureBesideTheRail() {
         let (model, identityStore) = makeModel()
+        model.settings.railMode = .always
         defer { identityStore.deleteAll() }
         model.hasHinge = true
         let table = StreamScreen.inner.tableMetrics
@@ -587,6 +589,7 @@ final class SettingsStoreTests: XCTestCase {
     @MainActor
     func testStreamStartSafeAreaUsesTheScreenCornersOnlyOnAHingedDevice() {
         let (model, identityStore) = makeModel()
+        model.settings.railMode = .always
         defer { identityStore.deleteAll() }
         let scene = StreamSceneMetrics(windowSize: CGSize(width: 678, height: 466), safeAreaInsets: EdgeInsets(top: 50, leading: 17, bottom: 34, trailing: 17), scale: 3)
 
@@ -600,6 +603,7 @@ final class SettingsStoreTests: XCTestCase {
     @MainActor
     func testAPortraitSightingNeverReplacesALandscapeOneForTheSameScreen() {
         let (model, identityStore) = makeModel()
+        model.settings.railMode = .always
         defer { identityStore.deleteAll() }
         model.hasHinge = true
 

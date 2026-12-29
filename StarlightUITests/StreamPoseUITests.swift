@@ -139,7 +139,8 @@ final class StreamPoseUITests: PoseUITestCase {
         XCTAssertGreaterThan(window.width, window.height)
         XCTAssertGreaterThan(video.width, window.width * 0.6)
         XCTAssertTrue(app.buttons["A"].exists)
-        XCTAssertEqual(app.buttons["Home"].frame.midX, video.midX, accuracy: 2)
+        // the pad stays clear of the floating rail's column, so its middle sits up to half a rail left of the picture's
+        XCTAssertEqual(app.buttons["Home"].frame.midX, video.midX, accuracy: PoseUITestMetrics.railWidth / 2 + 2)
         XCTAssertLessThanOrEqual(app.buttons["Home"].frame.maxY, window.maxY - 24)
     }
 
@@ -232,6 +233,37 @@ final class StreamPoseUITests: PoseUITestCase {
         XCTAssertTrue(video.contains(app.buttons["A"].frame), "the pad stays over the picture")
     }
 
+    func testFlatInnerAutoHideRailFloatsOverThePictureAndTucksAwayUntilTheRightEdgeSwipe() throws {
+        try enter(angle: .pi, portrait: false)
+        XCTAssertGreaterThan(video.maxX, window.maxX - PoseUITestMetrics.railWidth, "the picture still leaves a column for the rail")
+        let hide = app.buttons["Hide Rail"]
+        XCTAssertTrue(hide.waitForExistence(timeout: 5))
+        hide.tap()
+        XCTAssertTrue(app.buttons["Disconnect"].waitForNonExistence(timeout: 3), "the rail is still up after Hide Rail")
+        XCTAssertTrue(videoCard.exists)
+        let start = app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.998, dy: 0.5))
+        let end = app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 0.5))
+        for _ in 0..<2 {
+            start.press(forDuration: 0.1, thenDragTo: end)
+            if app.buttons["Disconnect"].waitForExistence(timeout: 3) { break }
+        }
+        XCTAssertTrue(app.buttons["Disconnect"].exists, "the right edge swipe did not bring the rail back")
+        XCTAssertTrue(videoCard.exists, "the swipe left the stream")
+    }
+
+    func testUprightKeepsTheRailInItsSpareSpaceWithoutAHideButton() throws {
+        try enter(angle: .pi, portrait: true)
+        XCTAssertTrue(app.buttons["Disconnect"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Hide Rail"].exists)
+    }
+
+    func testAlwaysNeverOffersToHideTheRail() throws {
+        app.launchArguments += ["-demo-rail", "always"]
+        try enter(angle: .pi, portrait: false)
+        XCTAssertTrue(app.buttons["Disconnect"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Hide Rail"].exists)
+    }
+
     private func swipeInFromTheLeftEdge(dy: CGFloat = 0.5) {
         let start = app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.002, dy: dy))
         let end = app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: dy))
@@ -266,18 +298,20 @@ final class StreamPoseUITests: PoseUITestCase {
         }
     }
 
-    func testTentFillsOuterDisplayAndShowsOnlyTheRailWhenTouched() throws {
+    func testTentFillsOuterDisplayAndFloatsTheRailUntilItIsTucked() throws {
         try enter(angle: 0.5, portrait: false)
         snapshot("tent")
         XCTAssertGreaterThan(window.width, window.height)
         XCTAssertEqual(video.width, window.width, accuracy: 1, "tent runs edge to edge")
-        XCTAssertEqual(video.height, window.height - barHeight, accuracy: 1.5, "tent leaves the bar black")
         XCTAssertFalse(app.buttons["A"].exists)
-        XCTAssertFalse(app.buttons["Show Keyboard"].exists)
+        let hide = app.buttons["Hide Rail"]
+        XCTAssertTrue(hide.waitForExistence(timeout: 3), "the rail floats over the tent picture when the stream starts")
+        hide.tap()
+        XCTAssertTrue(app.buttons["Show Keyboard"].waitForNonExistence(timeout: 3))
         videoCard.tap()
-        XCTAssertTrue(app.buttons["Show Keyboard"].waitForExistence(timeout: 3))
-        XCTAssertFalse(app.buttons["A"].exists)
-        snapshot("tent-revealed")
+        XCTAssertFalse(app.buttons["Show Keyboard"].waitForExistence(timeout: 1), "a tap on the game brought the rail back")
+        snapshot("tent-tucked")
+        XCTAssertEqual(video.height, window.height - barHeight, accuracy: 1.5, "tent leaves the bar black")
     }
 
     func testRailOffShowsNoRailAndLeavesTheBarBlack() throws {
