@@ -44,15 +44,27 @@ final class StreamPoseUITests: PoseUITestCase {
         XCTAssertFalse(rail.intersects(r1), "rail \(rail) covered R1 \(r1)")
     }
 
-    private let deckInset: CGFloat = 55 * (1 - 1 / 2.0.squareRoot())
+    private let cornerRadius: CGFloat = 55
 
+    // fit the screen only keeps the picture off the curved corners of the panel, so each corner of the
+    // picture has to sit inside the rounded window shape
     private func assertPictureClearsTheCorners(_ picture: CGRect, file: StaticString = #filePath, line: UInt = #line) {
-        XCTAssertGreaterThanOrEqual(picture.minX, deckInset - 1, "picture \(picture) reaches the left corner", file: file, line: line)
-        XCTAssertGreaterThanOrEqual(picture.minY, deckInset - 1, "picture \(picture) reaches the top corners", file: file, line: line)
-        XCTAssertLessThanOrEqual(picture.maxX, window.width - deckInset + 1, "picture \(picture) reaches the right corner", file: file, line: line)
+        let r = cornerRadius
+        let w = window
+        let corners: [(String, CGFloat, CGFloat)] = [
+            ("top left", r - (picture.minX - w.minX), r - (picture.minY - w.minY)),
+            ("top right", picture.maxX - (w.maxX - r), r - (picture.minY - w.minY)),
+            ("bottom left", r - (picture.minX - w.minX), picture.maxY - (w.maxY - r)),
+            ("bottom right", picture.maxX - (w.maxX - r), picture.maxY - (w.maxY - r)),
+        ]
+        for (name, dx, dy) in corners {
+            let x = max(0, dx), y = max(0, dy)
+            XCTAssertLessThanOrEqual(x * x + y * y, (r + 1) * (r + 1), "picture \(picture) reaches the \(name) corner", file: file, line: line)
+        }
     }
 
     func testUprightInnerPictureStaysOutOfTheCornersForASixteenByNineStream() throws {
+        app.launchArguments += ["-demo-shape", "fit"]
         try enter(angle: .pi, portrait: true)
         snapshot("upright-inner-16x9")
         XCTAssertLessThan(window.width, window.height)
@@ -62,13 +74,14 @@ final class StreamPoseUITests: PoseUITestCase {
     }
 
     func testUprightInnerPictureFillsTheTopHalfForAStreamThatMatchesTheArea() throws {
+        app.launchArguments += ["-demo-shape", "fit"]
         app.launchArguments += ["-demo-aspect", "1904:1376"]
         try enter(angle: .pi, portrait: true)
         snapshot("upright-inner-matching")
         assertPictureClearsTheCorners(video)
-        XCTAssertEqual(video.maxY, window.midY, accuracy: 2, "picture \(video) stops short of the middle \(window.midY)")
-        XCTAssertEqual(video.minY, deckInset, accuracy: 1.5)
-        XCTAssertEqual(video.width, window.width - 2 * deckInset, accuracy: 3)
+        let area = CGRect(x: window.minX, y: window.minY + cornerRadius, width: window.width, height: window.midY - window.minY - cornerRadius)
+        XCTAssertEqual(video.maxY, area.maxY, accuracy: 2, "picture \(video) stops short of the middle \(window.midY)")
+        XCTAssertEqual(video.minY, area.minY, accuracy: 1.5, "picture \(video) does not start under the curved corners")
         XCTAssertEqual(video.midX, window.midX, accuracy: 1.5)
 
         let keyboard = app.buttons["Show Keyboard"].frame
@@ -80,6 +93,7 @@ final class StreamPoseUITests: PoseUITestCase {
     }
 
     func testLaptopInnerPictureStaysOutOfTheCornersOnTheRaisedHalf() throws {
+        app.launchArguments += ["-demo-shape", "fit"]
         try enter(angle: 1.8, portrait: true)
         snapshot("laptop-inner-16x9")
         assertPictureClearsTheCorners(video)
@@ -145,25 +159,22 @@ final class StreamPoseUITests: PoseUITestCase {
     }
 
     func testFlatInnerLandscapePictureStaysOutOfTheCornersNextToTheRailStrip() throws {
+        app.launchArguments += ["-demo-shape", "fit"]
         app.launchArguments += ["-demo-rail", "always"]
         try enter(angle: .pi, portrait: false)
         snapshot("flat-landscape-inner")
         XCTAssertGreaterThan(window.width, window.height)
-        XCTAssertGreaterThanOrEqual(video.minX, deckInset - 1)
-        XCTAssertGreaterThanOrEqual(video.minY, deckInset - 1)
-        XCTAssertLessThanOrEqual(video.maxY, window.maxY - deckInset + 1)
+        assertPictureClearsTheCorners(video)
         XCTAssertLessThanOrEqual(video.maxX, window.maxX - PoseUITestMetrics.railWidth + 1)
         let rail = app.buttons["Show Keyboard"].frame.union(app.buttons["Disconnect"].frame)
         XCTAssertFalse(rail.intersects(video), "rail \(rail) covered video \(video)")
     }
 
     func testFlatInnerLandscapeWithTheRailOffKeepsAllFourCornersClear() throws {
+        app.launchArguments += ["-demo-shape", "fit"]
         app.launchArguments += ["-demo-rail", "off"]
         try enter(angle: .pi, portrait: false)
-        XCTAssertGreaterThanOrEqual(video.minX, deckInset - 1)
-        XCTAssertGreaterThanOrEqual(video.minY, deckInset - 1)
-        XCTAssertLessThanOrEqual(video.maxX, window.maxX - deckInset + 1)
-        XCTAssertLessThanOrEqual(video.maxY, window.maxY - deckInset + 1)
+        assertPictureClearsTheCorners(video)
     }
 
     func testTheLeftEdgeSwipeStillLeavesTheStreamFromTheInsetFlatInnerPicture() throws {
@@ -201,6 +212,7 @@ final class StreamPoseUITests: PoseUITestCase {
     private let barHeight: CGFloat = 72
 
     func testOuterBigCornersOnTopPutTheBarOnTopAndTheVideoFillsTheRest() throws {
+        app.launchArguments += ["-demo-shape", "fit"]
         try enterOuterLandscape(.landscapeLeft)
         snapshot("outer-bar-top")
         let rail = railFrame
@@ -218,6 +230,7 @@ final class StreamPoseUITests: PoseUITestCase {
     }
 
     func testOuterBigCornersOnTheBottomPutTheBarOnTheBottomAndTheVideoFillsTheRest() throws {
+        app.launchArguments += ["-demo-shape", "fit"]
         try enterOuterLandscape(.landscapeRight)
         snapshot("outer-bar-bottom")
         let rail = railFrame
@@ -286,6 +299,7 @@ final class StreamPoseUITests: PoseUITestCase {
     }
 
     func testOuterBarStaysEmptyAndTheVideoDoesNotGrowWhenTheRailIsOff() throws {
+        app.launchArguments += ["-demo-shape", "fit"]
         app.launchArguments += ["-demo-rail", "off"]
         try enter(angle: 0, portrait: false)
         for (orientation, top) in [(UIDeviceOrientation.landscapeLeft, barHeight), (.landscapeRight, 0)] {
@@ -311,10 +325,18 @@ final class StreamPoseUITests: PoseUITestCase {
         videoCard.tap()
         XCTAssertFalse(app.buttons["Show Keyboard"].waitForExistence(timeout: 1), "a tap on the game brought the rail back")
         snapshot("tent-tucked")
+    }
+
+    func testTentOnFitTheScreenLeavesTheBarBlack() throws {
+        app.launchArguments += ["-demo-shape", "fit"]
+        try enter(angle: 0.5, portrait: false)
+        XCTAssertEqual(video.width, window.width, accuracy: 1, "tent runs edge to edge")
         XCTAssertEqual(video.height, window.height - barHeight, accuracy: 1.5, "tent leaves the bar black")
+        XCTAssertFalse(app.buttons["A"].exists)
     }
 
     func testRailOffShowsNoRailAndLeavesTheBarBlack() throws {
+        app.launchArguments += ["-demo-shape", "fit"]
         app.launchArguments += ["-demo-rail", "off"]
         try enter(angle: 0, portrait: false)
         XCTAssertFalse(app.buttons["Show Keyboard"].exists)
@@ -385,6 +407,7 @@ final class StreamPoseUITests: PoseUITestCase {
     }
 
     func testTentSwitcherShowsStatsAndKeyboardWhenBarIsRevealed() throws {
+        app.launchArguments += ["-demo-shape", "fit"]
         app.launchArguments += ["-demo-rail", "always"]
         try enter(angle: 0.5, portrait: false)
 
