@@ -1,40 +1,28 @@
 {
-  "fill-specializations": [
-    {
-      "value": {
-        "solid": "extended-srgb:0.12549,0.12941,0.14118,1.00000"
-      }
-    },
-    {
-      "appearance": "dark",
-      "value": {
-        "solid": "extended-srgb:0.07059,0.07451,0.07843,1.00000"
-      }
-    }
-  ],
+  "fill": {
+    "solid": "extended-srgb:0.10588,0.10196,0.09412,1.00000"
+  },
   "groups": [
     {
-      "name": "dpad",
+      "name": "glyph",
       "layers": [
         {
-          "name": "1-dpad",
-          "image-name": "1-dpad.svg",
-          "glass": true,
-          "fill-specializations": [
-            {
-              "appearance": "dark",
-              "value": {
-                "solid": "extended-srgb:0.85490,0.86275,0.87843,1.00000"
-              }
-            }
-          ]
+          "name": "2-sparkle",
+          "image-name": "2-sparkle.svg",
+          "glass": true
+        },
+        {
+          "name": "1-pad",
+          "image-name": "1-pad.svg",
+          "glass": true
         }
       ]
     }
   ],
   "supported-platforms": {
     "squares": [
-      "iOS"
+      "iOS",
+      "macOS"
     ]
   }
 }
