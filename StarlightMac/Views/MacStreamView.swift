@@ -132,9 +132,7 @@ struct MacStreamView: View {
     }
 
     private func videoAspect(_ active: MoonlightSession) -> CGFloat {
-        #if DEBUG
         if model.demoStream { return model.demoVideoAspect }
-        #endif
         let width = active.stats.width
         let height = active.stats.height
         return width > 0 && height > 0 ? CGFloat(width) / CGFloat(height) : 16.0 / 9.0
@@ -187,7 +185,6 @@ struct MacStreamView: View {
                             active.attach(displayLayer: layer)
                         }
 
-                        #if DEBUG
                         if model.demoStream {
                             GeometryReader { videoProxy in
                                 let drawn = MacStreamVideoFrame.drawnRect(
@@ -202,7 +199,6 @@ struct MacStreamView: View {
                             }
                             .clipped()
                         }
-                        #endif
 
                         MacStreamCaptureView(
                             controller: captureController,
@@ -321,13 +317,14 @@ struct MacStreamView: View {
                     }
                 )
 
-                #if DEBUG
                 if model.demoStream {
                     hasStarted = true
-                    activeSession.enterDemoStreaming()
+                    activeSession.enterDemoStreaming(
+                        width: Int(model.demoStreamPixels.width),
+                        height: Int(model.demoStreamPixels.height)
+                    )
                     captureController.isStreamActive = true
                 }
-                #endif
 
                 if !hasStarted {
                     hasStarted = true
@@ -673,7 +670,6 @@ private struct MacStreamHUDView: View {
     }
 }
 
-#if DEBUG
 private struct MacDemoVideoCard: View {
     var frame: CGImage?
 
@@ -708,4 +704,3 @@ private struct MacDemoVideoCard: View {
         }
     }
 }
-#endif

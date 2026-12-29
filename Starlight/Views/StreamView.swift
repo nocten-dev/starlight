@@ -367,9 +367,7 @@ struct StreamView: View {
     }
 
     private func videoAspect(_ session: MoonlightSession) -> CGFloat {
-        #if DEBUG
         if model.demoStream { return model.demoVideoAspect }
-        #endif
         let width = session.stats.width
         let height = session.stats.height
         return width > 0 && height > 0 ? CGFloat(width) / CGFloat(height) : 16.0 / 9.0
@@ -400,12 +398,10 @@ struct StreamView: View {
                 session.attach(displayLayer: layer)
             }
 
-            #if DEBUG
             if model.demoStream {
                 StreamDemoVideoCard(scalingMode: scaling, aspect: model.demoVideoAspect, frame: model.demoStreamFrame)
                     .allowsHitTesting(false)
             }
-            #endif
 
             TouchMouseInputView(
                 isEnabled: session.state == .streaming && !isEditingControls && session.backgroundMode == .foreground,
@@ -777,10 +773,10 @@ struct StreamView: View {
                 session = activeSession
                 if activeSession.state == .idle && !hasStarted {
                     hasStarted = true
-                    #if DEBUG
                     if model.demoStream {
                         railRevealedByTouch = model.demoRailRevealed
                         railTucked = model.demoRailTucked
+                        #if DEBUG
                         if model.demoRefused {
                             activeSession.enterDemoEnded(.serverError(code: 599, message: "MOONSHINE_SERVER_BUSY"))
                         } else if model.demoPortsBlocked {
@@ -788,7 +784,9 @@ struct StreamView: View {
                                 StreamError.from(terminationCode: ML_ERROR_NO_VIDEO_TRAFFIC),
                                 isRemoteOrTunnel: model.settings.networkMode == .remote
                             )
-                        } else {
+                        }
+                        #endif
+                        if activeSession.state == .idle {
                             activeSession.enterDemoStreaming(
                                 width: Int(model.demoStreamPixels.width),
                                 height: Int(model.demoStreamPixels.height)
@@ -798,7 +796,6 @@ struct StreamView: View {
                             }
                         }
                     }
-                    #endif
                     if !model.demoStream {
                         let sizes = streamSizes(in: proxy)
                         model.recordStreamScene(sizes.metrics)

@@ -388,9 +388,7 @@ struct TVStreamView: View {
         let newSession = MoonlightSession(httpClient: model.httpClient)
         session = newSession
         if model.demoMode || model.demoStream {
-            #if DEBUG
             newSession.enterDemoStreaming()
-            #endif
             return
         }
         startSession(newSession)
@@ -399,9 +397,7 @@ struct TVStreamView: View {
     private func restartConnection() {
         guard let session else { return }
         if model.demoMode || model.demoStream {
-            #if DEBUG
             session.enterDemoStreaming()
-            #endif
             return
         }
         startSession(session)

@@ -513,6 +513,9 @@ public final class AppModel {
               httpPort > 0 && httpPort <= 65535 else {
             throw StreamError.invalidAddress(rawAddress)
         }
+        if trimmed.lowercased() == "demo", activeStream == nil {
+            return enterDemoMode()
+        }
 
         let custom = customName?.trimmingCharacters(in: .whitespacesAndNewlines)
         let hasCustom = (custom?.isEmpty == false)
@@ -566,7 +569,10 @@ public final class AppModel {
             selectedHostID = hosts.first?.id
         }
         persistHosts(removedHostIDs: [host.id])
-        guard !demoMode else { return }
+        if demoMode {
+            if hosts.isEmpty { leaveDemoMode() }
+            return
+        }
         settingsStore.saveCachedApps(appsByHostID)
         settingsStore.saveHiddenApps(hiddenAppIDsByHostID)
         refreshShortcutParametersIfNeeded()
@@ -1045,8 +1051,8 @@ public final class AppModel {
     private func startSessionForExternalDisplay(_ context: ActiveStreamContext) {
         let session = ensureSession(for: context)
         guard session.state == .idle else { return }
-        #if DEBUG
         if demoStream {
+            #if DEBUG
             if demoRefused {
                 session.enterDemoEnded(.serverError(code: 599, message: "MOONSHINE_SERVER_BUSY"))
             } else if demoPortsBlocked {
@@ -1054,14 +1060,15 @@ public final class AppModel {
                     StreamError.from(terminationCode: ML_ERROR_NO_VIDEO_TRAFFIC),
                     isRemoteOrTunnel: settings.networkMode == .remote
                 )
-            } else {
+            }
+            #endif
+            if session.state == .idle {
                 let width = Int(externalDisplay?.pixelSize.width ?? demoStreamPixels.width)
                 let height = Int(externalDisplay?.pixelSize.height ?? demoStreamPixels.height)
                 session.enterDemoStreaming(width: width, height: height)
             }
             return
         }
-        #endif
         let nativeSize = externalDisplay?.pixelSize ?? scenePixelSize
         let supportsHDR = externalDisplay?.supportsHDR ?? displaySupportsHDR
         session.start(
@@ -1514,52 +1521,9 @@ public final class AppModel {
         "\(hostID.uuidString)-\(appID)"
     }
 
-    #if DEBUG
-    public func applyLaunchArguments(_ args: [String] = ProcessInfo.processInfo.arguments) {
-        guard let idx = args.firstIndex(of: "-ui-screenshot"), idx + 1 < args.count else {
-            return
-        }
-        let screen = args[idx + 1]
+    private func seedDemoHosts() {
         demoMode = true
         discovery.stop()
-        if let at = args.firstIndex(of: "-demo-aspect"), at + 1 < args.count {
-            let parts = args[at + 1].split(separator: ":").compactMap { Double($0) }
-            if parts.count == 2, parts[1] > 0 {
-                demoVideoAspect = CGFloat(parts[0] / parts[1])
-                demoStreamPixels = parts[0] >= 320
-                    ? CGSize(width: parts[0], height: parts[1])
-                    : CGSize(width: (1080 * parts[0] / parts[1]).rounded(), height: 1080)
-            }
-        }
-        if let at = args.firstIndex(of: "-demo-shape"), at + 1 < args.count,
-           let shape = VideoShape(rawValue: args[at + 1]) {
-            settings.shape = shape
-            settings.innerVideo.shape = shape
-        }
-        if let at = args.firstIndex(of: "-demo-scaling"), at + 1 < args.count,
-           let mode = VideoScalingMode(rawValue: args[at + 1]) {
-            settings.videoScaling = mode
-        }
-        if let at = args.firstIndex(of: "-demo-controls"), at + 1 < args.count,
-           let level = OnScreenControlsLevel(rawValue: args[at + 1]) {
-            settings.onScreenControls = level
-        }
-        demoRailRevealed = args.contains("-demo-rail-revealed")
-        demoRailTucked = args.contains("-demo-rail-tucked")
-        demoRefused = args.contains("-demo-refused")
-        demoPortsBlocked = args.contains("-demo-ports-blocked")
-        demoEditControls = args.contains("-demo-edit-controls")
-        if let at = args.firstIndex(of: "-demo-open-url"), at + 1 < args.count {
-            demoOpenURL = URL(string: args[at + 1])
-        }
-        if let at = args.firstIndex(of: "-demo-network"), at + 1 < args.count,
-           let mode = StreamNetworkMode(rawValue: args[at + 1]) {
-            settings.networkMode = mode
-        }
-        if let at = args.firstIndex(of: "-demo-rail"), at + 1 < args.count,
-           let mode = StreamRailMode(rawValue: args[at + 1]) {
-            settings.railMode = mode
-        }
 
         let workstation = Host(
             name: "Desk PC",
@@ -1600,7 +1564,7 @@ public final class AppModel {
 
         hosts = [workstation, livingRoom, studio]
         // open source games only, so store screenshots can show the library
-        appsByHostID[workstation.id] = [
+        appsByHostID = [workstation.id: [
             StreamApp(id: 101, title: "Veloren", isHDRSupported: true),
             StreamApp(id: 102, title: "Desktop", isHDRSupported: true),
             StreamApp(id: 103, title: "SuperTuxKart", isHDRSupported: false),
@@ -1611,7 +1575,80 @@ public final class AppModel {
             StreamApp(id: 108, title: "Xonotic", isHDRSupported: false),
             StreamApp(id: 109, title: "OpenTTD", isHDRSupported: true),
             StreamApp(id: 110, title: "Luanti", isHDRSupported: false)
-        ]
+        ]]
+        hiddenAppIDsByHostID = [:]
+        boxArtByKey = [:]
+    }
+
+    private func enterDemoMode() -> Host {
+        seedDemoHosts()
+        demoStream = true
+        selectedHostID = hosts[0].id
+        return hosts[0]
+    }
+
+    private func leaveDemoMode() {
+        demoMode = false
+        demoStream = false
+        settings = settingsStore.loadSettings()
+        hosts = settingsStore.loadHosts()
+        appsByHostID = settingsStore.loadCachedApps()
+        hiddenAppIDsByHostID = settingsStore.loadHiddenApps()
+        boxArtByKey = [:]
+        selectedHostID = hosts.first?.id
+        startDiscovery()
+        startCloudSync()
+        Task { await refreshAllHosts() }
+    }
+
+    #if DEBUG
+    public func applyLaunchArguments(_ args: [String] = ProcessInfo.processInfo.arguments) {
+        guard let idx = args.firstIndex(of: "-ui-screenshot"), idx + 1 < args.count else {
+            return
+        }
+        let screen = args[idx + 1]
+        seedDemoHosts()
+        let workstation = hosts[0]
+        let livingRoom = hosts[1]
+        if let at = args.firstIndex(of: "-demo-aspect"), at + 1 < args.count {
+            let parts = args[at + 1].split(separator: ":").compactMap { Double($0) }
+            if parts.count == 2, parts[1] > 0 {
+                demoVideoAspect = CGFloat(parts[0] / parts[1])
+                demoStreamPixels = parts[0] >= 320
+                    ? CGSize(width: parts[0], height: parts[1])
+                    : CGSize(width: (1080 * parts[0] / parts[1]).rounded(), height: 1080)
+            }
+        }
+        if let at = args.firstIndex(of: "-demo-shape"), at + 1 < args.count,
+           let shape = VideoShape(rawValue: args[at + 1]) {
+            settings.shape = shape
+            settings.innerVideo.shape = shape
+        }
+        if let at = args.firstIndex(of: "-demo-scaling"), at + 1 < args.count,
+           let mode = VideoScalingMode(rawValue: args[at + 1]) {
+            settings.videoScaling = mode
+        }
+        if let at = args.firstIndex(of: "-demo-controls"), at + 1 < args.count,
+           let level = OnScreenControlsLevel(rawValue: args[at + 1]) {
+            settings.onScreenControls = level
+        }
+        demoRailRevealed = args.contains("-demo-rail-revealed")
+        demoRailTucked = args.contains("-demo-rail-tucked")
+        demoRefused = args.contains("-demo-refused")
+        demoPortsBlocked = args.contains("-demo-ports-blocked")
+        demoEditControls = args.contains("-demo-edit-controls")
+        if let at = args.firstIndex(of: "-demo-open-url"), at + 1 < args.count {
+            demoOpenURL = URL(string: args[at + 1])
+        }
+        if let at = args.firstIndex(of: "-demo-network"), at + 1 < args.count,
+           let mode = StreamNetworkMode(rawValue: args[at + 1]) {
+            settings.networkMode = mode
+        }
+        if let at = args.firstIndex(of: "-demo-rail"), at + 1 < args.count,
+           let mode = StreamRailMode(rawValue: args[at + 1]) {
+            settings.railMode = mode
+        }
+
         demoListing = args.contains("-demo-listing")
         // cover art stays out of the repo: <dir>/<app id>.jpg and <dir>/stream.jpg
         if let at = args.firstIndex(of: "-demo-art"), at + 1 < args.count {

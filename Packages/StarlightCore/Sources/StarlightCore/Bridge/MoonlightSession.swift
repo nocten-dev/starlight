@@ -427,7 +427,6 @@ public final class MoonlightSession {
         }
     }
 
-    #if DEBUG
     public func enterDemoStreaming(width: Int = 0, height: Int = 0) {
         isDemoSession = true
         stats.width = width
@@ -446,6 +445,7 @@ public final class MoonlightSession {
         state = .streaming
     }
 
+    #if DEBUG
     public func enterDemoEnded(_ error: StreamError?, isRemoteOrTunnel: Bool = false) {
         isDemoSession = true
         self.isRemoteOrTunnel = isRemoteOrTunnel
@@ -540,6 +540,12 @@ public final class MoonlightSession {
     }
 
     public func restart(settings: StreamSettings, nativeSize: CGSize, safeAreaSize: CGSize?) {
+        if isDemoSession, state == .streaming {
+            let size = settings.dimensions(nativeSize: nativeSize, safeAreaSize: safeAreaSize ?? nativeSize)
+            stats.width = size.width
+            stats.height = size.height
+            return
+        }
         guard state == .streaming, let host, let app else { return }
         isStopping = true
         activeTask?.cancel()

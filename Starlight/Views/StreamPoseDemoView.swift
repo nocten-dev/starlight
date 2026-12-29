@@ -1,6 +1,6 @@
-#if DEBUG
 import SwiftUI
 
+#if DEBUG
 struct DebugOrientationMarker: View {
     var body: some View {
         Color(red: 1, green: 0, blue: 1)
@@ -33,6 +33,7 @@ struct StreamAuditProbe: View {
         .allowsHitTesting(false)
     }
 }
+#endif
 
 struct StreamDemoVideoCard: View {
     var scalingMode: VideoScalingMode = .fit
@@ -72,4 +73,3 @@ struct StreamDemoVideoCard: View {
         }
     }
 }
-#endif

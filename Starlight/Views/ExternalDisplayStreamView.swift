@@ -15,7 +15,6 @@ struct ExternalStreamDisplayView: View {
             }
             .ignoresSafeArea()
 
-            #if DEBUG
             if model.demoStream {
                 StreamDemoVideoCard(
                     scalingMode: model.settings.videoScaling,
@@ -24,7 +23,6 @@ struct ExternalStreamDisplayView: View {
                 )
                 .ignoresSafeArea()
             }
-            #endif
 
             VStack(alignment: .leading, spacing: 8) {
                 if model.settings.showStatsOverlay && session.state == .streaming {
