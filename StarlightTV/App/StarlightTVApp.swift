@@ -150,6 +150,23 @@ private struct TVRouteDialogsModifier: ViewModifier {
     func body(content: Content) -> some View {
         content
             .alert(
+                model.pendingRouteLaunch.map { "Start \($0.app.title) on \($0.host.name)?" } ?? "",
+                isPresented: Binding(
+                    get: { model.pendingRouteLaunch != nil },
+                    set: { if !$0 { model.pendingRouteLaunch = nil } }
+                ),
+                presenting: model.pendingRouteLaunch
+            ) { pending in
+                Button("Start \(pending.app.title)") {
+                    model.confirmPendingRouteLaunch()
+                }
+                Button("Cancel", role: .cancel) {
+                    model.pendingRouteLaunch = nil
+                }
+            } message: { _ in
+                Text("A link opened Starlight and asked to start this stream.")
+            }
+            .alert(
                 model.pendingRouteSwitch.map { "Quit \($0.runningTitle) and start \($0.app.title)?" } ?? "",
                 isPresented: Binding(
                     get: { model.pendingRouteSwitch != nil },

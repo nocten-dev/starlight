@@ -160,6 +160,34 @@ final class StarlightRouteTests: XCTestCase {
         XCTAssertEqual(model.pendingStreamReplacement?.targetApp.id, 102)
     }
 
+    func testLinkRoutesAskBeforeStartingAStream() async throws {
+        let suite = "com.patrickhere.starlight.routes.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let store = SettingsStore(defaults: defaults)
+        let window = UUID()
+        let host = Host(name: "Desk PC", address: "10.0.0.10", isPaired: true, currentGameId: 0, state: .online)
+        store.saveHosts([host])
+        store.saveCachedApps([host.id: [StreamApp(id: 101, title: "Steam")]])
+
+        let model = AppModel(settingsStore: store)
+        model.registerWindow(window)
+
+        let outcome = await model.handleRoute(
+            .startStream(hostQuery: "Desk PC", appQuery: "Steam"),
+            fromWindowID: window,
+            confirmLaunch: true
+        )
+        XCTAssertEqual(outcome, .promptedLaunch(hostID: host.id, appID: 101))
+        XCTAssertNil(model.activeStream)
+        XCTAssertEqual(model.pendingRouteLaunch?.app.id, 101)
+
+        model.confirmPendingRouteLaunch()
+        XCTAssertNil(model.pendingRouteLaunch)
+        XCTAssertEqual(model.activeStream?.app.id, 101)
+    }
+
     func testIntentCatalogLooksUpHostsAndAppsByIDAndNameAndFiltersHidden() {
         let desk = Host(name: "Desk PC", address: "10.0.0.10", isPaired: true)
         let lounge = Host(name: "Living Room", address: "10.0.0.20", isPaired: false)

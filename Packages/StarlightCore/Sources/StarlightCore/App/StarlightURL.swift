@@ -30,6 +30,7 @@ public enum StarlightURLError: Error, Equatable, Sendable {
 public enum StarlightRouteOutcome: Equatable, Sendable {
     case openedHost(UUID)
     case startedStream(hostID: UUID, appID: Int)
+    case promptedLaunch(hostID: UUID, appID: Int)
     case promptedSwitch(hostID: UUID, runningTitle: String, targetAppID: Int)
     case promptedReplaceStream(currentHostName: String, currentAppTitle: String, targetHostID: UUID, targetAppID: Int)
     case notPaired(hostName: String)
