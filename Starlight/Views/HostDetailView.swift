@@ -329,6 +329,7 @@ struct HostDetailView: View {
         return model.activeStream == nil
             && model.pendingSwitch == nil
             && model.pendingStreamReplacement == nil
+            && model.pendingRouteLaunch == nil
             && model.bannerError == nil
             && model.pairingTargetHost == nil
             && model.hostPendingRename == nil
