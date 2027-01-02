@@ -120,4 +120,15 @@ final class VideoColorRangePolicyTests: XCTestCase {
         )
         XCTAssertNil(VideoColorRangePolicy.bitstreamFullRange(from: try XCTUnwrap(unspecifiedDesc)))
     }
+
+    func testHostHDRSignalIgnoredForSDRRequestOrEightBitStream() {
+        let main10 = Int32(VIDEO_FORMAT_H265_MAIN10)
+        let main8 = Int32(VIDEO_FORMAT_H265)
+        XCTAssertTrue(VideoColorRangePolicy.effectiveHDR(hostSignalsHDR: true, clientRequestedHDR: true, videoFormat: main10))
+        XCTAssertFalse(VideoColorRangePolicy.effectiveHDR(hostSignalsHDR: true, clientRequestedHDR: false, videoFormat: main10))
+        XCTAssertFalse(VideoColorRangePolicy.effectiveHDR(hostSignalsHDR: true, clientRequestedHDR: true, videoFormat: main8))
+        XCTAssertFalse(VideoColorRangePolicy.effectiveHDR(hostSignalsHDR: true, clientRequestedHDR: false, videoFormat: Int32(VIDEO_FORMAT_H264)))
+        XCTAssertFalse(VideoColorRangePolicy.effectiveHDR(hostSignalsHDR: false, clientRequestedHDR: true, videoFormat: main10))
+        XCTAssertTrue(VideoColorRangePolicy.effectiveHDR(hostSignalsHDR: true, clientRequestedHDR: true, videoFormat: Int32(VIDEO_FORMAT_AV1_MAIN10)))
+    }
 }

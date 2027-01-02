@@ -64,6 +64,12 @@ public enum VideoColorRangePolicy {
         }
     }
 
+    /// Hosts can report an HDR session while encoding 8-bit Rec.709 (Moonshine with
+    /// `hdr = true` answering an SDR request), and tagging that as PQ renders it black.
+    public static func effectiveHDR(hostSignalsHDR: Bool, clientRequestedHDR: Bool, videoFormat: Int32) -> Bool {
+        hostSignalsHDR && clientRequestedHDR && (videoFormat & Int32(VIDEO_FORMAT_MASK_10BIT)) != 0
+    }
+
     public static func colorProfile(isHDR: Bool) -> VideoColorProfile {
         isHDR ? .hdrRec2020PQ : .sdrRec709
     }

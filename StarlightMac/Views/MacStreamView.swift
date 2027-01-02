@@ -331,9 +331,14 @@ struct MacStreamView: View {
                     let metrics = activeWindowMetrics(proxy: proxy).metrics
                     let sizes = model.streamSizes(for: metrics)
                     model.recordStreamScene(metrics)
-                    let supportsHDR = displayCapabilities.safeArea.screenFrame.width > 0
-                        ? displayCapabilities.supportsHDR
-                        : model.displaySupportsHDR
+                    let supportsHDR: Bool
+                    if let screen = hostWindow?.screen {
+                        supportsHDR = MacDisplayCapabilities.from(screen: screen).supportsHDR
+                    } else if displayCapabilities.safeArea.screenFrame.width > 0 {
+                        supportsHDR = displayCapabilities.supportsHDR
+                    } else {
+                        supportsHDR = model.displaySupportsHDR
+                    }
                     activeSession.start(
                         host: context.host,
                         app: context.app,
