@@ -452,7 +452,7 @@ public final class AVAudioEngineOpusBackend: AudioOutputBackend, @unchecked Send
         }
 
         if let data, !data.isEmpty {
-            guard decodePacketLocked(
+            guard Self.decodePacket(
                 converter: converter,
                 packet: data,
                 frameCount: frameCount,
@@ -546,7 +546,7 @@ public final class AVAudioEngineOpusBackend: AudioOutputBackend, @unchecked Send
         )
     }
 
-    private func decodePacketLocked(
+    public static func decodePacket(
         converter: AudioConverterRef,
         packet: Data,
         frameCount: AVAudioFrameCount,
@@ -584,6 +584,10 @@ public final class AVAudioEngineOpusBackend: AudioOutputBackend, @unchecked Send
     }
 }
 
+/// Zero packets with noErr means end of stream, which silences the converter for good.
+/// Any error status means "nothing more right now" and keeps it usable for the next packet.
+private let opusInputDrained: OSStatus = 0x6472_6E64 // 'drnd'
+
 private func opusConverterInputProc(
     inAudioConverter: AudioConverterRef,
     ioNumberDataPackets: UnsafeMutablePointer<UInt32>,
@@ -599,7 +603,7 @@ private func opusConverterInputProc(
     let box = Unmanaged<OpusInputPacketBox>.fromOpaque(inUserData).takeUnretainedValue()
     if box.consumed {
         ioNumberDataPackets.pointee = 0
-        return noErr
+        return opusInputDrained
     }
     box.consumed = true
 
