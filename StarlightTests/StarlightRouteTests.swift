@@ -160,6 +160,7 @@ final class StarlightRouteTests: XCTestCase {
         XCTAssertEqual(model.pendingStreamReplacement?.targetApp.id, 102)
     }
 
+    @MainActor
     func testLinkRoutesAskBeforeStartingAStream() async throws {
         let suite = "com.patrickhere.starlight.routes.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!

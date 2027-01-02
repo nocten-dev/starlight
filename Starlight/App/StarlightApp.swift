@@ -204,24 +204,7 @@ private struct RootContentView: View {
         } message: { pending in
             Text("Starlight runs one stream at a time. Ending \(pending.current.appTitle) on \(pending.current.hostName) disconnects that window without quitting the app on the PC.")
         }
-        .confirmationDialog(
-            model.pendingRouteLaunch.map { "Start \($0.app.title) on \($0.host.name)?" } ?? "",
-            isPresented: Binding(
-                get: { isModalWindow && model.pendingRouteLaunch != nil },
-                set: { if !$0 { model.pendingRouteLaunch = nil } }
-            ),
-            titleVisibility: .visible,
-            presenting: model.pendingRouteLaunch
-        ) { pending in
-            Button("Start \(pending.app.title)") {
-                model.confirmPendingRouteLaunch()
-            }
-            Button("Cancel", role: .cancel) {
-                model.pendingRouteLaunch = nil
-            }
-        } message: { _ in
-            Text("A link opened Starlight and asked to start this stream.")
-        }
+        .modifier(RouteLaunchDialog(model: model, isModalWindow: isModalWindow))
         .alert(
             model.bannerError?.title ?? "Error",
             isPresented: Binding(
@@ -362,6 +345,34 @@ private struct RootContentView: View {
             }
             #endif
         }
+    }
+}
+
+// Kept out of RootContentView.body, which is at the type checker's limit.
+private struct RouteLaunchDialog: ViewModifier {
+    let model: AppModel
+    let isModalWindow: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .confirmationDialog(
+                model.pendingRouteLaunch.map { "Start \($0.app.title) on \($0.host.name)?" } ?? "",
+                isPresented: Binding(
+                    get: { isModalWindow && model.pendingRouteLaunch != nil },
+                    set: { if !$0 { model.pendingRouteLaunch = nil } }
+                ),
+                titleVisibility: .visible,
+                presenting: model.pendingRouteLaunch
+            ) { pending in
+                Button("Start \(pending.app.title)") {
+                    model.confirmPendingRouteLaunch()
+                }
+                Button("Cancel", role: .cancel) {
+                    model.pendingRouteLaunch = nil
+                }
+            } message: { _ in
+                Text("A link opened Starlight and asked to start this stream.")
+            }
     }
 }
 
