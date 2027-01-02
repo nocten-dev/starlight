@@ -281,7 +281,8 @@ public final class VideoDecoder: @unchecked Sendable {
             prepared = result.1
             oldSessionToInvalidate = nil
         } else {
-            var pictureNALUs: [Data] = []
+            // Picture data arrives one buffer per packet, so a NALU can span many buffers.
+            var pictureData = Data(capacity: max(0, Int(du.fullLength)))
             var newParamSets: [Int32: Data] = [:]
 
             var current = du.bufferList
@@ -289,18 +290,18 @@ public final class VideoDecoder: @unchecked Sendable {
                 let entry = entryPtr.pointee
                 if entry.length > 0, let rawData = entry.data {
                     let data = Data(bytes: rawData, count: Int(entry.length))
-                    let nalus = Self.splitAnnexBNALUs(data)
                     switch entry.bufferType {
                     case BUFFER_TYPE_VPS, BUFFER_TYPE_SPS, BUFFER_TYPE_PPS:
-                        if let nalu = nalus.first, !nalu.isEmpty {
+                        if let nalu = Self.splitAnnexBNALUs(data).first, !nalu.isEmpty {
                             newParamSets[entry.bufferType] = nalu
                         }
                     default:
-                        pictureNALUs.append(contentsOf: nalus)
+                        pictureData.append(data)
                     }
                 }
                 current = entry.next
             }
+            let pictureNALUs = Self.splitAnnexBNALUs(pictureData)
 
             let result = lock.withLock { () -> (Int32?, (Data, CMVideoFormatDescription, VTDecompressionSession, UInt32)?, VTDecompressionSession?) in
                 receivedFrameCount += 1
