@@ -151,19 +151,18 @@ public final class VideoDecoder: @unchecked Sendable {
     }
 
     public func setHDRMode(enabled hostEnabled: Bool) {
-        let enabled = lock.withLock {
-            VideoColorRangePolicy.effectiveHDR(
-                hostSignalsHDR: hostEnabled,
-                clientRequestedHDR: hdrRequested,
-                videoFormat: videoFormat
-            )
-        }
         var meta = SS_HDR_METADATA()
-        let hasMetadata = enabled && LiGetHdrMetadata(&meta)
-        let newMDCV = hasMetadata ? HDRMetadataPacker.masteringDisplayColorVolume(from: meta) : nil
-        let newCLL = hasMetadata ? HDRMetadataPacker.contentLightLevelInfo(from: meta) : nil
+        let hasHostMetadata = hostEnabled && LiGetHdrMetadata(&meta)
 
         lock.lock()
+        let enabled = VideoColorRangePolicy.effectiveHDR(
+            hostSignalsHDR: hostEnabled,
+            clientRequestedHDR: hdrRequested,
+            videoFormat: videoFormat
+        )
+        let hasMetadata = enabled && hasHostMetadata
+        let newMDCV = hasMetadata ? HDRMetadataPacker.masteringDisplayColorVolume(from: meta) : nil
+        let newCLL = hasMetadata ? HDRMetadataPacker.contentLightLevelInfo(from: meta) : nil
         let changed = (hdrEnabled != enabled) ||
             (masteringDisplayColorVolume != newMDCV) ||
             (contentLightLevelInfo != newCLL)
@@ -213,6 +212,7 @@ public final class VideoDecoder: @unchecked Sendable {
             return previous
         }
         Self.invalidateSessionUnlocked(oldSession)
+        setHDRMode(enabled: LiGetCurrentHostDisplayHdrMode())
         return 0
     }
 
