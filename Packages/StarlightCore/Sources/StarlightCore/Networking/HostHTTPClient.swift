@@ -40,6 +40,19 @@ public final class NWHostTransport: HostTransport, Sendable {
     }
 }
 
+enum HostTLSFailurePolicy {
+    // only a certificate the pin or the host refused means the pairing is gone;
+    // aborted or reset handshakes are network trouble
+    static func isCertificateRejection(_ status: OSStatus) -> Bool {
+        [
+            errSSLXCertChainInvalid, errSSLBadCert, errSSLUnknownRootCert, errSSLNoRootCert,
+            errSSLCertExpired, errSSLCertNotYetValid, errSSLPeerBadCert, errSSLPeerUnsupportedCert,
+            errSSLPeerCertRevoked, errSSLPeerCertExpired, errSSLPeerCertUnknown, errSSLPeerUnknownCA,
+            errSSLPeerAccessDenied, errSSLHostNameMismatch
+        ].contains(status)
+    }
+}
+
 private enum SingleShotNWHTTPClient {
     private static let maxConnectTimeoutSeconds: Double = 15
 
@@ -98,7 +111,8 @@ private enum SingleShotNWHTTPClient {
             }
 
             func mapped(_ error: NWError) -> StreamError {
-                if overTLS, case .tls = error {
+                if overTLS, case .tls(let status) = error,
+                   HostTLSFailurePolicy.isCertificateRejection(status) {
                     return .notPaired(hostName: hostName)
                 }
                 return .hostOffline(hostName: hostName)
@@ -157,6 +171,9 @@ private enum SingleShotNWHTTPClient {
                     if let chunk, !chunk.isEmpty {
                         buffer.append(chunk)
                     }
+                    if buffer.count > SingleShotNWHTTPClient.maxResponseBytes {
+                        return .complete(.failure(StreamError.invalidResponse("http response too large")))
+                    }
 
                     if headerEndIndex == nil, let sepRange = buffer.range(of: Data("\r\n\r\n".utf8)) {
                         let headerData = buffer[..<sepRange.lowerBound]
@@ -172,7 +189,8 @@ private enum SingleShotNWHTTPClient {
                     if let bodyStart = headerEndIndex {
                         let bodySlice = Data(buffer[bodyStart...])
                         if isChunked {
-                            if let decoded = SingleShotNWHTTPClient.decodeChunked(bodySlice) {
+                            if isComplete || bodySlice.suffix(5).elementsEqual(Data("0\r\n\r\n".utf8)),
+                               let decoded = SingleShotNWHTTPClient.decodeChunked(bodySlice) {
                                 return .complete(.success((statusCode, decoded)))
                             }
                         } else if let expected = contentLength, bodySlice.count >= expected {
@@ -284,6 +302,8 @@ private enum SingleShotNWHTTPClient {
             state.cancelFromCaller()
         }
     }
+
+    static let maxResponseBytes = 32 * 1024 * 1024
 
     private static func tlsParameters(pinnedServerCertDER: Data?, clientIdentity: SecIdentity?) -> NWParameters {
         let tls = NWProtocolTLS.Options()

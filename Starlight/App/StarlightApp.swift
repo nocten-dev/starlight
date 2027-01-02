@@ -204,6 +204,24 @@ private struct RootContentView: View {
         } message: { pending in
             Text("Starlight runs one stream at a time. Ending \(pending.current.appTitle) on \(pending.current.hostName) disconnects that window without quitting the app on the PC.")
         }
+        .confirmationDialog(
+            model.pendingRouteLaunch.map { "Start \($0.app.title) on \($0.host.name)?" } ?? "",
+            isPresented: Binding(
+                get: { isModalWindow && model.pendingRouteLaunch != nil },
+                set: { if !$0 { model.pendingRouteLaunch = nil } }
+            ),
+            titleVisibility: .visible,
+            presenting: model.pendingRouteLaunch
+        ) { pending in
+            Button("Start \(pending.app.title)") {
+                model.confirmPendingRouteLaunch()
+            }
+            Button("Cancel", role: .cancel) {
+                model.pendingRouteLaunch = nil
+            }
+        } message: { _ in
+            Text("A link opened Starlight and asked to start this stream.")
+        }
         .alert(
             model.bannerError?.title ?? "Error",
             isPresented: Binding(
@@ -339,7 +357,7 @@ private struct RootContentView: View {
             if let demoURL = model.consumeDemoOpenURL() {
                 Task { @MainActor in
                     try? await Task.sleep(for: .milliseconds(450))
-                    await model.handleOpenURL(demoURL, fromWindowID: windowID)
+                    await model.handleOpenURL(demoURL, fromWindowID: windowID, confirmLaunch: false)
                 }
             }
             #endif

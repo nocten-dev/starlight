@@ -52,6 +52,19 @@ public struct PendingStreamReplacement: Identifiable, Equatable {
     }
 }
 
+public struct PendingRouteLaunch: Identifiable, Equatable {
+    public let id = UUID()
+    public let host: Host
+    public let app: StreamApp
+    public let windowID: UUID?
+
+    public init(host: Host, app: StreamApp, windowID: UUID? = nil) {
+        self.host = host
+        self.app = app
+        self.windowID = windowID
+    }
+}
+
 public struct PendingRouteSwitch: Identifiable, Equatable {
     public let id = UUID()
     public let host: Host
@@ -125,6 +138,7 @@ public final class AppModel {
     public var pendingSwitch: PendingAppSwitch?
     public var pendingStreamReplacement: PendingStreamReplacement?
     public var pendingRouteSwitch: PendingRouteSwitch?
+    public var pendingRouteLaunch: PendingRouteLaunch?
     public var pendingRouteReplacement: PendingRouteReplacement?
     public var bannerError: StreamError?
     public var statusNotice: String?
@@ -642,10 +656,13 @@ public final class AppModel {
             let useHTTPS = host.isPaired && (host.serverCertPEM?.isEmpty == false)
             let resolved = try await httpClient.fetchServerInfoResolved(host: host, useHTTPS: useHTTPS)
             guard !Task.isCancelled, !demoMode else { return }
-            host.apply(serverInfo: resolved.info, authenticatedOverHTTPS: useHTTPS)
+            // apply to the current entry so a rename or pairing that landed during the request survives
             if let index = hosts.firstIndex(where: { $0.id == hostID }) {
-                hosts[index] = host
+                hosts[index].apply(serverInfo: resolved.info, authenticatedOverHTTPS: useHTTPS)
+                host = hosts[index]
                 persistHosts()
+            } else {
+                host.apply(serverInfo: resolved.info, authenticatedOverHTTPS: useHTTPS)
             }
             if host.isPaired {
                 await loadApps(for: host)
@@ -663,16 +680,15 @@ public final class AppModel {
                 do {
                     let resolved = try await httpClient.fetchServerInfoResolved(host: host, useHTTPS: false)
                     guard !Task.isCancelled, !demoMode else { return }
-                    host.apply(serverInfo: resolved.info, authenticatedOverHTTPS: false)
                     // a timeout or a dropped handshake over https says nothing about the pairing,
                     // only a host turning the client away does
-                    if Self.hostRejectedClient(error) {
-                        host.isPaired = false
-                        host.pairedWithClientUniqueId = nil
-                        host.pairedWithClientCert = nil
-                    }
                     if let index = hosts.firstIndex(where: { $0.id == hostID }) {
-                        hosts[index] = host
+                        hosts[index].apply(serverInfo: resolved.info, authenticatedOverHTTPS: false)
+                        if Self.hostRejectedClient(error), hosts[index].serverCertPEM == host.serverCertPEM {
+                            hosts[index].isPaired = false
+                            hosts[index].pairedWithClientUniqueId = nil
+                            hosts[index].pairedWithClientCert = nil
+                        }
                         persistHosts()
                     }
                     await refreshExternalAddressIfNeeded(
@@ -1147,7 +1163,11 @@ public final class AppModel {
 #if os(iOS)
     /// Shared entry point for starlight:// URLs and App Intents so both routes stay identical to a tap.
     @discardableResult
-    public func handleRoute(_ route: StarlightRoute, fromWindowID: UUID? = nil) async -> StarlightRouteOutcome {
+    public func handleRoute(
+        _ route: StarlightRoute,
+        fromWindowID: UUID? = nil,
+        confirmLaunch: Bool = false
+    ) async -> StarlightRouteOutcome {
         let targetWindow = fromWindowID ?? activeWindowID
         switch route {
         case .openHost(let hostQuery):
@@ -1212,6 +1232,11 @@ public final class AppModel {
 
             switch RunningSessionPolicy.decision(host: host, app: app, apps: apps) {
             case .launch, .resume:
+                if confirmLaunch {
+                    modalWindowID = targetWindow
+                    pendingRouteLaunch = PendingRouteLaunch(host: host, app: app, windowID: targetWindow)
+                    return .promptedLaunch(hostID: host.id, appID: app.id)
+                }
                 launchOrResume(host: host, app: app, fromWindowID: targetWindow)
                 return .startedStream(hostID: host.id, appID: app.id)
             case .switchApps(let runningTitle):
@@ -1221,10 +1246,10 @@ public final class AppModel {
         }
     }
 
-    public func handleOpenURL(_ url: URL, fromWindowID: UUID? = nil) async {
+    public func handleOpenURL(_ url: URL, fromWindowID: UUID? = nil, confirmLaunch: Bool = true) async {
         switch StarlightURLParser.parse(url) {
         case .success(let route):
-            _ = await handleRoute(route, fromWindowID: fromWindowID)
+            _ = await handleRoute(route, fromWindowID: fromWindowID, confirmLaunch: confirmLaunch)
         case .failure(let error):
             modalWindowID = fromWindowID ?? activeWindowID
             statusNotice = error.userMessage
@@ -1253,7 +1278,7 @@ public final class AppModel {
     public func handleOpenURL(_ url: URL) async -> StarlightRouteOutcome? {
         switch StarlightURLParser.parse(url) {
         case .success(let route):
-            return await handleRoute(route)
+            return await handleRoute(route, confirmLaunch: true)
         case .failure(let error):
             statusNotice = error.userMessage
             return nil
@@ -1261,7 +1286,7 @@ public final class AppModel {
     }
 
     @discardableResult
-    public func handleRoute(_ route: StarlightRoute) async -> StarlightRouteOutcome {
+    public func handleRoute(_ route: StarlightRoute, confirmLaunch: Bool = false) async -> StarlightRouteOutcome {
         switch route {
         case .openHost(let hostQuery):
             guard let host = StarlightRouteResolver.findHost(matching: hostQuery, in: hosts) else {
@@ -1344,6 +1369,10 @@ public final class AppModel {
                 return .promptedSwitch(hostID: latestHost.id, runningTitle: runningTitle, targetAppID: app.id)
             }
 
+            if confirmLaunch {
+                pendingRouteLaunch = PendingRouteLaunch(host: latestHost, app: app)
+                return .promptedLaunch(hostID: latestHost.id, appID: app.id)
+            }
             launchOrResume(host: latestHost, app: app)
             return .startedStream(hostID: latestHost.id, appID: app.id)
         }
@@ -1407,6 +1436,14 @@ public final class AppModel {
         }
         persistHosts()
         refreshShortcutParametersIfNeeded()
+    }
+
+    // links from other apps and web pages only open a stream after the user agrees
+    public func confirmPendingRouteLaunch() {
+        guard let pending = pendingRouteLaunch else { return }
+        pendingRouteLaunch = nil
+        let host = hosts.first(where: { $0.id == pending.host.id }) ?? pending.host
+        launchOrResume(host: host, app: pending.app, fromWindowID: pending.windowID)
     }
 
     public func confirmPendingRouteSwitch() async {

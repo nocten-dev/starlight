@@ -1,3 +1,4 @@
+import Security
 import XCTest
 @testable import StarlightCore
 
@@ -73,5 +74,16 @@ final class StreamBlockedPortsTests: XCTestCase {
         XCTAssertEqual(noFrame.title, "Stream Ended")
         XCTAssertTrue(noFrame.blockedPorts.isEmpty)
         XCTAssertNil(noFrame.portHint(isRemoteOrTunnel: true))
+    }
+}
+
+final class HostTLSFailurePolicyTests: XCTestCase {
+    func testOnlyCertificateRejectionsCountAsUnpaired() {
+        XCTAssertTrue(HostTLSFailurePolicy.isCertificateRejection(errSSLBadCert))
+        XCTAssertTrue(HostTLSFailurePolicy.isCertificateRejection(errSSLXCertChainInvalid))
+        XCTAssertTrue(HostTLSFailurePolicy.isCertificateRejection(errSSLPeerUnknownCA))
+        XCTAssertFalse(HostTLSFailurePolicy.isCertificateRejection(errSSLClosedAbort))
+        XCTAssertFalse(HostTLSFailurePolicy.isCertificateRejection(errSSLClosedNoNotify))
+        XCTAssertFalse(HostTLSFailurePolicy.isCertificateRejection(errSSLProtocol))
     }
 }
