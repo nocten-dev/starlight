@@ -64,6 +64,7 @@ public final class VideoDecoder: @unchecked Sendable {
     private var timebaseAligned = false
 
     private var hdrEnabled = false
+    private var hdrRequested = false
     private var masteringDisplayColorVolume: Data?
     private var contentLightLevelInfo: Data?
 
@@ -143,7 +144,20 @@ public final class VideoDecoder: @unchecked Sendable {
         }
     }
 
-    public func setHDRMode(enabled: Bool) {
+    public func setHDRRequested(_ requested: Bool) {
+        lock.withLock {
+            hdrRequested = requested
+        }
+    }
+
+    public func setHDRMode(enabled hostEnabled: Bool) {
+        let enabled = lock.withLock {
+            VideoColorRangePolicy.effectiveHDR(
+                hostSignalsHDR: hostEnabled,
+                clientRequestedHDR: hdrRequested,
+                videoFormat: videoFormat
+            )
+        }
         var meta = SS_HDR_METADATA()
         let hasMetadata = enabled && LiGetHdrMetadata(&meta)
         let newMDCV = hasMetadata ? HDRMetadataPacker.masteringDisplayColorVolume(from: meta) : nil
@@ -557,7 +571,7 @@ public final class VideoDecoder: @unchecked Sendable {
     private func installFormatDescriptionAndSessionLocked(_ formatDesc: CMVideoFormatDescription) -> (Bool, VTDecompressionSession?) {
         formatDescription = formatDesc
 
-        let is10Bit = (videoFormat & VIDEO_FORMAT_MASK_10BIT) != 0 || hdrEnabled
+        let is10Bit = (videoFormat & VIDEO_FORMAT_MASK_10BIT) != 0
         let isFullRange = VideoColorRangePolicy.effectiveFullRange(
             bitstreamFullRange: VideoColorRangePolicy.bitstreamFullRange(from: formatDesc),
             requestedFullRange: requestedFullRange
