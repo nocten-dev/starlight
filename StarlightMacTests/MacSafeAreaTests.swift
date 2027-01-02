@@ -156,6 +156,23 @@ final class MacSafeAreaTests: XCTestCase {
         XCTAssertEqual(MacStreamSafeAreaLayout.topInset(shape: .widescreen, isFullScreen: true, windowSafeAreaInsets: notch), 0)
     }
 
+    func testWindowedStreamStartsBelowTheTitleBar() {
+        for shape in [VideoShape.fit, .whole, .widescreen] {
+            XCTAssertEqual(
+                MacStreamSafeAreaLayout.topInset(shape: shape, isFullScreen: false, windowSafeAreaInsets: NSEdgeInsets(), titleBarHeight: 32),
+                32
+            )
+        }
+        XCTAssertEqual(
+            MacStreamSafeAreaLayout.topInset(shape: .whole, isFullScreen: true, windowSafeAreaInsets: NSEdgeInsets(), titleBarHeight: 32),
+            0
+        )
+        XCTAssertEqual(
+            CGRect(x: 100, y: 50, width: 1280, height: 752).belowTitleBar(32),
+            CGRect(x: 100, y: 50, width: 1280, height: 720)
+        )
+    }
+
     @MainActor
     func testAppModelStreamSizesUsesBelowNotchSafeAreaOnNotchedMac() {
         let suite = "StarlightMacSafeAreaTests.\(UUID().uuidString)"

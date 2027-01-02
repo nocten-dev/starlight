@@ -48,6 +48,12 @@ private final class RecordingInputSink: MacInputEventSink, @unchecked Sendable {
     func sendScroll(vertical: Int16, horizontal: Int16) {
         scrolls.append((vertical, horizontal))
     }
+
+    var texts: [String] = []
+
+    func sendText(_ text: String) {
+        texts.append(text)
+    }
 }
 
 @MainActor
@@ -63,6 +69,12 @@ private final class RecordingCursorDriver: MacCursorCaptureDriver {
 
     func release() {
         releaseCount += 1
+    }
+
+    var isPointerHidden = false
+
+    func setPointerHidden(_ hidden: Bool) {
+        isPointerHidden = hidden
     }
 }
 
@@ -192,6 +204,8 @@ final class MacInputCaptureTests: XCTestCase {
         XCTAssertEqual(sink.keys[1], .init(vk: 0x5B, action: CChar(KEY_ACTION_DOWN), modifiers: CChar(MODIFIER_META | MODIFIER_EXTENDED)))
 
         XCTAssertTrue(controller.handleFlagsChanged(keyCode: 0x38, modifierFlags: [.control, .option, .shift]))
+        XCTAssertTrue(controller.isCaptured)
+        XCTAssertTrue(controller.handleFlagsChanged(keyCode: 0x38, modifierFlags: [.control, .option]))
         XCTAssertFalse(controller.isCaptured)
         XCTAssertEqual(cursor.releaseCount, 1)
 
@@ -328,6 +342,8 @@ final class MacInputCaptureTests: XCTestCase {
         XCTAssertTrue(controller.handleMouseMoved(deltaX: 10, deltaY: -5))
 
         XCTAssertTrue(controller.handleFlagsChanged(keyCode: 0x38, modifierFlags: [.control, .option, .shift]))
+        XCTAssertTrue(controller.isCaptured)
+        XCTAssertTrue(controller.handleFlagsChanged(keyCode: 0x38, modifierFlags: [.control, .option]))
         XCTAssertFalse(controller.isCaptured)
         XCTAssertEqual(controller.pointerMode(), .absolute)
 

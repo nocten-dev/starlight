@@ -271,6 +271,17 @@ struct MacSettingsView: View {
                 Toggle("Optimize Game Settings", isOn: $draft.optimizeGameSettings)
                 Toggle("Show Performance Stats", isOn: $draft.showStatsOverlay)
                 Toggle("Open streams in a new window", isOn: $draft.openStreamInNewWindow)
+                Picker("Stream Controls", selection: $draft.railMode) {
+                    ForEach(StreamRailMode.allCases) { mode in
+                        Text(mode.title).tag(mode)
+                    }
+                }
+            }
+
+            Section("Keyboard Shortcuts While Streaming") {
+                ForEach(MacStreamShortcut.allCases) { shortcut in
+                    LabeledContent(shortcut.title, value: shortcut.keysLabel)
+                }
             }
         }
         .formStyle(.grouped)

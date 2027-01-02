@@ -7,12 +7,16 @@ struct MacStreamCaptureView: NSViewRepresentable {
     let controller: MacInputCaptureController
     let videoSize: CGSize
     var scalingMode: VideoScalingMode = .fit
+    var onShortcut: (MacStreamShortcut) -> Void = { _ in }
+    var onGrab: () -> Void = {}
 
     func makeNSView(context: Context) -> MacInputCaptureHostView {
         let view = MacInputCaptureHostView(frame: .zero)
         view.controller = controller
         view.videoSize = videoSize
         view.scalingMode = scalingMode
+        view.onShortcut = onShortcut
+        view.onGrab = onGrab
         return view
     }
 
@@ -20,6 +24,8 @@ struct MacStreamCaptureView: NSViewRepresentable {
         nsView.controller = controller
         nsView.videoSize = videoSize
         nsView.scalingMode = scalingMode
+        nsView.onShortcut = onShortcut
+        nsView.onGrab = onGrab
     }
 
     static func dismantleNSView(_ nsView: MacInputCaptureHostView, coordinator: ()) {
@@ -31,6 +37,8 @@ final class MacInputCaptureHostView: NSView {
     var controller: MacInputCaptureController?
     var videoSize: CGSize = .zero
     var scalingMode: VideoScalingMode = .fit
+    var onShortcut: (MacStreamShortcut) -> Void = { _ in }
+    var onGrab: () -> Void = {}
 
     private var pointerTrackingArea: NSTrackingArea?
     nonisolated(unsafe) private var eventMonitor: Any?
@@ -45,7 +53,7 @@ final class MacInputCaptureHostView: NSView {
         }
         let area = NSTrackingArea(
             rect: .zero,
-            options: [.mouseMoved, .activeInKeyWindow, .inVisibleRect],
+            options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
             owner: self,
             userInfo: nil
         )
@@ -68,7 +76,34 @@ final class MacInputCaptureHostView: NSView {
         }
     }
 
+    override func mouseExited(with event: NSEvent) {
+        super.mouseExited(with: event)
+        guard let window, controller?.confinesPointer == true else { return }
+        let area = window.convertToScreen(convert(bounds, to: nil)).insetBy(dx: 2, dy: 2)
+        let pointer = NSEvent.mouseLocation
+        // CoreGraphics counts down from the top of the main display, AppKit up from the bottom.
+        CGWarpMouseCursorPosition(CGPoint(
+            x: min(max(pointer.x, area.minX), area.maxX),
+            y: CGDisplayBounds(CGMainDisplayID()).height - min(max(pointer.y, area.minY), area.maxY)
+        ))
+        CGAssociateMouseAndMouseCursorPosition(1)
+    }
+
+    // The click that brings the window forward also grabs the mouse.
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
     override func mouseDown(with event: NSEvent) {
+        if let controller, controller.isStreamActive, !controller.isCaptured,
+           MacPointerPolicy.isOverPicture(
+               convert(event.locationInWindow, from: nil),
+               in: bounds.size,
+               videoSize: videoSize,
+               scalingMode: scalingMode,
+               isFlipped: isFlipped
+           ) {
+            onGrab()
+            return
+        }
         if !forwardAbsoluteButton(buttonNumber: 0, pressed: true, event: event) {
             super.mouseDown(with: event)
         }
@@ -218,10 +253,22 @@ final class MacInputCaptureHostView: NSView {
             guard let self,
                   let window = self.window,
                   window.isKeyWindow,
-                  let controller = self.controller,
-                  controller.isCaptured else {
+                  let controller = self.controller else {
                 return event
             }
+            if event.type == .keyDown, controller.isStreamActive,
+               let shortcut = MacStreamShortcut.match(
+                   keyCode: event.keyCode,
+                   characters: event.charactersIgnoringModifiers,
+                   modifierFlags: event.modifierFlags
+               ) {
+                if !event.isARepeat {
+                    controller.prepareForShortcut()
+                    self.onShortcut(shortcut)
+                }
+                return nil
+            }
+            guard controller.isCaptured else { return event }
             return self.dispatch(event, to: controller) ? nil : event
         }
 

@@ -129,6 +129,7 @@ struct StarlightMacApp: App {
                 Button(streamCommands.isCaptured ? "Release Mouse & Keyboard" : "Capture Mouse & Keyboard") {
                     streamCommands.onToggleCapture?()
                 }
+                .keyboardShortcut("z", modifiers: [.control, .option, .shift])
                 .disabled(!streamCommands.isStreaming)
 
                 Divider()
@@ -178,6 +179,7 @@ struct StarlightMacApp: App {
                 Button("Disconnect") {
                     streamCommands.onDisconnect?()
                 }
+                .keyboardShortcut("q", modifiers: [.control, .option, .shift])
                 .disabled(!streamCommands.isStreaming)
 
                 Button("Quit App on PC") {

@@ -9,6 +9,7 @@ protocol MacInputEventSink: Sendable {
     func sendMousePosition(x: Int16, y: Int16, referenceWidth: Int16, referenceHeight: Int16)
     func sendMouseButton(action: CChar, button: Int32)
     func sendScroll(vertical: Int16, horizontal: Int16)
+    func sendText(_ text: String)
 }
 
 struct LimelightMacInputSink: MacInputEventSink {
@@ -36,17 +37,29 @@ struct LimelightMacInputSink: MacInputEventSink {
             LiSendHighResHScrollEvent(horizontal)
         }
     }
+
+    func sendText(_ text: String) {
+        var text = text
+        text.withUTF8 { bytes in
+            bytes.withMemoryRebound(to: CChar.self) { chars in
+                guard let base = chars.baseAddress else { return }
+                _ = LiSendUtf8TextEvent(base, UInt32(chars.count))
+            }
+        }
+    }
 }
 
 @MainActor
 protocol MacCursorCaptureDriver: AnyObject {
     func acquire(warpTo point: CGPoint?)
     func release()
+    func setPointerHidden(_ hidden: Bool)
 }
 
 @MainActor
 final class CoreGraphicsCursorCaptureDriver: MacCursorCaptureDriver {
     nonisolated(unsafe) private var isAcquired = false
+    nonisolated(unsafe) private var isPointerHidden = false
 
     func acquire(warpTo point: CGPoint?) {
         guard !isAcquired else { return }
@@ -65,7 +78,17 @@ final class CoreGraphicsCursorCaptureDriver: MacCursorCaptureDriver {
         NSCursor.unhide()
     }
 
+    // NSCursor counts hides, so each one needs exactly one unhide.
+    func setPointerHidden(_ hidden: Bool) {
+        guard hidden != isPointerHidden else { return }
+        isPointerHidden = hidden
+        if hidden { NSCursor.hide() } else { NSCursor.unhide() }
+    }
+
     deinit {
+        if isPointerHidden {
+            DispatchQueue.main.async { NSCursor.unhide() }
+        }
         if isAcquired {
             CGAssociateMouseAndMouseCursorPosition(1)
             DispatchQueue.main.async {
@@ -79,6 +102,11 @@ final class CoreGraphicsCursorCaptureDriver: MacCursorCaptureDriver {
 @Observable
 final class MacInputCaptureController {
     private(set) var isCaptured = false
+    /// Desktop mouse: the pointer maps straight onto the picture while the keyboard stays captured.
+    private(set) var usesDesktopMouse = false
+    private(set) var hidesPointer = false
+    private(set) var locksPointerToWindow = false
+    private(set) var sendsCommandShortcuts = true
     var isStreamActive = false {
         didSet {
             if !isStreamActive {
@@ -94,7 +122,7 @@ final class MacInputCaptureController {
     func pointerMode(isWindowKey: Bool = true) -> MacPointerMode {
         MacPointerPolicy.mode(
             isStreamActive: isStreamActive,
-            isCaptured: isCaptured,
+            isCaptured: isCaptured && !usesDesktopMouse,
             isWindowKey: isWindowKey
         )
     }
@@ -104,6 +132,8 @@ final class MacInputCaptureController {
     @ObservationIgnored private var heldKeys: [UInt16: MacMappedKey] = [:]
     @ObservationIgnored private var heldMouseButtons: Set<Int32> = []
     @ObservationIgnored private var activeModifiers: CChar = 0
+    @ObservationIgnored private var releaseChordHeld = false
+    @ObservationIgnored var onNotice: ((String) -> Void)?
 
     init(
         sink: any MacInputEventSink = LimelightMacInputSink(),
@@ -117,14 +147,67 @@ final class MacInputCaptureController {
         guard isStreamActive, !isCaptured else { return }
         flushHeldInputs()
         isCaptured = true
-        cursorDriver.acquire(warpTo: point)
+        applyPointer(warpTo: point)
+    }
+
+    private func applyPointer(warpTo point: CGPoint? = nil) {
+        if isCaptured, !usesDesktopMouse {
+            cursorDriver.setPointerHidden(false)
+            cursorDriver.acquire(warpTo: point)
+        } else {
+            cursorDriver.release()
+            cursorDriver.setPointerHidden(isCaptured && hidesPointer)
+        }
+    }
+
+    var confinesPointer: Bool { isCaptured && usesDesktopMouse && locksPointerToWindow }
+
+    func toggleMouseMode() {
+        guard isStreamActive else { return }
+        flushHeldInputs()
+        usesDesktopMouse.toggle()
+        isCaptured = true
+        applyPointer()
+        onNotice?(usesDesktopMouse ? "Desktop mouse" : "Game mouse")
+    }
+
+    func togglePointerHidden() {
+        hidesPointer.toggle()
+        if isCaptured { applyPointer() }
+        onNotice?(hidesPointer ? "Mac pointer hidden in desktop mouse" : "Mac pointer shown in desktop mouse")
+    }
+
+    func togglePointerLock() {
+        locksPointerToWindow.toggle()
+        onNotice?(locksPointerToWindow ? "Pointer stays in the window in desktop mouse" : "Pointer can leave the window in desktop mouse")
+    }
+
+    func toggleCommandShortcuts() {
+        flushHeldInputs()
+        sendsCommandShortcuts.toggle()
+        onNotice?(sendsCommandShortcuts ? "Command shortcuts go to the PC" : "Command shortcuts stay on the Mac")
+    }
+
+    func typeText(_ text: String?) {
+        guard isStreamActive else { return }
+        flushHeldInputs()
+        guard let text, !text.isEmpty else {
+            onNotice?("No text on the clipboard")
+            return
+        }
+        sink.sendText(text.replacingOccurrences(of: "\r\n", with: "\n"))
+    }
+
+    /// Lifts everything the PC thinks is held, so a shortcut's own keys do not stay down there.
+    func prepareForShortcut() {
+        flushHeldInputs()
     }
 
     func releaseCapture() {
         guard isCaptured else { return }
         isCaptured = false
         flushHeldInputs()
-        cursorDriver.release()
+        applyPointer()
     }
 
     func toggleCapture(warpTo point: CGPoint? = nil) {
@@ -153,18 +236,13 @@ final class MacInputCaptureController {
 
     func handlePerformKeyEquivalent(modifierFlags: NSEvent.ModifierFlags) -> Bool {
         guard isCaptured else { return false }
-        if MacKeyCodeMap.isReleaseChord(modifierFlags) {
-            releaseCapture()
-        }
-        return true
+        return sendsCommandShortcuts || !modifierFlags.contains(.command)
     }
 
     func handleKeyDown(keyCode: UInt16, modifierFlags: NSEvent.ModifierFlags, isRepeat: Bool = false) -> Bool {
         guard isCaptured else { return false }
-        if MacKeyCodeMap.isReleaseChord(modifierFlags) {
-            releaseCapture()
-            return true
-        }
+        releaseChordHeld = false
+        if !sendsCommandShortcuts, modifierFlags.contains(.command) { return false }
         activeModifiers = MacKeyCodeMap.modifierBit(for: modifierFlags)
         guard let mapped = MacKeyCodeMap.map(keyCode: keyCode) else {
             return true
@@ -189,10 +267,16 @@ final class MacInputCaptureController {
 
     func handleFlagsChanged(keyCode: UInt16, modifierFlags: NSEvent.ModifierFlags) -> Bool {
         guard isCaptured else { return false }
+        // The bare chord releases on let-go, so a letter can still turn it into a shortcut.
         if MacKeyCodeMap.isReleaseChord(modifierFlags) {
+            releaseChordHeld = true
+            return true
+        }
+        if releaseChordHeld {
             releaseCapture()
             return true
         }
+        if !sendsCommandShortcuts, MacKeyCodeMap.modifierFlag(forKeyCode: keyCode) == .command { return false }
         activeModifiers = MacKeyCodeMap.modifierBit(for: modifierFlags)
         guard let mapped = MacKeyCodeMap.map(keyCode: keyCode),
               let flag = MacKeyCodeMap.modifierFlag(forKeyCode: keyCode) else {
@@ -221,7 +305,7 @@ final class MacInputCaptureController {
     }
 
     func handleMouseMoved(deltaX: CGFloat, deltaY: CGFloat) -> Bool {
-        guard isCaptured else { return false }
+        guard isCaptured, !usesDesktopMouse else { return false }
         let dx = Int16(clamping: Int(deltaX.rounded()))
         let dy = Int16(clamping: Int(deltaY.rounded()))
         if dx != 0 || dy != 0 {
@@ -231,14 +315,15 @@ final class MacInputCaptureController {
     }
 
     func handleMouseButton(buttonNumber: Int, pressed: Bool) -> Bool {
-        guard isCaptured else { return false }
+        guard isCaptured, !usesDesktopMouse else { return false }
         guard let button = MacKeyCodeMap.mouseButton(forAppKitButtonNumber: buttonNumber) else {
             return true
         }
         if pressed {
             heldMouseButtons.insert(button)
-        } else {
-            heldMouseButtons.remove(button)
+        } else if heldMouseButtons.remove(button) == nil {
+            // The click that grabbed the mouse was never sent, so its release is not either.
+            return true
         }
         let action = CChar(pressed ? BUTTON_ACTION_PRESS : BUTTON_ACTION_RELEASE)
         sink.sendMouseButton(action: action, button: button)
@@ -246,7 +331,7 @@ final class MacInputCaptureController {
     }
 
     func handleScroll(deltaX: CGFloat, deltaY: CGFloat, precise: Bool) -> Bool {
-        guard isCaptured else { return false }
+        guard isCaptured, !usesDesktopMouse else { return false }
         sendScroll(deltaX: deltaX, deltaY: deltaY, precise: precise)
         return true
     }
@@ -384,6 +469,7 @@ final class MacInputCaptureController {
         let keysToRelease = heldKeys.sorted { $0.key < $1.key }
         heldKeys.removeAll()
         activeModifiers = 0
+        releaseChordHeld = false
         for (_, mapped) in keysToRelease {
             let mods: CChar = mapped.isExtended ? CChar(MODIFIER_EXTENDED) : 0
             sink.sendKey(vk: mapped.vk, action: CChar(KEY_ACTION_UP), modifiers: mods, flags: mapped.flags)

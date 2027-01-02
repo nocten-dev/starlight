@@ -135,10 +135,19 @@ enum MacStreamSafeAreaLayout {
     static func topInset(
         shape: VideoShape,
         isFullScreen: Bool,
-        windowSafeAreaInsets: NSEdgeInsets
+        windowSafeAreaInsets: NSEdgeInsets,
+        titleBarHeight: CGFloat = 0
     ) -> CGFloat {
-        guard isFullScreen, shape == .fit else { return 0 }
+        guard isFullScreen else { return max(0, titleBarHeight) }
+        guard shape == .fit else { return 0 }
         return max(0, windowSafeAreaInsets.top)
+    }
+}
+
+extension CGRect {
+    /// AppKit screen coordinates put the title bar at maxY, so trimming the height removes it.
+    func belowTitleBar(_ height: CGFloat) -> CGRect {
+        CGRect(x: minX, y: minY, width: width, height: max(0, self.height - max(0, height)))
     }
 }
 

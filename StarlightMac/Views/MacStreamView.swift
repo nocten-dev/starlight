@@ -20,7 +20,8 @@ struct MacStreamView: View {
     @State private var hostWindow: NSWindow?
     @State private var activityGuard = MacStreamActivityGuard()
     @State private var captureController = MacInputCaptureController()
-    @State private var showCapturedNotice = false
+    @State private var notice: String?
+    @State private var rail = MacRailVisibility()
     @State private var captureNoticeTask: Task<Void, Never>?
 
     init(
@@ -126,9 +127,42 @@ struct MacStreamView: View {
         captureController.toggleCapture(warpTo: warpPoint)
     }
 
+    private func grabInput() {
+        guard !captureController.isCaptured else { return }
+        toggleCapture()
+    }
+
     private func toggleFullScreen() {
         hostWindow?.makeKeyAndOrderFront(nil)
         hostWindow?.toggleFullScreen(nil)
+    }
+
+    private func handleShortcut(_ shortcut: MacStreamShortcut, session active: MoonlightSession) {
+        switch shortcut {
+        case .disconnect: disconnect(active)
+        case .disconnectAndQuit: NSApp.terminate(nil)
+        case .toggleCapture: toggleCapture()
+        case .toggleFullScreen: toggleFullScreen()
+        case .toggleStats: showStatsOverlay.toggle()
+        case .toggleMouseMode: captureController.toggleMouseMode()
+        case .toggleCursor: captureController.togglePointerHidden()
+        case .togglePointerLock: captureController.togglePointerLock()
+        case .toggleSystemKeys: captureController.toggleCommandShortcuts()
+        case .typeClipboard: captureController.typeText(NSPasteboard.general.string(forType: .string))
+        case .minimize:
+            // A full screen window cannot be minimized.
+            if isFullScreen { NSApp.hide(nil) } else { hostWindow?.miniaturize(nil) }
+        }
+    }
+
+    private func showNotice(_ text: String) {
+        captureNoticeTask?.cancel()
+        notice = text
+        captureNoticeTask = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(2500))
+            guard !Task.isCancelled else { return }
+            notice = nil
+        }
     }
 
     private func videoAspect(_ active: MoonlightSession) -> CGFloat {
@@ -139,12 +173,14 @@ struct MacStreamView: View {
     }
 
     private func activeWindowMetrics(proxy: GeometryProxy) -> (metrics: StreamSceneMetrics, videoTopInset: CGFloat) {
+        let activeFullScreen = isFullScreen || displayCapabilities.isFullScreen
+        let titleBarHeight = activeFullScreen ? 0 : proxy.safeAreaInsets.top
         let fullSize = CGSize(
             width: proxy.size.width + proxy.safeAreaInsets.leading + proxy.safeAreaInsets.trailing,
-            height: proxy.size.height + proxy.safeAreaInsets.top + proxy.safeAreaInsets.bottom
+            height: proxy.size.height + proxy.safeAreaInsets.top + proxy.safeAreaInsets.bottom - titleBarHeight
         )
-        let activeFrame = hostWindow?.starlightContentFrameInScreen ?? displayCapabilities.windowContentFrameInScreen
-        let activeFullScreen = isFullScreen || displayCapabilities.isFullScreen
+        let activeFrame = (hostWindow?.starlightContentFrameInScreen ?? displayCapabilities.windowContentFrameInScreen)?
+            .belowTitleBar(titleBarHeight)
         let metrics = displayCapabilities.safeArea.sceneMetrics(
             windowContentSize: fullSize,
             windowFrameInScreen: activeFrame,
@@ -159,7 +195,8 @@ struct MacStreamView: View {
         let topInset = MacStreamSafeAreaLayout.topInset(
             shape: model.settings.shape,
             isFullScreen: activeFullScreen,
-            windowSafeAreaInsets: windowInsets
+            windowSafeAreaInsets: windowInsets,
+            titleBarHeight: titleBarHeight
         )
         return (metrics, topInset)
     }
@@ -206,7 +243,9 @@ struct MacStreamView: View {
                                 width: max(active.stats.width, 0),
                                 height: max(active.stats.height, 0)
                             ),
-                            scalingMode: model.settings.videoScaling
+                            scalingMode: model.settings.videoScaling,
+                            onShortcut: { handleShortcut($0, session: active) },
+                            onGrab: grabInput
                         )
                     }
                     .padding(.top, layout.videoTopInset)
@@ -217,7 +256,8 @@ struct MacStreamView: View {
                         showStatsOverlay: showStatsOverlay,
                         isFullScreen: isFullScreen,
                         isCaptured: captureController.isCaptured,
-                        showCapturedNotice: showCapturedNotice,
+                        notice: notice,
+                        rail: rail,
                         onToggleCapture: toggleCapture,
                         onToggleFullScreen: toggleFullScreen,
                         onToggleStats: {
@@ -355,20 +395,24 @@ struct MacStreamView: View {
             }
             .onChange(of: captureController.isCaptured) { _, captured in
                 streamCommands.isCaptured = captured
-                captureNoticeTask?.cancel()
                 if captured {
-                    showCapturedNotice = true
-                    captureNoticeTask = Task { @MainActor in
-                        try? await Task.sleep(for: .milliseconds(2500))
-                        guard !Task.isCancelled else { return }
-                        showCapturedNotice = false
-                    }
+                    showNotice("Mouse and keyboard captured · Ctrl+Option+Shift to release")
                 } else {
-                    showCapturedNotice = false
+                    captureNoticeTask?.cancel()
+                    notice = nil
+                    rail.revealBriefly()
                 }
+            }
+            .onChange(of: model.settings.railMode, initial: true) { _, mode in
+                rail.setMode(mode)
             }
             .onChange(of: session?.state) { _, newState in
                 captureController.isStreamActive = (newState == .streaming)
+                if newState == .streaming {
+                    rail.revealBriefly()
+                    // Only when this window is in front, so a stream never takes the mouse from another app.
+                    if !model.demoStream, NSApp.isActive, hostWindow?.isKeyWindow == true { grabInput() }
+                }
                 if case .ended(let error?) = newState, error != .cancelled {
                     // tells the error card whether the host still holds a session
                     Task { await model.refreshHost(context.host.id) }
@@ -403,6 +447,7 @@ struct MacStreamView: View {
     }
 
     private func wireCommands(for active: MoonlightSession) {
+        captureController.onNotice = { showNotice($0) }
         streamCommands.isStreaming = true
         streamCommands.isCaptured = captureController.isCaptured
         streamCommands.showStatsOverlay = showStatsOverlay
@@ -432,7 +477,8 @@ private struct MacStreamHUDView: View {
     let showStatsOverlay: Bool
     let isFullScreen: Bool
     let isCaptured: Bool
-    let showCapturedNotice: Bool
+    let notice: String?
+    let rail: MacRailVisibility
     let onToggleCapture: () -> Void
     let onToggleFullScreen: () -> Void
     let onToggleStats: () -> Void
@@ -443,6 +489,8 @@ private struct MacStreamHUDView: View {
     var hostName: String = ""
     var blockedByRunningTitle: String?
     var onQuitRunningAndClose: () -> Void = {}
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         ZStack {
@@ -465,14 +513,32 @@ private struct MacStreamHUDView: View {
                     Spacer(minLength: 0)
 
                     if session.state == .streaming && !isCaptured {
-                        controlsBar
+                        ZStack(alignment: .topTrailing) {
+                            Color.clear
+                                .frame(width: 230, height: 44)
+                                .allowsHitTesting(false)
+                            if rail.isShown {
+                                controlsBar
+                                    .fixedSize()
+                                    .transition(.opacity)
+                            }
+                        }
+                        .background(MacHoverZone { rail.setHovering($0) }.padding(-16))
+                        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: rail.isShown)
+                        .onReceive(NotificationCenter.default.publisher(for: NSMenu.didBeginTrackingNotification)) { _ in
+                            rail.menuDidOpen()
+                        }
+                        .onReceive(NotificationCenter.default.publisher(for: NSMenu.didEndTrackingNotification)) { _ in
+                            rail.menuDidClose()
+                        }
+                        .onDisappear { rail.setHovering(false) }
                     }
                 }
 
                 Spacer(minLength: 0)
 
-                if session.state == .streaming && showCapturedNotice {
-                    captureHintPill("Mouse and keyboard captured · Ctrl+Option+Shift to release")
+                if session.state == .streaming, let notice {
+                    captureHintPill(notice)
                 }
             }
             .padding(16)
